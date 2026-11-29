@@ -9,8 +9,9 @@ import axios, { AxiosError, type AxiosInstance } from "axios";
 export const EXTERNAL_API_TIMEOUT_MS = 5_000;
 
 // A GET that fails in a way that often clears up by itself gets one more try
-// (AR-14), inside the same deadline: a gateway error, or a dropped or refused
-// connection. Timeouts aren't retried, since the deadline has run out.
+// (AR-14), inside the same deadline: a gateway error, or a refused connection
+// or one that drops, even partway through the answer. Timeouts aren't
+// retried, since the deadline has run out.
 const RETRY_STATUSES = new Set([502, 503, 504]);
 const RETRY_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "EAI_AGAIN"]);
 const RETRY_DELAY_MS = 100;
@@ -19,8 +20,13 @@ const MIN_RETRY_MS = 500;
 
 const isRetryable = (error: AxiosError) => {
     if ((error.config?.method ?? "get").toLowerCase() !== "get") return false;
-    if (error.response) return RETRY_STATUSES.has(error.response.status);
-    return RETRY_CODES.has(error.code ?? "");
+    const status = error.response?.status;
+    if (status === undefined) return RETRY_CODES.has(error.code ?? "");
+    // A success status on a failed call: the connection dropped while the body
+    // was arriving, and axios attached the response it had. axios gives this
+    // the same code as a 5xx, so the status is what tells them apart.
+    if (status >= 200 && status < 300) return true;
+    return RETRY_STATUSES.has(status);
 };
 
 /**

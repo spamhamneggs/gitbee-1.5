@@ -48,6 +48,12 @@ const upstream = http.createServer((req, res) => {
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(`{"status":${code}}`);
     }, afterMs);
+    // The headers and the start of the body, then the connection drops.
+    const cut = () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write('{"ok":');
+        setTimeout(() => res.destroy(), 20);
+    };
     if (url.pathname === "/trickle") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.write("[");
@@ -59,11 +65,14 @@ const upstream = http.createServer((req, res) => {
         }, 100);
         res.on("close", () => clearInterval(timer));
     } else if (url.pathname === "/first") {
-        // ?status=503 answers that status once; ?drop drops the first connection.
+        // ?status=503 answers that status once; ?drop drops the first connection
+        // before answering, and ?cut drops it partway through the answer.
         if (count > 1) return ok();
         if (url.searchParams.has("drop")) return void req.socket.destroy();
+        if (url.searchParams.has("cut")) return cut();
         status(Number(url.searchParams.get("status")));
     } else if (url.pathname === "/always") {
+        if (url.searchParams.has("cut")) return cut();
         status(Number(url.searchParams.get("status")), Number(url.searchParams.get("after") ?? 0));
     } else if (url.pathname === "/first-then-silent") {
         // A quick 503, then a retry that never gets an answer.
@@ -180,6 +189,21 @@ describe("external API client", () => {
             assert.deepEqual(response.data, { ok: true }, query);
             assert.equal(hits["GET /first"], 2, query);
         }
+    });
+
+    it("recovers a GET whose connection drops partway through the answer, in the same call", async () => {
+        // Unlike a drop before the headers, axios reports this with the 200
+        // response it had attached, so it looks like an answer, not a drop.
+        const cutOff = (error: { code?: string; response?: { status: number } }) =>
+            error.code === "ERR_BAD_RESPONSE" && error.response?.status === 200;
+        const client = createExternalApi({}, 2_000);
+
+        assert.deepEqual((await client.get(upstreamUrl("/first?cut"))).data, { ok: true });
+        assert.equal(hits["GET /first"], 2, "the cut answer, then the retry");
+        await assert.rejects(client.get(upstreamUrl("/always?cut")), cutOff);
+        assert.equal(hits["GET /always"], 2, "tried only twice");
+        await assert.rejects(client.post(upstreamUrl("/first?cut")), cutOff);
+        assert.equal(hits["POST /first"], 1, "only GETs are retried");
     });
 
     it("tries a failing GET only twice, and doesn't retry other failures or other methods", async () => {
