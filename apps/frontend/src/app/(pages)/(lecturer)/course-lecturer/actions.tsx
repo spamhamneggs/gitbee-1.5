@@ -5,7 +5,8 @@ export const getAllGroupByClass = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/lecturer/class?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/lecturer/class?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -37,6 +38,7 @@ export const deleteGroup = async (
       `${process.env.NEXT_PUBLIC_BACKEND_API}group/lecturer/remove`,
       {
         method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -76,6 +78,7 @@ export const finalizeClassProject = async (
       `${process.env.NEXT_PUBLIC_BACKEND_API}assessment/insert`,
       {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },

@@ -14,7 +14,8 @@ const { default: authRoutes } = await import("../api/routes/auth/authRoutes.js")
 const { default: apiRoutes } = await import("../api/routes/Routes.js");
 const { AuthMiddleware } = await import("../api/middlewares/authMiddleware.js");
 const { RoleMiddleware } = await import("../api/middlewares/roleMiddleware.js");
-const { createLocalToken, normalizeRoles } = await import("../api/utils/auth/auth.js");
+const { createLocalToken, createToken, normalizeRoles } = await import("../api/utils/auth/auth.js");
+const { default: GroupService } = await import("../api/services/group/groupService.js");
 
 const roles = ["Student", "Lecturer", "SCC", "HoP", "Admin"];
 const account = {
@@ -184,6 +185,23 @@ describe("local RoleMiddleware access", () => {
       (await request(app).post("/api/assessment/insert").set("Cookie", cookieFor(token)).send({})).status,
       403,
     );
+  });
+
+  it("passes the authenticated student's NIM into group deletion authorization", async (t) => {
+    user = null;
+    const token = createToken(
+      "STUDENT-OWN", "BN1", "Student", "student-owner@example.com",
+      ["Student"], "", "", "Student", undefined, 0, true,
+    ).token;
+    t.mock.method(GroupService, "deleteGroup", async (_classRef, _group, studentId) => {
+      assert.equal(studentId, "STUDENT-OWN");
+      return { count: 1 };
+    });
+
+    const response = await request(app).patch("/api/group/lecturer/remove")
+      .set("Cookie", cookieFor(token))
+      .send({ semester_id: "sem", course_id: "course", class: "class", group: 4 });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
   });
 
   it("rejects sessions with stale membership or credential versions", async () => {

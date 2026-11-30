@@ -1,7 +1,8 @@
 export const getAllSemester = async () => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -21,7 +22,8 @@ export const getAllSemester = async () => {
 export const getCurrentSemester = async () => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -41,7 +43,8 @@ export const getTranscationByStudent = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/transaction?semester_id=${semester_id}&student_id=${student_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/transaction?semester_id=${semester_id}&student_id=${student_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 

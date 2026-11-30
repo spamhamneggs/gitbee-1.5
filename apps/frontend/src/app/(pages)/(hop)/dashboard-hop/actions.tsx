@@ -57,7 +57,8 @@ export const getAllProjects = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/hop/dashboard?search=${search}&major_id=${major_id}&semester_id=${semester_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/hop/dashboard?search=${search}&major_id=${major_id}&semester_id=${semester_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -85,6 +86,7 @@ export const setProjectStatus = async (
       `${process.env.NEXT_PUBLIC_BACKEND_API}outstanding-project/hop/insert`,
       {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },

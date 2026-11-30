@@ -14,6 +14,7 @@ process.env.COOKIE_NAME = "project_concurrent_test";
 const { prisma } = await import("../api/prisma/client.js");
 const { default: projectRoutes } = await import("../api/routes/project/projectRoutes.js");
 const { default: groupRoutes } = await import("../api/routes/group/groupRoutes.js");
+const { createLocalToken } = await import("../api/utils/auth/auth.js");
 
 const app = express();
 app.use(express.json(), cookieParser());
@@ -33,6 +34,7 @@ let statusId = 0;
 let categoryId = 0;
 let majorId = 0;
 let technologyId = 0;
+let lecturerToken = "";
 
 const payload = () => ({
   lecturer_id: lecturerId,
@@ -63,9 +65,16 @@ const groupWhere = () => ({
   group: 1
 });
 
-const tokenFor = (studentId = leaderId, role = "Student") => jwt.sign({
-  nim: studentId, role: [role], email: `${studentId}@project-submit.example.test`,
-}, process.env.JWT_SECRET!);
+const tokenFor = (studentId = leaderId, role = "Student") => role === "Lecturer"
+  ? lecturerToken
+  : jwt.sign({
+    nim: studentId,
+    role: ["Student"],
+    activeRole: "Student",
+    authMethod: "sso",
+    unprovisionedStudent: true,
+    email: `${studentId}@project-submit.example.test`,
+  }, process.env.JWT_SECRET!);
 const submit = (body = payload(), studentId = body.student_leader_id) =>
   request(app).post("/api/project/insert")
     .set("Authorization", `Bearer ${tokenFor(studentId)}`).send(body);
@@ -87,6 +96,16 @@ before(async () => {
   categoryId = (await prisma.category.create({ data: { name: `category-${suffix}` } })).id;
   majorId = (await prisma.major.create({ data: { name: `major-${suffix}` } })).id;
   technologyId = (await prisma.technology.create({ data: { name: `technology-${suffix}` } })).id;
+  const lecturer = await prisma.user.create({
+    data: {
+      email: `lecturer-${suffix}@project-submit.example.test`,
+      name: "Project Test Lecturer",
+      role: "Lecturer",
+      user_type: "staff",
+      lecturer_code: `TEST-LECTURER-${suffix}`,
+    },
+  });
+  lecturerToken = createLocalToken(lecturer).token;
   await reserveGroup(1, [leaderId, `M-${suffix}`]);
   await reserveGroup(3, [`A-${suffix}`]);
   await reserveGroup(6, [leaderId, `member-${suffix}`]);
@@ -101,6 +120,7 @@ after(async () => {
     await prisma.category.deleteMany({ where: { id: categoryId } });
     await prisma.major.deleteMany({ where: { id: majorId } });
     await prisma.technology.deleteMany({ where: { id: technologyId } });
+    await prisma.user.deleteMany({ where: { email: `lecturer-${suffix}@project-submit.example.test` } });
   }
   await prisma.$disconnect();
 });
@@ -319,6 +339,7 @@ describe("project insert concurrency against MySQL", {
       await enrol(classId, students);
       const groups = await Promise.all(students.map((student_id) => request(app)
         .post("/api/group/student/insert")
+        .set("Authorization", `Bearer ${tokenFor(student_id)}`)
         .send({ semester_id: semesterId, course_id: courseId, class: classId, student_ids: [student_id] })));
       for (const response of groups) assert.equal(response.status, 200, JSON.stringify(response.body));
       assert.notEqual(groups[0]!.body.data[0].group, groups[1]!.body.data[0].group);
@@ -336,8 +357,8 @@ describe("project insert concurrency against MySQL", {
     await enrol("OVERLAP", studentIds);
     const body = { semester_id: semesterId, course_id: courseId, class: "OVERLAP", student_ids: studentIds };
     const responses = await Promise.all([
-      request(app).post("/api/group/student/insert").send(body),
-      request(app).post("/api/group/student/insert").send(body),
+      request(app).post("/api/group/student/insert").set("Authorization", `Bearer ${tokenFor(studentIds[0]!)}`).send(body),
+      request(app).post("/api/group/student/insert").set("Authorization", `Bearer ${tokenFor(studentIds[1]!)}`).send(body),
     ]);
     assert.deepEqual(responses.map((response) => response.status).sort(), [200, 400]);
     const rows = await prisma.temporaryGroup.findMany({ where: { semester_id: semesterId, class: body.class } });
@@ -356,6 +377,7 @@ describe("project insert concurrency against MySQL", {
 
     // The dialog sends the signed-in NIM first, then the roster's spelling of the others.
     const group = await request(app).post("/api/group/student/insert")
+      .set("Authorization", `Bearer ${tokenFor(leader)}`)
       .send({ semester_id: semesterId, course_id: courseId, class: "WSPACE", student_ids: [leader, `${member} `] });
     assert.equal(group.status, 200, JSON.stringify(group.body));
     const savedIds: string[] = group.body.data.map((row: { student_id: string }) => row.student_id);

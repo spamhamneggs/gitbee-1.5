@@ -34,15 +34,11 @@ userRoutes.get("/admin/get-transaction", ...adminAuth, UserHandler.listClassTran
 userRoutes.post("/admin/upload-transaction-excel", ...adminAuth, uploadExcel, UserHandler.importClassTransactionsExcel);
 userRoutes.patch("/admin/remove-transaction-excel", ...adminAuth, UserHandler.deleteAllClassTransactions);
 
-// Student enrolments (class rosters)
-userRoutes.get("/admin/get-student", ...adminAuth, UserHandler.listStudentEnrolments);
-userRoutes.post("/admin/upload-student-excel", ...adminAuth, uploadExcel, UserHandler.importStudentEnrolmentsExcel);
-userRoutes.patch("/admin/remove-student-excel", ...adminAuth, UserHandler.deleteAllStudentEnrolments);
 // Student enrolments (class rosters). These rows drive My Courses and project
 // group eligibility, and the removal route wipes every enrolment, so all three
 // require an admin.
-userRoutes.get("/admin/get-student", currentAdminMiddleware, UserHandler.listStudentEnrolments);
-userRoutes.post("/admin/upload-student-excel", currentAdminMiddleware, uploadExcel, UserHandler.importStudentEnrolmentsExcel);
-userRoutes.patch("/admin/remove-student-excel", currentAdminMiddleware, UserHandler.deleteAllStudentEnrolments);
+userRoutes.get("/admin/get-student", ...adminAuth, currentAdminMiddleware, UserHandler.listStudentEnrolments);
+userRoutes.post("/admin/upload-student-excel", ...adminAuth, currentAdminMiddleware, uploadExcel, UserHandler.importStudentEnrolmentsExcel);
+userRoutes.patch("/admin/remove-student-excel", ...adminAuth, currentAdminMiddleware, UserHandler.deleteAllStudentEnrolments);
 
 export default userRoutes;

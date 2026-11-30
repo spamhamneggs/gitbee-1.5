@@ -53,7 +53,15 @@ export default class GroupHandler {
             }
 
             const { group, ...classRef } = validationResult.data;
-            sendSuccessResponse(res, await GroupService.deleteGroup(classRef, group));
+            const claims = res.locals.authPayload as { role?: unknown; nim?: unknown } | undefined;
+            const roles = Array.isArray(claims?.role) ? claims.role : [];
+            const studentId = roles.includes("Lecturer")
+                ? undefined
+                : typeof claims?.nim === "string" ? claims.nim : undefined;
+            if (!roles.includes("Lecturer") && !studentId) {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await GroupService.deleteGroup(classRef, group, studentId));
         } catch (error) {
             next(error);
         }

@@ -5,9 +5,8 @@ import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
 
 const categoryRoutes = express.Router();
 
-categoryRoutes.use(AuthMiddleware());
 categoryRoutes.get("/all", CategoryHandler.listCategories);
-categoryRoutes.post("/admin/insert", RoleMiddleware("Admin"), CategoryHandler.createCategory);
-categoryRoutes.patch("/admin/update", RoleMiddleware("Admin"), CategoryHandler.updateCategory);
+categoryRoutes.post("/admin/insert", AuthMiddleware(), RoleMiddleware("Admin"), CategoryHandler.createCategory);
+categoryRoutes.patch("/admin/update", AuthMiddleware(), RoleMiddleware("Admin"), CategoryHandler.updateCategory);
 
 export default categoryRoutes;

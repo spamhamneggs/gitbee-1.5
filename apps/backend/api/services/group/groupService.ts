@@ -103,7 +103,21 @@ export default class GroupService {
         });
     }
 
-    static deleteGroup(classRef: ClassRef, group: number) {
+    static deleteGroup(classRef: ClassRef, group: number, studentId?: string) {
+        if (studentId !== undefined) {
+            return prisma.$transaction(async (tx) => {
+                const isGroupMember = await tx.temporaryGroup.findFirst({
+                    where: { ...classRef, group, student_id: studentId },
+                    select: { id: true },
+                });
+                if (!isGroupMember) {
+                    throw new ServiceError("You can only delete your own group", 403);
+                }
+                return tx.temporaryGroup.deleteMany({
+                    where: { ...classRef, group },
+                });
+            });
+        }
         return prisma.temporaryGroup.deleteMany({
             where: { ...classRef, group }
         });

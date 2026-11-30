@@ -9,6 +9,9 @@ import request from "supertest";
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET ??= "route-table-test-secret";
 const { default: routes, resourceRoutes } = await import("../api/routes/Routes.js");
+const { default: CategoryService } = await import("../api/services/category/categoryService.js");
+const { default: MajorService } = await import("../api/services/major/majorService.js");
+const { default: TechnologyService } = await import("../api/services/technology/technologyService.js");
 
 interface RouteLayer {
   route?: { path: string; methods: Record<string, boolean> };
@@ -112,8 +115,11 @@ describe("API route table", () => {
       "POST /auth/login-dev",
       "POST /auth/login-local",
       "POST /auth/logout",
+      "GET /category/all",
+      "GET /major/all",
       "GET /project/all",
       "GET /project/detail",
+      "GET /technology/all",
     ]);
 
     for (const entry of routeTable) {
@@ -122,6 +128,17 @@ describe("API route table", () => {
       const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch"](`/api${path}`);
       const response = method === "GET" ? await call : await call.send({});
       assert.equal(response.status, 401, `${entry} accepted an unauthenticated request`);
+    }
+  });
+
+  it("keeps the Explore filter lookups reachable without authentication", async (t) => {
+    t.mock.method(CategoryService, "listCategories", async () => []);
+    t.mock.method(MajorService, "listMajors", async () => []);
+    t.mock.method(TechnologyService, "listTechnologies", async () => []);
+    for (const path of ["/api/category/all", "/api/major/all", "/api/technology/all"]) {
+      const response = await request(app).get(path);
+      assert.equal(response.status, 200, `${path} should be public: ${JSON.stringify(response.body)}`);
+      assert.equal(response.body.status, true);
     }
   });
 });

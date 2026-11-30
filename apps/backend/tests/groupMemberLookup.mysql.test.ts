@@ -10,10 +10,12 @@ import { errorHandler } from "../api/middlewares/errorMiddleware.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 process.env.DATABASE_URL = databaseUrl ?? "mysql://test:test@127.0.0.1:3306/test";
+process.env.JWT_SECRET ??= "group-member-lookup-test-secret";
 delete process.env.ATLANTIS_API; // any remaining Atlantis call would fail loudly
 const { prisma } = await import("../api/prisma/client.js");
 const { default: groupRoutes } = await import("../api/routes/group/groupRoutes.js");
 const { default: classRoutes } = await import("../api/routes/class/classRoutes.js");
+const { createToken } = await import("../api/utils/auth/auth.js");
 
 const app = express();
 app.use(express.json());
@@ -27,9 +29,14 @@ const courseId = `COMP-${suffix}`;
 const className = "LA01";
 const nim = (tag: string) => `${tag}-${suffix}`;
 const emailDomain = `group-lookup-${suffix}.example.test`;
+const sessionToken = createToken(
+  nim("CALLER"), "BN-TEST", "Group Test Student", `caller-${suffix}@${emailDomain}`,
+  ["Student"], "", "", "Student", undefined, 0, true,
+).token;
 
 const createGroup = (studentIds: string[]) => request(app)
   .post("/api/group/student/insert")
+  .set("Authorization", `Bearer ${sessionToken}`)
   .send({ semester_id: semesterId, course_id: courseId, class: className, student_ids: studentIds });
 const savedMembers = (studentIds: string[]) => prisma.temporaryGroup.findMany({
   where: { semester_id: semesterId, student_id: { in: studentIds } },
@@ -109,6 +116,7 @@ describe("group members and names from the local database", {
     // The member picker reads is_disable from the class list, which compares
     // the roster's "H " with the saved "H".
     const list = await request(app).get("/api/class/student/list")
+      .set("Authorization", `Bearer ${sessionToken}`)
       .query({ semester_id: semesterId, course_id: courseId, class: className });
     assert.equal(list.status, 200, JSON.stringify(list.body));
     const taken = Object.fromEntries(list.body.data.map((student: { student_id: string; is_disable: number }) =>
@@ -121,6 +129,34 @@ describe("group members and names from the local database", {
     const response = await createGroup(["", " "]);
     assert.equal(response.status, 400);
     assert.equal(response.body.errors, "Choose at least one group member");
+  });
+
+  it("allows a student to remove only a group they belong to", async () => {
+    const ids = [nim("A"), nim("B")];
+    const created = await createGroup(ids);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const group = created.body.data[0].group as number;
+    const where = { semester_id: semesterId, course_id: courseId, class: className, group };
+
+    const outsider = createToken(
+      nim("C"), "BN-TEST", "Group Test Student", `outsider-${suffix}@${emailDomain}`,
+      ["Student"], "", "", "Student", undefined, 0, true,
+    ).token;
+    const rejected = await request(app).patch("/api/group/lecturer/remove")
+      .set("Authorization", `Bearer ${outsider}`)
+      .send({ semester_id: semesterId, course_id: courseId, class: className, group });
+    assert.equal(rejected.status, 403);
+    assert.equal(await prisma.temporaryGroup.count({ where }), 2);
+
+    const memberToken = createToken(
+      ids[0]!, "BN-TEST", "Group Test Student", `member-${suffix}@${emailDomain}`,
+      ["Student"], "", "", "Student", undefined, 0, true,
+    ).token;
+    const removed = await request(app).patch("/api/group/lecturer/remove")
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ semester_id: semesterId, course_id: courseId, class: className, group });
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal(await prisma.temporaryGroup.count({ where }), 0);
   });
 
 });

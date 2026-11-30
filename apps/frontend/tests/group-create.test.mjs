@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/app/(pages)/(student)/course/actions.tsx", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { createGroup } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { createGroup, deleteGroup } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 
 const group = { semester_id: "semester", course_id: "ACCT6411020", class_id: "LA59", student_ids: ["2501959296", "2799999999"] };
 const answer = (status, body) => async () => Response.json(body, { status });
@@ -36,4 +36,25 @@ test("a created group is returned as success", async (t) => {
   t.mock.method(console, "log", () => {});
   t.mock.method(globalThis, "fetch", answer(200, { message: "successful", status: true, data: [{ id: 1 }] }));
   assert.deepEqual(await createGroup(group), { success: true, data: [{ id: 1 }] });
+});
+
+test("group creation sends the authenticated session cookie", async (t) => {
+  t.mock.method(console, "log", () => {});
+  let options;
+  t.mock.method(globalThis, "fetch", async (_input, init) => {
+    options = init;
+    return Response.json({ message: "successful", status: true, data: [] });
+  });
+  await createGroup(group);
+  assert.equal(options.credentials, "include");
+});
+
+test("student group deletion sends the authenticated session cookie", async (t) => {
+  let options;
+  t.mock.method(globalThis, "fetch", async (_input, init) => {
+    options = init;
+    return Response.json({ message: "successful", status: true, data: { count: 1 } });
+  });
+  await deleteGroup("semester", "course", "class", "4");
+  assert.equal(options.credentials, "include");
 });

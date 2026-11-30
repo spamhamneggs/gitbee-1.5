@@ -3,7 +3,8 @@ import { getLocalRoles, getVerifiedAuthClaims } from "../utils/auth/auth.js";
 import { isUnprovisionedSsoStudent, resolveCurrentSession } from "../utils/auth/currentSession.js";
 import { sendErrorResponse } from "../utils/response/response.js";
 
-export const RoleMiddleware = (requiredRole: string) => {
+export const RoleMiddleware = (requiredRole: string | readonly string[]) => {
+  const requiredRoles = typeof requiredRole === "string" ? [requiredRole] : requiredRole;
   return async (req: Request, res: Response, next: NextFunction) => {
     const claims = getVerifiedAuthClaims(req);
     if (!claims) return sendErrorResponse(res, "Unauthorized", 401);
@@ -17,11 +18,10 @@ export const RoleMiddleware = (requiredRole: string) => {
         return sendErrorResponse(res, "Unauthorized", 401);
       }
 
-      if (currentSession.status === "current") {
-        if (!getLocalRoles(currentSession.user).includes(requiredRole)) {
-          return sendErrorResponse(res, "Forbidden", 403);
-        }
-      } else if (!claims.role.includes(requiredRole)) {
+      const assignedRoles = currentSession.status === "current"
+        ? getLocalRoles(currentSession.user)
+        : claims.role;
+      if (!requiredRoles.some((role) => assignedRoles.includes(role))) {
         return sendErrorResponse(res, "Forbidden", 403);
       }
 

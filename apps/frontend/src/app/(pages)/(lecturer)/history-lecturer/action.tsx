@@ -1,7 +1,8 @@
 export const getAllSemester = async () => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -21,7 +22,8 @@ export const getAllSemester = async () => {
 export const getCurrentSemester = async () => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -42,7 +44,8 @@ export const getHistoryByLecturer = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/lecturer/all-reviewed?semester_id=${semester_id}&lecturer_id=${lecturer_id}&search=${search}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/lecturer/all-reviewed?semester_id=${semester_id}&lecturer_id=${lecturer_id}&search=${search}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
