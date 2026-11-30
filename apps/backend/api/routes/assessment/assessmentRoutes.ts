@@ -5,7 +5,6 @@ import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
 
 const assessmentRoutes = express.Router();
 
-assessmentRoutes.use(AuthMiddleware());
-assessmentRoutes.post("/insert", RoleMiddleware("Lecturer"), AssessmentHandler.gradeClass);
+assessmentRoutes.post("/insert", AuthMiddleware(), RoleMiddleware("Lecturer"), AssessmentHandler.gradeClass);
 
 export default assessmentRoutes;

@@ -52,6 +52,7 @@ before(async () => {
   const roster = (student_id: string, student_name: string, classId = className) =>
     ({ semester_id: semesterId, student_id, student_name, course_code: courseId, class: classId });
   await prisma.studentListTransaction.createMany({ data: [
+    roster(nim("CALLER"), "Group Test Caller"),
     roster(nim("A"), "AYU (roster)"),
     roster(nim("B"), "BUDI (roster)"),
     roster(nim("C"), "Citra Roster"),
@@ -59,6 +60,8 @@ before(async () => {
     roster(nim("E"), "Other Class Student", "LB02"),
     roster(nim("F"), "Fajar Roster"),
     roster(nim("G"), "Gita Roster"),
+    roster(nim("DELETE-A"), "Deletion Student A"),
+    roster(nim("DELETE-B"), "Deletion Student B"),
     // A trailing space, as the Excel enrolment import keeps from a string cell.
     roster(`${nim("H")} `, "Hana Roster"),
   ] });
@@ -132,7 +135,7 @@ describe("group members and names from the local database", {
   });
 
   it("allows a student to remove only a group they belong to", async () => {
-    const ids = [nim("A"), nim("B")];
+    const ids = [nim("DELETE-A"), nim("DELETE-B")];
     const created = await createGroup(ids);
     assert.equal(created.status, 200, JSON.stringify(created.body));
     const group = created.body.data[0].group as number;

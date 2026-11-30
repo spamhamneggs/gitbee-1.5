@@ -86,8 +86,30 @@ const { default: semesterRoutes } = await import("../api/routes/semester/semeste
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
 const { default: ClassRosterService } = await import("../api/services/class/classRosterService.js");
 const { prisma } = await import("../api/prisma/client.js");
+const { createToken } = await import("../api/utils/auth/auth.js");
+
+const sessionAdmin = {
+    id: 9001,
+    email: "external-calls-admin@example.test",
+    role: "Admin",
+    user_type: "staff",
+    student_id: null,
+    lecturer_code: "D5001",
+    credential_version: 0,
+};
+const originalFindUnique = prisma.user.findUnique;
+const sessionToken = createToken(
+    "D5001", "BN9001", "External Calls Admin", sessionAdmin.email,
+    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id,
+).token;
 
 const app = express();
+// These integration checks focus on upstream behavior; give every API request
+// a real signed session and resolve it to this isolated admin fixture.
+app.use((req, _res, next) => {
+    req.headers.authorization = `Bearer ${sessionToken}`;
+    next();
+});
 app.use("/api/semester", semesterRoutes);
 app.use("/api/user", userRoutes);
 
@@ -119,7 +141,10 @@ function captureInserts(t: TestContext) {
     return inserted;
 }
 
-before(() => SemesterService.clearCache());
+before(() => {
+    SemesterService.clearCache();
+    prisma.user.findUnique = (async () => sessionAdmin) as typeof originalFindUnique;
+});
 beforeEach(() => {
     SemesterService.clearCache();
     hits = {};
@@ -131,6 +156,7 @@ beforeEach(() => {
 after(async () => {
     upstream.closeAllConnections();
     upstream.close();
+    prisma.user.findUnique = originalFindUnique;
     await prisma.$disconnect();
 });
 

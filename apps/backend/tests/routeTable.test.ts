@@ -141,4 +141,18 @@ describe("API route table", () => {
       assert.equal(response.body.status, true);
     }
   });
+
+  it("keeps unmatched requests as 404s instead of applying route auth middleware", async () => {
+    for (const path of [
+      "/api/assessment/not-a-route",
+      "/api/class/not-a-route",
+      "/api/group/not-a-route",
+      "/api/outstanding-project/not-a-route",
+      "/api/project/not-a-route",
+      "/api/reviewed-project/not-a-route",
+      "/api/semester/not-a-route",
+    ]) {
+      assert.equal((await request(app).get(path)).status, 404, path);
+    }
+  });
 });

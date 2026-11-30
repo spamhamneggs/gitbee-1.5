@@ -5,9 +5,8 @@ import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
 
 const groupRoutes = express.Router();
 
-groupRoutes.use(AuthMiddleware());
-groupRoutes.post("/student/insert", RoleMiddleware("Student"), GroupHandler.createGroup);
-groupRoutes.get("/student/current", RoleMiddleware("Student"), GroupHandler.getStudentGroup);
-groupRoutes.patch("/lecturer/remove", RoleMiddleware(["Student", "Lecturer"]), GroupHandler.deleteGroup);
+groupRoutes.post("/student/insert", AuthMiddleware(), RoleMiddleware("Student"), GroupHandler.createGroup);
+groupRoutes.get("/student/current", AuthMiddleware(), RoleMiddleware("Student"), GroupHandler.getStudentGroup);
+groupRoutes.patch("/lecturer/remove", AuthMiddleware(), RoleMiddleware(["Student", "Lecturer"]), GroupHandler.deleteGroup);
 
 export default groupRoutes;

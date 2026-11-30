@@ -18,6 +18,13 @@ export default class ClassHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.lecturer_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
             sendSuccessResponse(res, await ClassService.listLecturerClasses(validationResult.data));
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
@@ -31,6 +38,13 @@ export default class ClassHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.lecturer_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
             sendSuccessResponse(res, await ClassService.listLecturerCourses(validationResult.data));
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
@@ -44,6 +58,13 @@ export default class ClassHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.student_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
             sendSuccessResponse(res, await ClassService.listStudentClasses(validationResult.data));
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
@@ -63,7 +84,11 @@ export default class ClassHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ClassService.listClassStudents(validationResult.data));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await ClassService.listClassStudents(validationResult.data, claims.nim));
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
         }

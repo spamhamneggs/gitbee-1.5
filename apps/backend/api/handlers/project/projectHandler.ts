@@ -114,7 +114,11 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ProjectService.listLecturerClassProjects(validationResult.data));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await ProjectService.listLecturerClassProjects(validationResult.data, claims.nim));
         } catch (error) {
             next(error);
         }
@@ -133,7 +137,17 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ProjectService.listLecturerGradedProjects(validationResult.data));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.lecturer_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
+            sendSuccessResponse(res, await ProjectService.listLecturerGradedProjects({
+                ...validationResult.data,
+                lecturer_id: claims.nim,
+            }));
         } catch (error) {
             next(error);
         }
@@ -148,7 +162,17 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ProjectService.listStudentClassProjects(validationResult.data));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.student_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
+            sendSuccessResponse(res, await ProjectService.listStudentClassProjects({
+                ...validationResult.data,
+                student_id: claims.nim,
+            }));
         } catch (error) {
             next(error);
         }
@@ -161,7 +185,14 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ProjectService.listStudentProjects(validationResult.data.student_id));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.student_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
+            sendSuccessResponse(res, await ProjectService.listStudentProjects(claims.nim));
         } catch (error) {
             next(error);
         }
@@ -201,7 +232,11 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await ProjectDashboardService.getHopDashboard(validationResult.data));
+            const claims = res.locals.authPayload as { userId?: unknown } | undefined;
+            if (typeof claims?.userId !== "number" || !Number.isSafeInteger(claims.userId) || claims.userId <= 0) {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await ProjectDashboardService.getHopDashboard(validationResult.data, claims.userId));
         } catch (error) {
             next(error);
         }

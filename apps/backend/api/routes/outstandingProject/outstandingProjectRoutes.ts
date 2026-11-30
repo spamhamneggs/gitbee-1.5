@@ -5,7 +5,6 @@ import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
 
 const outstandingProjectRoutes = express.Router();
 
-outstandingProjectRoutes.use(AuthMiddleware());
-outstandingProjectRoutes.post("/hop/insert", RoleMiddleware("HoP"), OutstandingProjectHandler.recordDecision);
+outstandingProjectRoutes.post("/hop/insert", AuthMiddleware(), RoleMiddleware("HoP"), OutstandingProjectHandler.recordDecision);
 
 export default outstandingProjectRoutes;

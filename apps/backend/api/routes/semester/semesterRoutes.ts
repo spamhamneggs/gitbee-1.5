@@ -4,8 +4,7 @@ import { AuthMiddleware } from "../../middlewares/authMiddleware.js";
 
 const semesterRoutes = express.Router();
 
-semesterRoutes.use(AuthMiddleware());
-semesterRoutes.get("/all", SemesterHandler.listSemesters);
-semesterRoutes.get("/current", SemesterHandler.getCurrentSemester);
+semesterRoutes.get("/all", AuthMiddleware(), SemesterHandler.listSemesters);
+semesterRoutes.get("/current", AuthMiddleware(), SemesterHandler.getCurrentSemester);
 
 export default semesterRoutes;

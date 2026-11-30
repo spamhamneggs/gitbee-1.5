@@ -1,5 +1,6 @@
 import { prisma } from "../../prisma/client.js";
 import { formatProjects } from "./projectService.js";
+import { ServiceError } from "../../utils/response/response.js";
 
 const projectWithChildren = {
     projectDetail: true,
@@ -122,7 +123,21 @@ export default class ProjectDashboardService {
      * Head of Program: finalized projects of their major (optionally only
      * outstanding or not), and recommended ones still waiting for a decision.
      */
-    static async getHopDashboard(params: { major_id: string; semester_id: string; is_outstanding?: string | undefined; search?: string | undefined }) {
+    static async getHopDashboard(
+        params: { major_id: string; semester_id: string; is_outstanding?: string | undefined; search?: string | undefined },
+        userId: number,
+    ) {
+        if (!Number.isSafeInteger(userId) || userId <= 0) {
+            throw new ServiceError("Unauthorized", 401);
+        }
+        const assignment = await prisma.hoPMajor.findFirst({
+            where: { user_id: userId, major_id: Number(params.major_id) },
+            select: { id: true },
+        });
+        if (!assignment) {
+            throw new ServiceError("You are not assigned to this major", 403);
+        }
+
         const searchCondition = memberSearch(params.search);
         const [reviewedProjects, notReviewedProjects] = await Promise.all([
             prisma.project.findMany({

@@ -172,6 +172,10 @@ export const getVerifiedAuthClaims = (req: Request): AuthClaims | null => {
     }
 
     const payload = verified.data as jwt.JwtPayload;
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) ||
+        payload.exp <= Math.floor(Date.now() / 1000)) {
+        return null;
+    }
     const email = typeof payload.email === "string" ? payload.email.trim() : "";
     const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
     const userId = payload.userId;

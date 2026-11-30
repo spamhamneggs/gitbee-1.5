@@ -68,6 +68,7 @@ const groupWhere = () => ({
 const tokenFor = (studentId = leaderId, role = "Student") => role === "Lecturer"
   ? lecturerToken
   : jwt.sign({
+    exp: Math.floor(Date.now() / 1000) + 3600,
     nim: studentId,
     role: ["Student"],
     activeRole: "Student",

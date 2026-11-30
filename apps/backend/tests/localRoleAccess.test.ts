@@ -16,6 +16,8 @@ const { AuthMiddleware } = await import("../api/middlewares/authMiddleware.js");
 const { RoleMiddleware } = await import("../api/middlewares/roleMiddleware.js");
 const { createLocalToken, createToken, normalizeRoles } = await import("../api/utils/auth/auth.js");
 const { default: GroupService } = await import("../api/services/group/groupService.js");
+const { default: ClassService } = await import("../api/services/class/classService.js");
+const { default: ProjectService } = await import("../api/services/project/projectService.js");
 
 const roles = ["Student", "Lecturer", "SCC", "HoP", "Admin"];
 const account = {
@@ -125,6 +127,7 @@ describe("local RoleMiddleware access", () => {
     assert.deepEqual(normalizeRoles("Student,Admin"), ["Student", "Admin"]);
     user = null;
     const token = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
       nim: "NIM1",
       email: "untracked@example.com",
       role: "Head of Program",
@@ -136,6 +139,7 @@ describe("local RoleMiddleware access", () => {
   it("rejects untracked legacy staff tokens but allows explicitly unprovisioned SSO students", async () => {
     user = null;
     const staleStaffToken = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
       nim: "STAFF1",
       email: "deleted-staff@example.com",
       role: ["Admin", "Lecturer"],
@@ -147,6 +151,7 @@ describe("local RoleMiddleware access", () => {
     }
 
     const unprovisionedStudentToken = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
       nim: "STUDENT1",
       email: "unprovisioned@example.com",
       role: ["Student"],
@@ -159,6 +164,7 @@ describe("local RoleMiddleware access", () => {
     assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 403);
 
     const switchedMarkerToken = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
       nim: "STUDENT1",
       email: "unprovisioned@example.com",
       role: ["Student"],
@@ -169,6 +175,7 @@ describe("local RoleMiddleware access", () => {
     assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(switchedMarkerToken))).status, 401);
 
     const escalatedMarkerToken = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
       nim: "STAFF1",
       email: "deleted-staff@example.com",
       role: ["Admin"],
@@ -202,6 +209,94 @@ describe("local RoleMiddleware access", () => {
       .set("Cookie", cookieFor(token))
       .send({ semester_id: "sem", course_id: "course", class: "class", group: 4 });
     assert.equal(response.status, 200, JSON.stringify(response.body));
+  });
+
+  it("passes the authenticated lecturer identity into group deletion authorization", async (t) => {
+    user = { ...account };
+    const token = createLocalToken(user).token;
+    t.mock.method(GroupService, "deleteGroup", async (_classRef, _group, studentId, lecturerId) => {
+      assert.equal(studentId, undefined);
+      assert.equal(lecturerId, "LOCAL1");
+      return { count: 1 };
+    });
+
+    const response = await request(app).patch("/api/group/lecturer/remove")
+      .set("Cookie", cookieFor(token))
+      .send({ semester_id: "sem", course_id: "course", class: "LA01", group: 4 });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  });
+
+  it("binds student class, group and project reads to the authenticated NIM", async (t) => {
+    user = null;
+    const studentId = "STUDENT-OWN";
+    const token = createToken(
+      studentId, "BN1", "Student", "student-owner@example.com",
+      ["Student"], "", "", "Student", undefined, 0, true,
+    ).token;
+    t.mock.method(ClassService, "listStudentClasses", async (params) => {
+      assert.equal(params.student_id, studentId);
+      return [];
+    });
+    t.mock.method(ClassService, "listClassStudents", async (_params, requesterId) => {
+      assert.equal(requesterId, studentId);
+      return [];
+    });
+    t.mock.method(GroupService, "getStudentGroup", async (_classRef, requesterId) => {
+      assert.equal(requesterId, studentId);
+      return [];
+    });
+    t.mock.method(ProjectService, "listStudentClassProjects", async (params) => {
+      assert.equal(params.student_id, studentId);
+      return { updatedProjects: [], classTransactions: null };
+    });
+    t.mock.method(ProjectService, "listStudentProjects", async (requesterId) => {
+      assert.equal(requesterId, studentId);
+      return [];
+    });
+
+    const auth = { Cookie: cookieFor(token) };
+    assert.equal((await request(app).get("/api/class/student/transaction")
+      .set(auth).query({ semester_id: "sem", student_id: "OTHER" })).status, 403);
+    assert.equal((await request(app).get("/api/group/student/current")
+      .set(auth).query({ semester_id: "sem", course_id: "course", class: "LA01", student_id: "OTHER" })).status, 403);
+    assert.equal((await request(app).get("/api/project/student/history")
+      .set(auth).query({ semester_id: "sem", course_id: "course", class: "LA01", student_id: "OTHER" })).status, 403);
+    assert.equal((await request(app).get("/api/project/student/all")
+      .set(auth).query({ student_id: "OTHER" })).status, 403);
+
+    assert.equal((await request(app).get("/api/class/student/transaction")
+      .set(auth).query({ semester_id: "sem", student_id: studentId })).status, 200);
+    assert.equal((await request(app).get("/api/class/student/list")
+      .set(auth).query({ semester_id: "sem", course_id: "course", class: "LA01" })).status, 200);
+    assert.equal((await request(app).get("/api/group/student/current")
+      .set(auth).query({ semester_id: "sem", course_id: "course", class: "LA01", student_id: studentId })).status, 200);
+    assert.equal((await request(app).get("/api/project/student/history")
+      .set(auth).query({ semester_id: "sem", course_id: "course", class: "LA01", student_id: studentId })).status, 200);
+    assert.equal((await request(app).get("/api/project/student/all")
+      .set(auth).query({ student_id: studentId })).status, 200);
+  });
+
+  it("binds lecturer class lookups and graded-project reads to the authenticated lecturer", async (t) => {
+    user = { ...account };
+    t.mock.method(ClassService, "listLecturerCourses", async (params) => {
+      assert.equal(params.lecturer_id, "LOCAL1");
+      return [];
+    });
+    t.mock.method(ProjectService, "listLecturerGradedProjects", async (params) => {
+      assert.equal(params.lecturer_id, "LOCAL1");
+      return [];
+    });
+    const token = createLocalToken(user).token;
+    const auth = { Cookie: cookieFor(token) };
+
+    assert.equal((await request(app).get("/api/class/lecturer/list-course")
+      .set(auth).query({ semester_id: "sem", lecturer_id: "OTHER" })).status, 403);
+    assert.equal((await request(app).get("/api/project/lecturer/all-reviewed")
+      .set(auth).query({ lecturer_id: "OTHER" })).status, 403);
+    assert.equal((await request(app).get("/api/class/lecturer/list-course")
+      .set(auth).query({ semester_id: "sem", lecturer_id: "LOCAL1" })).status, 200);
+    assert.equal((await request(app).get("/api/project/lecturer/all-reviewed")
+      .set(auth).query({ lecturer_id: "LOCAL1" })).status, 200);
   });
 
   it("rejects sessions with stale membership or credential versions", async () => {

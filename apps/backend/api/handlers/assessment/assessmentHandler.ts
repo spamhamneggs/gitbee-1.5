@@ -24,7 +24,18 @@ export default class AssessmentHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            sendSuccessResponse(res, await AssessmentService.gradeClass(validationResult.data));
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (validationResult.data.lecturer_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
+
+            sendSuccessResponse(
+                res,
+                await AssessmentService.gradeClass(validationResult.data, claims.nim),
+            );
         } catch (error) {
             sendServiceError(res, error, "Insert Failed");
         }

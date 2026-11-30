@@ -308,6 +308,26 @@ describe("backend session identity", () => {
     assert.equal((await request(app).get("/auth/session").set("Cookie", cookieFor(legacyToken))).status, 401);
   });
 
+  it("does not issue an unprovisioned SSO session without an Atlantis NIM", async (t) => {
+    user = null;
+    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
+    const originalFirst = prisma.user.findFirst;
+    prisma.user.findFirst = (async () => null) as typeof originalFirst;
+    t.after(() => { prisma.user.findFirst = originalFirst; });
+    t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+      status: true,
+      data: { BinusianID: "BN-TEST" },
+    }));
+
+    const microsoftToken = jwt.sign({
+      preferred_username: "student@example.com",
+      name: "Student",
+    }, "upstream-test-secret");
+    const response = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers["set-cookie"], undefined);
+  });
+
   it("restores legacy local sessions and SSO sessions without an embedded Microsoft token", async () => {
     for (const authMethod of ["local", "sso"]) {
       const payload = claims(createLocalToken(account).token);
@@ -438,6 +458,9 @@ describe("backend session identity", () => {
       assert.equal(response.status, 401);
       assert.equal(response.body.data, null);
       assert.equal(response.headers["cache-control"], "no-store");
+    }
+    for (const token of [sign({ ...payload, exp: 1 }), sign(withoutExpiry)]) {
+      assert.equal((await request(app).get("/protected/auth").set("Cookie", cookieFor(token))).status, 401);
     }
     user = { ...account, credential_version: 1 };
     assert.equal((await request(app).get("/auth/session").set("Cookie", cookieFor(valid))).status, 401);

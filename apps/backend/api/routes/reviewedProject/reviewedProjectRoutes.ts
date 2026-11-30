@@ -5,7 +5,6 @@ import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
 
 const reviewedProjectRoutes = express.Router();
 
-reviewedProjectRoutes.use(AuthMiddleware());
-reviewedProjectRoutes.post("/scc/insert", RoleMiddleware("SCC"), ReviewedProjectHandler.recordReview);
+reviewedProjectRoutes.post("/scc/insert", AuthMiddleware(), RoleMiddleware("SCC"), ReviewedProjectHandler.recordReview);
 
 export default reviewedProjectRoutes;

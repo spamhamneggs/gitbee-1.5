@@ -9,21 +9,19 @@ const projectRoutes = express.Router();
 projectRoutes.get("/all", ProjectHandler.listExploreProjects);
 projectRoutes.get("/detail", ProjectHandler.getProject);
 
-projectRoutes.use(AuthMiddleware());
-
 // Student
-projectRoutes.post("/insert", RoleMiddleware("Student"), ProjectHandler.submitProject);
-projectRoutes.get("/student/history", RoleMiddleware("Student"), ProjectHandler.listStudentClassProjects);
-projectRoutes.get("/student/all", RoleMiddleware("Student"), ProjectHandler.listStudentProjects);
+projectRoutes.post("/insert", AuthMiddleware(), RoleMiddleware("Student"), ProjectHandler.submitProject);
+projectRoutes.get("/student/history", AuthMiddleware(), RoleMiddleware("Student"), ProjectHandler.listStudentClassProjects);
+projectRoutes.get("/student/all", AuthMiddleware(), RoleMiddleware("Student"), ProjectHandler.listStudentProjects);
 
 // Lecturer
-projectRoutes.get("/lecturer/class", RoleMiddleware("Lecturer"), ProjectHandler.listLecturerClassProjects);
-projectRoutes.get("/lecturer/all-reviewed", RoleMiddleware("Lecturer"), ProjectHandler.listLecturerGradedProjects);
+projectRoutes.get("/lecturer/class", AuthMiddleware(), RoleMiddleware("Lecturer"), ProjectHandler.listLecturerClassProjects);
+projectRoutes.get("/lecturer/all-reviewed", AuthMiddleware(), RoleMiddleware("Lecturer"), ProjectHandler.listLecturerGradedProjects);
 
 // SCC, Head of Program and Admin dashboards
-projectRoutes.get("/scc/dashboard", RoleMiddleware("SCC"), ProjectHandler.getSccDashboard);
-projectRoutes.get("/hop/dashboard", RoleMiddleware("HoP"), ProjectHandler.getHopDashboard);
-projectRoutes.get("/admin/dashboard", RoleMiddleware("Admin"), ProjectHandler.getAdminDashboard);
-projectRoutes.patch("/admin/disable-toggle", RoleMiddleware("Admin"), ProjectHandler.toggleProjectDisabled);
+projectRoutes.get("/scc/dashboard", AuthMiddleware(), RoleMiddleware("SCC"), ProjectHandler.getSccDashboard);
+projectRoutes.get("/hop/dashboard", AuthMiddleware(), RoleMiddleware("HoP"), ProjectHandler.getHopDashboard);
+projectRoutes.get("/admin/dashboard", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.getAdminDashboard);
+projectRoutes.patch("/admin/disable-toggle", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.toggleProjectDisabled);
 
 export default projectRoutes;

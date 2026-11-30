@@ -78,6 +78,7 @@ const lecturerToken = createToken(
 ).token;
 const tokenWithClaims = (claims: Record<string, unknown>) =>
   jwt.sign({
+    exp: Math.floor(Date.now() / 1000) + 3600,
     nim: "claims-admin", email: "claims@example.com", userId: 104,
     activeRole: "Admin", authMethod: "sso", credentialVersion: 0,
     ...claims,

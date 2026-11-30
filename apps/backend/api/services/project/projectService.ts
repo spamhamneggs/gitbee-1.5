@@ -292,7 +292,11 @@ export default class ProjectService {
     /** The project with this id, as a one-element list (empty when there is none). */
     static async getProjectDetail(id: number) {
         const projects = await prisma.project.findMany({
-            where: { id },
+            where: {
+                id,
+                is_disable: 0,
+                assessment: { isNot: null },
+            },
             include: projectWithChildren
         });
         return formatProjects(projects);
@@ -318,7 +322,20 @@ export default class ProjectService {
      * A lecturer's view of one class: its projects (with grades once the class
      * is finalized), the groups still waiting to submit, and the head counts.
      */
-    static async listLecturerClassProjects(params: ClassFilter) {
+    static async listLecturerClassProjects(params: ClassFilter, authenticatedLecturerId: string) {
+        const assignment = await prisma.classTransaction.findFirst({
+            where: {
+                semester_id: params.semester_id,
+                course_code: params.course_id,
+                class: params.class,
+                lecturer_code: authenticatedLecturerId,
+            },
+            select: { id: true },
+        });
+        if (!assignment) {
+            throw new ServiceError("You are not assigned to this class", 403);
+        }
+
         const classExists = await prisma.class.findFirst({ where: params });
 
         const projects = await prisma.project.findMany({
