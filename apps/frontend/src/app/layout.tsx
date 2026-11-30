@@ -6,6 +6,7 @@ import Header from "./components/layout/Header";
 import Footer from "./components/layout/Footer";
 import MsalProviderWrapper from "./provider/MsalProviderWrapper";
 import { AuthProvider } from "./context/AuthContext";
+import { Toaster } from "@/components/ui/toaster";
 
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
@@ -46,15 +47,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" data-scroll-behavior="smooth">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${outfit.variable} ${montserrat.variable} ${poppins.variable} antialiased bg-gray-50`}
+        className={`${geistSans.variable} ${geistMono.variable} ${outfit.variable} ${montserrat.variable} ${poppins.variable} antialiased bg-gray-50 min-h-screen flex flex-col`}
       >
         <AuthProvider>
           <MsalProviderWrapper>
             <Header />
-            {children}
+            <main className="min-w-0 flex-1">{children}</main>
             <Footer />
+            <Toaster />
           </MsalProviderWrapper>
         </AuthProvider>
       </body>

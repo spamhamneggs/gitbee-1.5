@@ -11,7 +11,6 @@ import {
 import DashboardSccComponent from "@/app/components/dashboard-scc/DashboardSccComponent";
 import ProjectDetailScc from "@/app/components/dashboard-scc/ProjectDetailScc";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import { BsCalendar4Range } from "react-icons/bs";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import DDMenu from "@/app/components/DDMenu";
@@ -31,7 +30,7 @@ const Page = () => {
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultListSemester = await getAllSemester();
@@ -45,7 +44,7 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const fetchProjectData = useCallback(async () => {
     const resultProject = await getAllProjects(
@@ -154,7 +153,6 @@ const Page = () => {
           </div>
         </div>
       )}
-      <Toaster />
       {showDevelopers ? (
         <ProjectDetailScc
           setShowDevelopers={setShowDevelopers}

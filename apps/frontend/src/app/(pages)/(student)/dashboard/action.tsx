@@ -1,56 +1,30 @@
-export const getAllSemester = async () => {
+const getDashboardData = async (path: string, params?: Record<string, string>, signal?: AbortSignal) => {
   try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`
-    );
+    const api = process.env.NEXT_PUBLIC_BACKEND_API;
+    if (!api) throw new Error("NEXT_PUBLIC_BACKEND_API is not configured");
+    const url = new URL(path, api.endsWith("/") ? api : `${api}/`);
+    url.search = new URLSearchParams(params).toString();
+    const response = await fetch(url, { credentials: "include", ...(signal ? { signal } : {}) });
     const result = await response.json();
-
-    if (result.status) {
-      return {
-        success: true,
-        data: result.data ? result.data.reverse().slice(0, 7) : "",
-      };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
+    if (!response.ok || !result.status) throw new Error("Course data request failed");
+    return { success: true as const, data: result.data };
+  } catch (error) {
+    if (!signal?.aborted) console.warn("Dashboard API request failed:", error);
+    return { success: false as const, message: "Could not load your course data. Please try again." };
   }
 };
 
-export const getCurrentSemester = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
+export const getAllSemester = async (signal?: AbortSignal) => {
+  const result = await getDashboardData("semester/all", undefined, signal);
+  if (!result.success) return result;
+  return Array.isArray(result.data)
+    ? { success: true as const, data: [...result.data].reverse().slice(0, 7) }
+    : { success: false as const, message: "Could not load semesters. Please try again." };
 };
 
-export const getTranscationByStudent = async (
-  semester_id: string,
-  student_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/transaction?semester_id=${semester_id}&student_id=${student_id}`
-    );
-    const result = await response.json();
+export const getCurrentSemester = (signal?: AbortSignal) => getDashboardData("semester/current", undefined, signal);
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
+export const getTranscationByStudent = (semester_id: string, student_id: string, signal?: AbortSignal) => {
+  if (!semester_id || !student_id) return Promise.resolve({ success: false as const, message: "Select a semester to view your courses." });
+  return getDashboardData("class/student/transaction", { semester_id, student_id }, signal);
 };

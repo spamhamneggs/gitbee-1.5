@@ -94,133 +94,103 @@ function PopUpJoinGroup(props: PopUpJoinGroupProps) {
     }
 
     props.setLoading(true);
-    const result = await createGroup({
-      semester_id: props.semester_id,
-      course_id: props.course_code,
-      student_ids: selectedStudents,
-      class_id: props.class_id,
-    });
-    if (result?.success) {
-      props.toast({
-        title: "Successfully created.",
-        description: `Your Group has been successfully created`,
+    try {
+      const result = await createGroup({
+        semester_id: props.semester_id,
+        course_id: props.course_code,
+        student_ids: selectedStudents,
+        class_id: props.class_id,
       });
-    } else {
-      props.toast({
-        title: "Oops! Something went wrong!",
-        // The server's reason (e.g. "Not enrolled in this class: …") when it
-        // answered; the generic text only when it couldn't be reached.
-        description:
-          result?.message ??
-          `Your Group hasn't been successfully created. You can try again later`,
-      });
+      if (!result?.success) {
+        props.toast({
+          title: "Group could not be created",
+          description: result?.message ?? "Check your connection and try again.",
+          variant: "destructive",
+        });
+        return;
+      }
+      props.toast({ title: "Group created", description: "Review your group before adding your project." });
+      await props.fetchData();
+      props.setCurrentStep(2);
+    } finally {
+      props.setLoading(false);
     }
-    props.fetchData();
-    props.setLoading(false);
-    props.setCurrentStep(2);
   };
 
   return (
-    <div
-      onClick={(e) => e.stopPropagation()}
-      className="bg-gray-50 border-x border-b min-w-96 w-full max-w-[80vw] rounded-b-md h-auto max-h-[calc(80vh-8rem)] flex flex-col px-10 pt-3 pb-7 gap-5 overflow-y-auto"
-    >
-      <div className="w-full flex justify-between items-center">
-        <div className="text-center py-3 rounded-md text-xl">
-          Group Class B012
+    <div className="flex min-w-0 flex-col gap-6 px-5 py-6 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-900">Create your group</h3>
+          <p className="mt-1 text-sm text-slate-500">Class {props.class_id.toUpperCase()}</p>
         </div>
-        <div
-          className="text-end text-primary-orange cursor-pointer"
-          onClick={addMember}
-        >
-          + Add member
-        </div>
+        <Button type="button" variant="outline" size="sm" onClick={addMember} className="text-primary-binus">
+          Add member
+        </Button>
       </div>
-      <div className="w-full h-fit flex flex-col gap-5">
-        {Array.from({ length: totalMember }).map((_, i) => (
+      <div className="flex flex-col gap-4">
+        {Array.from({ length: totalMember }).map((_, index) => (
           <Popover
-            // eslint-disable-next-line @eslint-react/no-array-index-key -- member slots have no stable id; position is their identity and sibling state (openStates, togglePopover, selectedStudents) is indexed the same way
-            key={i}
-            open={openStates[i] ?? false}
-            onOpenChange={(isOpen) => togglePopover(i, isOpen)}
+            // eslint-disable-next-line @eslint-react/no-array-index-key -- member slots keep their position when new slots are appended
+            key={index}
+            open={openStates[index] ?? false}
+            onOpenChange={(isOpen) => togglePopover(index, isOpen)}
           >
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={openStates[i]}
-                className="w-full justify-between"
-                disabled={i === 0}
-              >
-                {slotLabel(selectedStudents[i])}
-
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="min-w-96 w-[50rem] max-w-[80vw] p-0">
-              <Command>
-                <CommandInput placeholder="Search student..." />
-                <CommandList>
-                  <CommandEmpty>No student found.</CommandEmpty>
-                  <CommandGroup>
-                    {props.listStudent.map((student) => (
-                      <CommandItem
-                        key={student.student_id}
-                        value={student.student_id}
-                        onSelect={(currentValue: string) => {
-                          handleSelect(
-                            i,
-                            sameStudentId(currentValue, selectedStudents[i])
-                              ? ""
-                              : currentValue
-                          );
-                          togglePopover(i, false);
-                        }}
-                        disabled={
-                          selectedStudents.some((selected) =>
-                            sameStudentId(selected, student?.student_id)
-                          ) ||
-                          student.is_disable === 1
-                        }
-                      >
-                        <Check
-                          className={cn(
-                            "mr-2 h-4 w-4",
-                            sameStudentId(selectedStudents[i], student.student_id)
-                              ? "opacity-100"
-                              : "opacity-0"
-                          )}
-                        />
-                        {student.student_id} - {student.student_name}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
+            <div className="min-w-0 space-y-2">
+              <label htmlFor={`group-member-${index}`} className="block text-sm font-medium text-slate-700">
+                {index === 0 ? "You, the group leader" : `Member ${index + 1}`}
+              </label>
+              <PopoverTrigger asChild>
+                <Button
+                  id={`group-member-${index}`}
+                  type="button"
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={openStates[index] ?? false}
+                  className="h-auto min-h-11 w-full min-w-0 justify-between whitespace-normal text-left text-slate-700"
+                  disabled={index === 0}
+                >
+                  <span className="min-w-0 break-words text-slate-700">{slotLabel(selectedStudents[index])}</span>
+                  <ChevronsUpDown aria-hidden="true" className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] p-0">
+                <Command>
+                  <CommandInput placeholder="Search student..." />
+                  <CommandList>
+                    <CommandEmpty>No student found.</CommandEmpty>
+                    <CommandGroup>
+                      {props.listStudent.map((student) => (
+                        <CommandItem
+                          key={student.student_id}
+                          value={student.student_id}
+                          onSelect={(currentValue: string) => {
+                            handleSelect(index, sameStudentId(currentValue, selectedStudents[index]) ? "" : currentValue);
+                            togglePopover(index, false);
+                          }}
+                          disabled={selectedStudents.some((selected) => sameStudentId(selected, student.student_id)) || student.is_disable === 1}
+                        >
+                          <Check aria-hidden="true" className={cn("mr-2 h-4 w-4 shrink-0", sameStudentId(selectedStudents[index], student.student_id) ? "opacity-100" : "opacity-0")} />
+                          <span className="min-w-0 break-words text-slate-700">{student.student_id} - {student.student_name}</span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </div>
           </Popover>
         ))}
       </div>
-      <div className="px-1 cursor-pointer flex justify-start items-center gap-2">
-        <input
-          type="checkbox"
-          name="agreement"
-          id="agreement"
-          value="Agree"
-          checked={isAgreementChecked}
-          onChange={handleCheckboxChange}
-        />
-        <label htmlFor="agreement" className="cursor-pointer">
-          I acknowledge that I am responsible for moderating the group and
-          ensuring discussions remain respectful and lawful.
+      <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-4">
+        <input type="checkbox" name="agreement" id="agreement" checked={isAgreementChecked} onChange={handleCheckboxChange} className="mt-1 h-4 w-4 shrink-0 accent-primary-binus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus" />
+        <label htmlFor="agreement" className="text-sm leading-6 text-slate-600">
+          I acknowledge that I am responsible for moderating the group and ensuring discussions remain respectful and lawful.
         </label>
       </div>
-      <div
-        className="bg-primary-binus w-full text-white text-center py-2 rounded-md text-xl cursor-pointer"
-        onClick={handleCreate}
-      >
-        Create Group
-      </div>
+      <Button type="button" className="w-full bg-primary-binus text-white hover:bg-primary-binus/90" onClick={handleCreate}>
+        Create group
+      </Button>
     </div>
   );
 }

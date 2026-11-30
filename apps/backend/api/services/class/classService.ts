@@ -79,7 +79,7 @@ export default class ClassService {
                 class: studentData.class,
                 lecturer_code: classData?.lecturer_code ?? null,
                 lecturer_name: classData?.lecturer_name ?? null,
-                course_code: classData?.course_code ?? null,
+                course_code: studentData.course_code,
                 course_name: classData?.course_name ?? null,
                 location: classData?.location ?? null
             };

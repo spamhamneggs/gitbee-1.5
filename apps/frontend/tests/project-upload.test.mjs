@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+const sources = Object.fromEntries(await Promise.all(["PopUpInsert", "PopUpJoinGroup"].map(async (name) => {
+  const source = await readFile(new URL(`../src/app/components/course/${name}.tsx`, import.meta.url), "utf8");
+  return [name, ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText];
+})));
+function elements(node) {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== "object") return [];
+  return [node, ...elements(node.props.children)];
+}
+function text(node) {
+  if (Array.isArray(node)) return node.map(text).join("");
+  if (!node || typeof node === "boolean") return "";
+  return typeof node === "object" ? text(node.props.children) : String(node);
+}
+const control = (tree, label) => elements(tree).find((node) => ["button", "Button"].includes(node.type) && text(node).trim() === label);
+const member = { student_id: "2702000001", student_name: "Andi Wijaya", group: 1 };
+const defaultProps = {
+  course_code: "COMP6047", semester_id: "2026-1", class_id: "LA65E", lecturer_id: "D1", userId: member.student_id,
+  groupMembers: [], group: 1, listStudent: [member], categories: [{ id: 1, name: "Web" }], technologies: [{ id: 1, name: "React" }],
+  fetchData() {}, toast() {}, setCurrentStep() {}, setLoading() {}, setShowInsertForm() {},
+};
+
+/* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
+function harness(name, overrides = {}, actions = {}) {
+  const state = [];
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const props = { ...defaultProps, ...overrides };
+  const exports = {};
+  runInNewContext(sources[name], {
+    exports, console,
+    URL: { createObjectURL: () => "blob:preview", revokeObjectURL() {} },
+    FileReader: class {
+      readAsDataURL() { this.result = "data:application/pdf;base64,JVBERg=="; queueMicrotask(() => this.onload()); }
+    },
+    require(module) {
+      if (module === "react/jsx-runtime") return { jsx, jsxs: jsx };
+      if (module === "react") return {
+        useState(initial) {
+          const index = cursor++;
+          if (!(index in state)) state[index] = initial;
+          return [state[index], (next) => { state[index] = typeof next === "function" ? next(state[index]) : next; }];
+        },
+        useMemo: (callback) => callback(), useRef: (current) => ({ current }), useEffect() {},
+      };
+      if (module === "@/app/context/AuthContext") return { useAuth: () => ({ session: { nim: member.student_id } }) };
+      if (module === "@/app/(pages)/(student)/course/actions") return actions;
+      if (module === "@/lib/utils") return { cn: (...names) => names.filter(Boolean).join(" ") };
+      if (module === "framer-motion") return { motion: { div: "div" } };
+      if (module.startsWith("@/components/ui/") || module.startsWith("react-icons/") || ["lucide-react", "next/link", "next/image", "./PopUpJoinGroup"].includes(module)) {
+        return new Proxy({ __esModule: true }, { get: (target, key) => key in target ? target[key] : key === "default" ? module.split("/").at(-1) : key });
+      }
+      throw new Error(`Unexpected module: ${module}`);
+    },
+  });
+  const render = () => { cursor = 0; return exports.default(props); };
+  return { render, props };
+}
+/* eslint-enable @eslint-react/no-unnecessary-use-prefix */
+
+test("group creation names the actual class and requires consent", async () => {
+  const messages = [];
+  let created = false;
+  const group = harness("PopUpJoinGroup", { toast: (message) => messages.push(message) }, {
+    createGroup: async () => { created = true; },
+  });
+  assert.match(text(group.render()), /Class LA65E/);
+  assert.doesNotMatch(text(group.render()), /B012/);
+  await control(group.render(), "Create group").props.onClick();
+  assert.equal(created, false);
+  assert.match(messages[0].description, /agree/);
+});
+
+for (const success of [false, true]) {
+  test(`group creation ${success ? "refreshes before advancing" : "keeps the current step and shows the failure"}`, async () => {
+    const events = [];
+    const group = harness("PopUpJoinGroup", {
+      setLoading: (busy) => events.push(`busy:${busy}`),
+      setCurrentStep: (step) => events.push(`step:${step}`),
+      fetchData: async () => { events.push("refresh"); },
+      toast: (message) => events.push(message.variant ?? "success"),
+    }, { createGroup: async () => ({ success, message: "Student is not enrolled" }) });
+    elements(group.render()).find((node) => node.type === "input").props.onChange({ target: { checked: true } });
+    await control(group.render(), "Create group").props.onClick();
+    assert.deepEqual(events, success
+      ? ["busy:true", "success", "refresh", "step:2", "busy:false"]
+      : ["busy:true", "destructive", "busy:false"]);
+  });
+}
+
+test("an existing group opens its review and the dialog restores focus to Upload", () => {
+  let focused = false;
+  let closed = false;
+  const upload = harness("PopUpInsert", {
+    groupMembers: [member], restoreFocusRef: { current: { focus: () => { focused = true; } } },
+    setShowInsertForm: (open) => { closed = !open; },
+  });
+  assert.match(text(upload.render()), /Review your group/);
+  assert.ok(!elements(upload.render()).some((node) => node.type === "PopUpJoinGroup"));
+  const content = elements(upload.render()).find((node) => node.type === "DialogContent");
+  content.props.onCloseAutoFocus({ preventDefault() {} });
+  assert.equal(focused, true);
+  upload.render().props.onOpenChange(false);
+  assert.equal(closed, true);
+});
+
+test("a failed project submission keeps the filled preview open for retry", async () => {
+  let closed = false;
+  let refreshed = false;
+  const messages = [];
+  const upload = harness("PopUpInsert", {
+    groupMembers: [member], setShowInsertForm: () => { closed = true; },
+    fetchData: () => { refreshed = true; }, toast: (message) => messages.push(message),
+  }, { insertProject: async () => ({ success: false, message: "Please retry" }) });
+  control(upload.render(), "Continue to project details").props.onClick();
+  for (const [id, value] of [["project_name", "Campus Connect"], ["project_description", "A".repeat(110)], ["github_link", "https://github.com/example/project"], ["project_link", "https://example.com"]]) {
+    elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { value } });
+  }
+  for (const id of ["cover", "gallery", "documentation"]) {
+    const file = new File(["sample"], id === "documentation" ? "project.pdf" : "project.png");
+    elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { files: [file] } });
+  }
+  elements(upload.render()).find((node) => node.props.id === "category").props.onChange({ target: { value: "1" } });
+  await control(upload.render(), "Review project").props.onClick();
+  assert.ok(control(upload.render(), "Submit project"), "valid files reach the preview");
+  await control(upload.render(), "Submit project").props.onClick();
+  assert.equal(closed, false);
+  assert.equal(refreshed, false);
+  assert.equal(messages.at(-1).variant, "destructive");
+  assert.match(text(upload.render()), /Campus Connect/);
+  assert.ok(control(upload.render(), "Submit project"));
+});
+
+
+test("invalid project fields keep the form open and expose their error messages", async () => {
+  const upload = harness("PopUpInsert", { groupMembers: [member] });
+  control(upload.render(), "Continue to project details").props.onClick();
+  await control(upload.render(), "Review project").props.onClick();
+  const nodes = elements(upload.render());
+  const category = nodes.find((node) => node.props.id === "category");
+  assert.equal(category.props["aria-invalid"], true);
+  const error = nodes.find((node) => node.props.id === category.props["aria-describedby"]);
+  assert.match(text(error), /Choose a category/);
+  assert.equal(error.props.role, "alert");
+  assert.equal(control(upload.render(), "Submit project"), undefined);
+});

@@ -43,7 +43,6 @@ import {
   getAllGroupByClass,
 } from "./actions";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import Loading from "@/app/components/Loading";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/app/context/AuthContext";
@@ -591,7 +590,6 @@ const Page = () => {
         />
       )}
       {loading && <Loading />}
-      <Toaster />
     </motion.div>
   );
 };

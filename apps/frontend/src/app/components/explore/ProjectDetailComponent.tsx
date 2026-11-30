@@ -7,7 +7,6 @@ import { IoIosArrowRoundBack, IoIosVideocam } from "react-icons/io";
 import { SiGithub } from "react-icons/si";
 import { getProjectById } from "@/app/(pages)/explore/actions";
 import { useAuth } from "@/app/context/AuthContext";
-import { useToast } from "@/hooks/use-toast";
 
 interface ProjectDetailProps {
   selectedProjectId: string;
@@ -19,28 +18,37 @@ interface ProjectDetailProps {
 
 function ProjectDetailComponent(props: ProjectDetailProps) {
   const { session } = useAuth();
-  const { toast } = useToast();
-  const [detailProject, setDetailProject] = useState<any>();
+  const [result, setResult] = useState<{ id: string; project: any; error?: string } | null>(null);
+  const detailProject = result?.id === props.selectedProjectId ? result.project : undefined;
+  const loadError = result?.id === props.selectedProjectId ? result.error : undefined;
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: { opacity: 1, transition: { duration: 1 } },
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
   useEffect(() => {
-    const fetchSelectedProject = async () => {
-      const resultProject = await getProjectById(props.selectedProjectId);
-      if (resultProject.success) {
-        setDetailProject(resultProject.data[0]);
-      } else {
-        toast({ title: "Could not load project details", description: resultProject.message });
-      }
-    };
-    fetchSelectedProject();
-  }, [props.selectedProjectId, toast]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
+    let cancelled = false;
+    const id = props.selectedProjectId;
+    getProjectById(id).then((response) => {
+      if (cancelled) return;
+      const project = response.success && Array.isArray(response.data) ? response.data[0] : null;
+      setResult(project
+        ? { id, project }
+        : { id, project: null, error: response.success ? "This project is no longer available." : response.message });
+    }).catch(() => {
+      if (!cancelled) setResult({ id, project: null, error: "Could not load project details. Return to Explore and try again." });
+    });
+    return () => { cancelled = true; };
+  }, [props.selectedProjectId]);
 
-
+  if (!detailProject) {
+    return (
+      <div className="mx-4 mb-14 rounded-xl border border-slate-200 bg-white p-6 sm:mx-9">
+        <button type="button" className="mb-6 rounded text-sm text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus" onClick={() => { props.setShowDevelopers(false); props.setSelectedProjectId(""); }}>Back to Explore</button>
+        <p role={loadError ? "alert" : "status"} className="text-sm text-slate-600">{loadError ?? "Loading project details..."}</p>
+      </div>
+    );
+  }
 
   return (
     <motion.div
@@ -55,7 +63,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
         } w-[30rem] h-full py-2 opacity-100 flex flex-col gap-5 transition-all ease-in-out duration-500 overflow-hidden`}
         variants={containerVariants}
       >
-        {detailProject?.projectGroups.map((student: any) => (
+        {detailProject?.projectGroups?.map((student: any) => (
           <Link
             key={student?.student_id}
             href={{
@@ -106,14 +114,14 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
                 {detailProject?.projectDetail?.title}
               </h1>
               <h3 className="text-sm text-gray-500">
-                By Kelson Edbert S, Timothy Darren, Nicholas Chandra
+                By {detailProject.projectGroups?.map((member: any) => member.student_name).join(", ")}
               </h3>
               <div className="h-fit flex-grow my-3 pr-10">
                 <h1 className="text-balance text-gray-700">
                   {detailProject?.projectDetail?.description}
                 </h1>
               </div>
-              {session && session?.activeRole != "Student" && (
+              {session && session?.activeRole != "Student" && detailProject?.projectDetail?.github_link && (
                 <Link
                   href={
                     detailProject?.projectDetail?.github_link
@@ -126,7 +134,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
                   {detailProject?.projectDetail?.github_link}
                 </Link>
               )}
-              <Link
+              {detailProject?.projectDetail?.project_link && <Link
                 href={
                   detailProject?.projectDetail?.project_link
                     ? detailProject?.projectDetail?.project_link
@@ -136,7 +144,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
               >
                 <BsGlobe2 fill="#EB9327" />{" "}
                 {detailProject?.projectDetail?.project_link}
-              </Link>
+              </Link>}
 
               {detailProject?.projectDetail?.video_link &&
                 detailProject?.projectDetail?.video_link != "" && (
@@ -150,25 +158,21 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
                 )}
             </div>
             <div className="w-1/3">
-              <Image
-                src={
-                  detailProject?.projectDetail?.thumbnail
-                    ? detailProject?.projectDetail?.thumbnail
-                    : ""
-                }
+              {detailProject?.projectDetail?.thumbnail?.trim() && <Image
+                src={detailProject.projectDetail.thumbnail}
                 width={800}
                 height={500}
                 alt="Project thumbnail"
                 unoptimized
                 className="w-full h-auto rounded-md border object-cover"
-              />
+              />}
             </div>
           </div>
           <div className="w-full h-96 my-3 flex overflow-auto gap-3 pb-2">
-            {detailProject?.galleries.map((gallery: any) => (
+            {detailProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
                 key={gallery?.image}
-                src={gallery?.image ? gallery?.image : ""}
+                src={gallery.image}
                 width={576}
                 height={384}
                 alt="Gallery image"
@@ -178,7 +182,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
             ))}
           </div>
 
-          {session && session?.activeRole != "Student" && (
+          {session && session?.activeRole != "Student" && detailProject?.projectDetail?.documentation?.trim() && (
             <Link
               href={
                 detailProject?.projectDetail?.documentation
@@ -190,8 +194,9 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
               Download PDF File
             </Link>
           )}
-          {session && session?.activeRole != "Student" && (
+          {session && session?.activeRole != "Student" && detailProject?.projectDetail?.documentation?.trim() && (
             <iframe
+              title="Project documentation"
               src={
                 detailProject?.projectDetail?.documentation
                   ? detailProject?.projectDetail?.documentation

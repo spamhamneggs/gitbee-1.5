@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import axios from "axios";
+import express from "express";
+import request from "supertest";
+
+process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
+const { prisma } = await import("../api/prisma/client.js");
+const { default: SemesterService } = await import("../api/services/semester/semesterService.js");
+const { default: ClassService } = await import("../api/services/class/classService.js");
+const { default: semesterRoutes } = await import("../api/routes/semester/semesterRoutes.js");
+
+function stub(t: TestContext, target: object, method: string, replacement: unknown) {
+    const model = target as Record<string, unknown>;
+    const previous = model[method];
+    model[method] = replacement;
+    t.after(() => { model[method] = previous; });
+}
+
+function configure(t: TestContext, api: string) {
+    const previous = process.env.BLUEJACK_API;
+    process.env.BLUEJACK_API = api;
+    t.after(() => {
+        if (previous === undefined) delete process.env.BLUEJACK_API;
+        else process.env.BLUEJACK_API = previous;
+    });
+}
+
+test("local semesters combine both rosters and choose the latest saved semester numerically", async (t) => {
+    configure(t, "");
+    t.mock.method(axios, "get", async () => { throw new Error("Local operation must not call BLUEJACK"); });
+    stub(t, prisma.classTransaction, "findMany", async () => [
+        { semester_id: "2026-2" }, { semester_id: "2026-10" }, { semester_id: " " }
+    ]);
+    stub(t, prisma.studentListTransaction, "findMany", async () => [
+        { semester_id: "2026-2" }, { semester_id: "2026-1" }
+    ]);
+    assert.deepEqual((await SemesterService.getAllSemesterData()).data, [
+        { SemesterID: "2026-1", Description: "Semester 2026-1" },
+        { SemesterID: "2026-2", Description: "Semester 2026-2" },
+        { SemesterID: "2026-10", Description: "Semester 2026-10" }
+    ]);
+    assert.deepEqual((await SemesterService.getCurrentSemesterData()).data,
+        { SemesterId: "2026-10", Description: "Semester 2026-10" });
+});
+
+test("an empty local database returns successful empty semester responses over HTTP", async (t) => {
+    configure(t, "");
+    stub(t, prisma.classTransaction, "findMany", async () => []);
+    stub(t, prisma.studentListTransaction, "findMany", async () => []);
+    const app = express().use("/semester", semesterRoutes);
+    const all = await request(app).get("/semester/all").expect(200);
+    assert.equal(all.body.status, true);
+    assert.deepEqual(all.body.data, []);
+    const active = await request(app).get("/semester/current").expect(200);
+    assert.equal(active.body.status, true);
+    assert.equal(active.body.data, null);
+});
+
+test("configured BLUEJACK responses retain their original shape and do not query local semesters", async (t) => {
+    configure(t, "https://semester.example/");
+    const all = [{ SemesterID: "remote-id", Description: "Official semester" }];
+    const active = { SemesterId: "remote-id", Description: "Official semester" };
+    t.mock.method(axios, "get", async (url: string) => ({ data: url.endsWith("/Active") ? active : all }));
+    stub(t, prisma.classTransaction, "findMany", async () => { throw new Error("Unexpected local lookup"); });
+    assert.deepEqual((await SemesterService.getAllSemesterData()).data, all);
+    assert.deepEqual((await SemesterService.getCurrentSemesterData()).data, active);
+});
+
+test("a configured service outage remains an error instead of silently choosing another semester", async (t) => {
+    configure(t, "https://semester.example/");
+    t.mock.method(axios, "get", async () => { throw new Error("Offline"); });
+    assert.equal((await SemesterService.getAllSemesterData()).status, false);
+    assert.equal((await SemesterService.getCurrentSemesterData()).status, false);
+});
+
+test("enrolments retain the course code even before class metadata has been imported", async (t) => {
+    stub(t, prisma.studentListTransaction, "findMany", async () => [
+        { id: 1, student_id: "001", student_name: "Student", course_code: "COMP1", class: "LA01", semester_id: "2026-1" }
+    ]);
+    stub(t, prisma.classTransaction, "findMany", async () => []);
+    const result = await ClassService.listStudentClasses({ student_id: "001", semester_id: "2026-1" });
+    assert.equal(result[0]?.course_code, "COMP1");
+    assert.equal(result[0]?.lecturer_name, null);
+});
