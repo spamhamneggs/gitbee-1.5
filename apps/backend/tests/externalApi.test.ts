@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { after, beforeEach, describe, it } from "node:test";
 import {
     createExternalApi,
@@ -36,6 +37,7 @@ const tempFile = (name: string, contents: string | Buffer) => {
 // (`always`), and answer {"ok":true} otherwise. Requests are counted per
 // method and path in `hits`.
 let hits: Record<string, number> = {};
+const gzipped = gzipSync(JSON.stringify({ ok: true, padding: "x".repeat(4_000) }));
 const upstream = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://stub");
     const key = `${req.method} ${url.pathname}`;
@@ -49,10 +51,20 @@ const upstream = http.createServer((req, res) => {
         res.end(`{"status":${code}}`);
     }, afterMs);
     // The headers and the start of the body, then the connection drops.
+    // ?cut=500 sets the status (200 by default); with ?gzip the body is compressed.
     const cut = () => {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.write('{"ok":');
+        const gzip = url.searchParams.has("gzip");
+        res.writeHead(Number(url.searchParams.get("cut") || 200), {
+            "Content-Type": "application/json",
+            ...(gzip && { "Content-Encoding": "gzip" }),
+        });
+        res.write(gzip ? gzipped.subarray(0, gzipped.length / 2) : '{"ok":');
         setTimeout(() => res.destroy(), 20);
+    };
+    // A complete answer whose body isn't the gzip it claims to be.
+    const badGzip = () => {
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip" });
+        res.end('{"ok":true}');
     };
     if (url.pathname === "/trickle") {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -66,10 +78,12 @@ const upstream = http.createServer((req, res) => {
         res.on("close", () => clearInterval(timer));
     } else if (url.pathname === "/first") {
         // ?status=503 answers that status once; ?drop drops the first connection
-        // before answering, and ?cut drops it partway through the answer.
+        // before answering, ?cut partway through the answer, and ?badgzip sends
+        // a complete answer that can't be decompressed.
         if (count > 1) return ok();
         if (url.searchParams.has("drop")) return void req.socket.destroy();
         if (url.searchParams.has("cut")) return cut();
+        if (url.searchParams.has("badgzip")) return badGzip();
         status(Number(url.searchParams.get("status")));
     } else if (url.pathname === "/always") {
         if (url.searchParams.has("cut")) return cut();
@@ -191,19 +205,35 @@ describe("external API client", () => {
         }
     });
 
-    it("recovers a GET whose connection drops partway through the answer, in the same call", async () => {
-        // Unlike a drop before the headers, axios reports this with the 200
-        // response it had attached, so it looks like an answer, not a drop.
-        const cutOff = (error: { code?: string; response?: { status: number } }) =>
-            error.code === "ERR_BAD_RESPONSE" && error.response?.status === 200;
+    it("recovers a GET whose connection drops partway through the answer, whatever its status", async () => {
+        // Unlike a drop before the headers, axios reports these with the
+        // response it had attached, at whatever status the headers gave.
         const client = createExternalApi({}, 2_000);
+        for (const query of ["cut", "cut=500", "cut=404&gzip", "cut=200&gzip"]) {
+            hits = {};
+            const response = await client.get(upstreamUrl(`/first?${query}`));
 
-        assert.deepEqual((await client.get(upstreamUrl("/first?cut"))).data, { ok: true });
-        assert.equal(hits["GET /first"], 2, "the cut answer, then the retry");
+            assert.deepEqual(response.data, { ok: true }, query);
+            assert.equal(hits["GET /first"], 2, `${query}: the cut answer, then the retry`);
+        }
+
+        hits = {};
+        const cutOff = (error: { code?: string }) => error.code === "ERR_BAD_RESPONSE";
         await assert.rejects(client.get(upstreamUrl("/always?cut")), cutOff);
         assert.equal(hits["GET /always"], 2, "tried only twice");
         await assert.rejects(client.post(upstreamUrl("/first?cut")), cutOff);
         assert.equal(hits["POST /first"], 1, "only GETs are retried");
+    });
+
+    it("gives a complete answer one attempt unless it's a gateway error, even if the next would work", async () => {
+        const client = createExternalApi({}, 2_000);
+
+        await assert.rejects(client.get(upstreamUrl("/first?status=500")), expectStatus(500));
+        assert.equal(hits["GET /first"], 1, "a complete 500");
+        hits = {};
+        await assert.rejects(client.get(upstreamUrl("/first?badgzip")), (error: { code?: string; response?: { status: number } }) =>
+            error.code === "Z_DATA_ERROR" && error.response?.status === 200);
+        assert.equal(hits["GET /first"], 1, "a complete answer that can't be decompressed");
     });
 
     it("tries a failing GET only twice, and doesn't retry other failures or other methods", async () => {

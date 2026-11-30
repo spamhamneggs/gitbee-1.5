@@ -9,24 +9,28 @@ import axios, { AxiosError, type AxiosInstance } from "axios";
 export const EXTERNAL_API_TIMEOUT_MS = 5_000;
 
 // A GET that fails in a way that often clears up by itself gets one more try
-// (AR-14), inside the same deadline: a gateway error, or a refused connection
-// or one that drops, even partway through the answer. Timeouts aren't
-// retried, since the deadline has run out.
+// (AR-14), inside the same deadline: a gateway error, or a connection that's
+// refused or lost, before the answer or partway through it, whatever its
+// status. Timeouts aren't retried, since the deadline has run out.
 const RETRY_STATUSES = new Set([502, 503, 504]);
 const RETRY_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "EAI_AGAIN"]);
 const RETRY_DELAY_MS = 100;
 /** Less of the deadline than this left after the pause, and the retry is skipped. */
 const MIN_RETRY_MS = 500;
 
+/**
+ * Whether the connection failed, before the answer or partway through it. An
+ * answer cut off mid-body comes as the socket's ECONNRESET when it was
+ * compressed, and otherwise as axios's ERR_BAD_RESPONSE with the headers'
+ * response but no body; a complete 5xx has that code too, but brings its body.
+ */
+const lostConnection = (error: AxiosError) =>
+    RETRY_CODES.has(error.code ?? "") ||
+    (error.code === AxiosError.ERR_BAD_RESPONSE && error.response !== undefined && error.response.data === undefined);
+
 const isRetryable = (error: AxiosError) => {
     if ((error.config?.method ?? "get").toLowerCase() !== "get") return false;
-    const status = error.response?.status;
-    if (status === undefined) return RETRY_CODES.has(error.code ?? "");
-    // A success status on a failed call: the connection dropped while the body
-    // was arriving, and axios attached the response it had. axios gives this
-    // the same code as a 5xx, so the status is what tells them apart.
-    if (status >= 200 && status < 300) return true;
-    return RETRY_STATUSES.has(status);
+    return lostConnection(error) || RETRY_STATUSES.has(error.response?.status ?? 0);
 };
 
 /**
