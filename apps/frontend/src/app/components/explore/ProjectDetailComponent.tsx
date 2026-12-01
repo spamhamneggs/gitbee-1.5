@@ -55,37 +55,50 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
         } w-[30rem] h-full py-2 opacity-100 flex flex-col gap-5 transition-all ease-in-out duration-500 overflow-hidden`}
         variants={containerVariants}
       >
-        {detailProject?.projectGroups.map((student: any) => (
-          <Link
-            key={student?.student_id}
-            href={{
-              pathname: `/profile/${student?.student_id}`,
-              query: {
-                name: student?.student_name,
-              },
-            }}
-            className="flex justify-start items-center gap-5 border-b pb-5 mr-4 cursor-pointer"
-          >
-            <Image
-              src="/images/1.jpg"
-              width={80}
-              height={80}
-              alt="Student avatar"
-              className="rounded-full h-20 w-20 p-1 border object-cover"
-            />
-            <div className="w-48">
-              <h1 className="truncate font-semibold capitalize">
-                {student?.student_name.toLowerCase()}
-              </h1>
-              <h1 className="truncate text-sm text-gray-500">
-                {student?.student_id}
-              </h1>
-              <h1 className="truncate text-sm text-gray-500">
-                Computer Science
-              </h1>
+        {detailProject?.projectGroups.map((student: any) => {
+          const canViewPortfolio =
+            session?.activeRole === "Student" && session.nim === student?.student_id;
+          const developer = (
+            <>
+              <Image
+                src="/images/1.jpg"
+                width={80}
+                height={80}
+                alt="Student avatar"
+                className="rounded-full h-20 w-20 p-1 border object-cover"
+              />
+              <div className="w-48">
+                <h1 className="truncate font-semibold capitalize">
+                  {student?.student_name.toLowerCase()}
+                </h1>
+                <h1 className="truncate text-sm text-gray-500">
+                  {student?.student_id}
+                </h1>
+                <h1 className="truncate text-sm text-gray-500">
+                  Computer Science
+                </h1>
+              </div>
+            </>
+          );
+          const className =
+            "flex justify-start items-center gap-5 border-b pb-5 mr-4";
+          return canViewPortfolio ? (
+            <Link
+              key={student?.student_id}
+              href={{
+                pathname: `/profile/${student?.student_id}`,
+                query: { name: student?.student_name },
+              }}
+              className={`${className} cursor-pointer`}
+            >
+              {developer}
+            </Link>
+          ) : (
+            <div key={student?.student_id} className={className}>
+              {developer}
             </div>
-          </Link>
-        ))}
+          );
+        })}
       </motion.div>
       <motion.div
         className="relative w-full border-l pl-3 flex h-fit py-3 justify-start items-start transition-all ease-in-out duration-500"

@@ -11,7 +11,7 @@ type SessionUser = {
   credential_version: number;
 };
 
-type CurrentSessionResult =
+export type CurrentSessionResult =
   | { status: "current"; user: SessionUser }
   | { status: "invalid" }
   | { status: "untracked" };

@@ -52,7 +52,8 @@ export const getAllTech = async () => {
 export const getProjectDetail = async (id_project: string) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/detail?id=${id_project}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/admin/detail?id=${id_project}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 

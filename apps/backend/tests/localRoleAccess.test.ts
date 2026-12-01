@@ -18,6 +18,8 @@ const { createLocalToken, createToken, normalizeRoles } = await import("../api/u
 const { default: GroupService } = await import("../api/services/group/groupService.js");
 const { default: ClassService } = await import("../api/services/class/classService.js");
 const { default: ProjectService } = await import("../api/services/project/projectService.js");
+const { default: ProjectDashboardService } = await import("../api/services/project/projectDashboardService.js");
+const { default: OutstandingProjectService } = await import("../api/services/outstandingProject/outstandingProjectService.js");
 
 const roles = ["Student", "Lecturer", "SCC", "HoP", "Admin"];
 const account = {
@@ -36,6 +38,8 @@ for (const role of roles) {
 }
 app.get("/multiword", AuthMiddleware(), RoleMiddleware("Head of Program"), (_req, res) => res.sendStatus(200));
 app.get("/wrong-multiword", AuthMiddleware(), RoleMiddleware("Program"), (_req, res) => res.sendStatus(200));
+app.get("/resolved-user-id", AuthMiddleware(), RoleMiddleware("HoP"), (_req, res) =>
+  res.json({ userId: res.locals.authUser.id }));
 app.get("/non-string-cookie", (req, _res, next) => {
   req.cookies = { role_test_session: { token: "not-a-string" } };
   next();
@@ -71,12 +75,82 @@ describe("local RoleMiddleware access", () => {
     }
   });
 
+  it("resolves one database session for stacked authentication and role middleware", async () => {
+    const token = createLocalToken(account).token;
+    let lookups = 0;
+    prisma.user.findUnique = (async () => {
+      lookups += 1;
+      return user;
+    }) as typeof original;
+
+    const response = await request(app).get("/Admin").set("Cookie", cookieFor(token));
+    assert.equal(response.status, 200);
+    assert.equal(lookups, 1);
+  });
+
+  it("uses the resolved account ID for legacy HoP dashboard and decision requests", async (t) => {
+    user = { ...account, role: "HoP" };
+    const token = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      nim: "LOCAL1",
+      email: account.email,
+      role: ["HoP", "Lecturer"],
+      activeRole: "HoP",
+      credentialVersion: 0,
+    }, process.env.JWT_SECRET!);
+
+    const identity = await request(app).get("/resolved-user-id")
+      .set("Cookie", cookieFor(token));
+    assert.equal(identity.status, 200);
+    assert.equal(identity.body.userId, account.id);
+
+    t.mock.method(ProjectDashboardService, "getHopDashboard", async (_params, userId) => {
+      assert.equal(userId, account.id);
+      return { reviewed: [], "not reviewed": [] };
+    });
+    const dashboard = await request(app).get("/api/project/hop/dashboard")
+      .query({ major_id: "17", semester_id: "sem-1" })
+      .set("Cookie", cookieFor(token));
+    assert.equal(dashboard.status, 200, JSON.stringify(dashboard.body));
+
+    t.mock.method(OutstandingProjectService, "recordDecision", async (_params, userId) => {
+      assert.equal(userId, account.id);
+      return "Project Successfully Finalized";
+    });
+    const decision = await request(app).post("/api/outstanding-project/hop/insert")
+      .set("Cookie", cookieFor(token))
+      .send({ project_id: 17, is_outstanding: 1 });
+    assert.equal(decision.status, 200, JSON.stringify(decision.body));
+  });
+
+  it("allows Admins to read hidden project details but denies other roles", async (t) => {
+    t.mock.method(ProjectService, "getAdminProjectDetail", async (projectId) => {
+      assert.equal(projectId, 17);
+      return [{ id: 17, is_disable: 1, assessment: null }];
+    });
+
+    const adminToken = createLocalToken(account).token;
+    const adminResponse = await request(app).get("/api/project/admin/detail?id=17")
+      .set("Cookie", cookieFor(adminToken));
+    assert.equal(adminResponse.status, 200);
+    assert.equal(adminResponse.body.data[0].is_disable, 1);
+    assert.equal(adminResponse.body.data[0].assessment, null);
+
+    user = { ...account, role: "Student", user_type: "student", student_id: "LOCAL1" };
+    const studentToken = createLocalToken(user).token;
+    const studentResponse = await request(app).get("/api/project/admin/detail?id=17")
+      .set("Cookie", cookieFor(studentToken));
+    assert.equal(studentResponse.status, 403);
+  });
+
   it("rejects absent, forged, expired and deleted-account sessions", async () => {
     const valid = createLocalToken(account).token;
+    assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(valid))).status, 200);
+    const exp = Math.floor(Date.now() / 1000) + 3600;
     const incompleteClaims = [
-      jwt.sign({ userId: 1, email: account.email }, process.env.JWT_SECRET!),
-      jwt.sign({ email: account.email, role: ["Admin"] }, process.env.JWT_SECRET!),
-      jwt.sign({ userId: 1, role: ["Admin"] }, process.env.JWT_SECRET!),
+      jwt.sign({ exp, userId: 1, email: account.email }, process.env.JWT_SECRET!),
+      jwt.sign({ exp, email: account.email, role: ["Admin"] }, process.env.JWT_SECRET!),
+      jwt.sign({ exp, userId: 1, role: ["Admin"] }, process.env.JWT_SECRET!),
     ];
     for (const token of ["", "not-a-jwt", jwt.sign({ userId: 1 }, "wrong-secret"), jwt.sign({ userId: 1, exp: 1 }, process.env.JWT_SECRET!), ...incompleteClaims]) {
       assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(token))).status, 401);

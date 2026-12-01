@@ -49,6 +49,24 @@ describe("resource-level authorization boundaries", () => {
     assert.deepEqual(await ProjectService.getProjectDetail(17), []);
   });
 
+  it("allows Admin detail reads to include disabled and ungraded projects", async (t) => {
+    replaceMethod(t, prisma.project, "findMany", async ({ where }: { where: unknown }) => {
+      assert.deepEqual(where, { id: 17 });
+      return [{
+        id: 17,
+        is_disable: 1,
+        assessment: null,
+        projectGroups: [],
+        galleries: [],
+        projectTechnologies: [],
+      }];
+    });
+
+    const projects = await ProjectService.getAdminProjectDetail(17);
+    assert.equal(projects[0]?.is_disable, 1);
+    assert.equal(projects[0]?.assessment, null);
+  });
+
   it("does not return lecturer class data without a matching class assignment", async (t) => {
     replaceMethod(t, prisma.classTransaction, "findFirst", async ({ where }: { where: unknown }) => {
       assert.deepEqual(where, {
@@ -82,6 +100,25 @@ describe("resource-level authorization boundaries", () => {
     await assert.rejects(ProjectDashboardService.getHopDashboard({
       major_id: "17", semester_id: "sem-1",
     }, 7), /not assigned to this major/);
+  });
+
+  it("returns only majors assigned to the HoP account", async (t) => {
+    replaceMethod(t, prisma.hoPMajor, "findMany", async ({ where, select }: {
+      where: unknown;
+      select: unknown;
+    }) => {
+      assert.deepEqual(where, { user_id: 7 });
+      assert.deepEqual(select, { major: { select: { id: true, name: true } } });
+      return [
+        { major: { id: 17, name: "Assigned Major" } },
+        { major: { id: 23, name: "Another Assigned Major" } },
+      ];
+    });
+
+    assert.deepEqual(await ProjectDashboardService.getHopMajors(7), [
+      { id: 17, name: "Assigned Major" },
+      { id: 23, name: "Another Assigned Major" },
+    ]);
   });
 
   it("does not finalize an unassigned major's project", async (t) => {

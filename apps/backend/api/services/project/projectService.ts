@@ -302,6 +302,15 @@ export default class ProjectService {
         return formatProjects(projects);
     }
 
+    /** Unfiltered project detail for Admin tools, including hidden and ungraded projects. */
+    static async getAdminProjectDetail(id: number) {
+        const projects = await prisma.project.findMany({
+            where: { id },
+            include: projectWithChildren
+        });
+        return formatProjects(projects);
+    }
+
     static async toggleProjectDisabled(projectId: number) {
         const project = await prisma.project.findUnique({
             where: { id: projectId },

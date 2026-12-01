@@ -18,11 +18,11 @@ export default class OutstandingProjectHandler {
                 return sendErrorResponse(res, validationResult.details);
             }
 
-            const claims = res.locals.authPayload as { userId?: unknown } | undefined;
-            if (typeof claims?.userId !== "number" || !Number.isSafeInteger(claims.userId) || claims.userId <= 0) {
+            const userId = res.locals.authUser?.id as unknown;
+            if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
                 return sendErrorResponse(res, "Unauthorized", 401);
             }
-            sendSuccessResponse(res, await OutstandingProjectService.recordDecision(validationResult.data, claims.userId));
+            sendSuccessResponse(res, await OutstandingProjectService.recordDecision(validationResult.data, userId));
         } catch (error) {
             sendServiceError(res, error, "Insert Failed");
         }

@@ -16,6 +16,8 @@ export const AuthMiddleware = () => {
         return rejectSession(req, res);
       }
       res.locals.authPayload = claims;
+      res.locals.authSession = currentSession;
+      res.locals.authUser = currentSession.status === "current" ? currentSession.user : undefined;
       next();
     } catch (error) {
       next(error);

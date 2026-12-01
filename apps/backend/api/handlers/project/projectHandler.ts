@@ -94,6 +94,19 @@ export default class ProjectHandler {
         }
     }
 
+    static async getAdminProject(req: Request, res: Response, next: NextFunction) {
+        try {
+            const validationResult = validateSchema(z.object({ id: positiveIntegerQuery }), req.query);
+            if (validationResult.error) {
+                return sendErrorResponse(res, validationResult.message);
+            }
+
+            sendSuccessResponse(res, await ProjectService.getAdminProjectDetail(Number(validationResult.data.id)));
+        } catch (error) {
+            next(error);
+        }
+    }
+
     static async toggleProjectDisabled(req: Request, res: Response, next: NextFunction) {
         try {
             const validationResult = validateSchema(z.object({ project_id: positiveIntegerQuery }), req.query);
@@ -232,11 +245,23 @@ export default class ProjectHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
-            const claims = res.locals.authPayload as { userId?: unknown } | undefined;
-            if (typeof claims?.userId !== "number" || !Number.isSafeInteger(claims.userId) || claims.userId <= 0) {
+            const userId = res.locals.authUser?.id as unknown;
+            if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
                 return sendErrorResponse(res, "Unauthorized", 401);
             }
-            sendSuccessResponse(res, await ProjectDashboardService.getHopDashboard(validationResult.data, claims.userId));
+            sendSuccessResponse(res, await ProjectDashboardService.getHopDashboard(validationResult.data, userId));
+        } catch (error) {
+            next(error);
+        }
+    }
+
+    static async getHopMajors(_req: Request, res: Response, next: NextFunction) {
+        try {
+            const userId = res.locals.authUser?.id as unknown;
+            if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await ProjectDashboardService.getHopMajors(userId));
         } catch (error) {
             next(error);
         }

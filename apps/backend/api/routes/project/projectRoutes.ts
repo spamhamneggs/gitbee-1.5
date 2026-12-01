@@ -8,6 +8,7 @@ const projectRoutes = express.Router();
 // Explore (public)
 projectRoutes.get("/all", ProjectHandler.listExploreProjects);
 projectRoutes.get("/detail", ProjectHandler.getProject);
+projectRoutes.get("/admin/detail", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.getAdminProject);
 
 // Student
 projectRoutes.post("/insert", AuthMiddleware(), RoleMiddleware("Student"), ProjectHandler.submitProject);
@@ -21,6 +22,7 @@ projectRoutes.get("/lecturer/all-reviewed", AuthMiddleware(), RoleMiddleware("Le
 // SCC, Head of Program and Admin dashboards
 projectRoutes.get("/scc/dashboard", AuthMiddleware(), RoleMiddleware("SCC"), ProjectHandler.getSccDashboard);
 projectRoutes.get("/hop/dashboard", AuthMiddleware(), RoleMiddleware("HoP"), ProjectHandler.getHopDashboard);
+projectRoutes.get("/hop/majors", AuthMiddleware(), RoleMiddleware("HoP"), ProjectHandler.getHopMajors);
 projectRoutes.get("/admin/dashboard", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.getAdminDashboard);
 projectRoutes.patch("/admin/disable-toggle", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.toggleProjectDisabled);
 

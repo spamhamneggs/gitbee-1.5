@@ -60,9 +60,11 @@ describe("API route table", () => {
 
       "PATCH /project/admin/disable-toggle",
       "GET /project/admin/dashboard",
+      "GET /project/admin/detail",
       "GET /project/all",
       "GET /project/detail",
       "GET /project/hop/dashboard",
+      "GET /project/hop/majors",
       "POST /project/insert",
       "GET /project/lecturer/all-reviewed",
       "GET /project/lecturer/class",

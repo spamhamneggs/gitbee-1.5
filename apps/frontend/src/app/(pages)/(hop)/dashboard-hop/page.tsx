@@ -48,7 +48,15 @@ const Page = () => {
       if (resultCategory?.success) setCategories(resultCategory.data);
 
       const resultMajor = await getAllMajor();
-      if (resultMajor?.success) setMajors(resultMajor.data);
+      if (resultMajor?.success) {
+        const assignedMajors = Array.isArray(resultMajor.data) ? resultMajor.data : [];
+        setMajors(assignedMajors);
+        setSelectedMajorFilter((selected) =>
+          assignedMajors.some((major: { id: number }) => String(major.id) === selected)
+            ? selected
+            : assignedMajors[0] ? String(assignedMajors[0].id) : ""
+        );
+      }
 
       const resultTech = await getAllTech();
       if (resultTech?.success) setTechs(resultTech.data);
@@ -93,9 +101,13 @@ const Page = () => {
   }, [scrollYProgress]);
 
   const fetchProjectData = useCallback(async () => {
+    if (!selectedMajorFilter) {
+      setProject([]);
+      return;
+    }
     const resultProject = await getAllProjects(
       search,
-      "6",
+      selectedMajorFilter,
       "be992b30-4b38-4361-8404-25f2d6912754",
       "COMP6100001"
     );
@@ -103,17 +115,11 @@ const Page = () => {
     if (resultProject?.success) {
       setProject(resultProject?.data);
     }
-  }, [search]);
+  }, [search, selectedMajorFilter]);
 
   useEffect(() => {
     fetchProjectData();
   }, [fetchProjectData]);
-
-  useEffect(() => {
-    fetchProjectData();
-  }, [fetchProjectData]);
-
-
 
   const handleScrollToTop = () => {
     window.scrollTo({
@@ -147,6 +153,20 @@ const Page = () => {
                 expand ? "w-full" : "w-[35.5rem]"
               } h-full p-3 px-12 rounded-md`}
             />
+            {majors.length > 1 && (
+              <select
+                aria-label="Filter by assigned major"
+                value={selectedMajorFilter}
+                onChange={(event) => setSelectedMajorFilter(event.target.value)}
+                className="ml-3 h-full rounded-md border bg-white px-3"
+              >
+                {majors.map((major) => (
+                  <option key={major.id} value={String(major.id)}>
+                    {major.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
       )}

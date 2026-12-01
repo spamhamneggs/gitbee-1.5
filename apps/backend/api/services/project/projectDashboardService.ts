@@ -67,6 +67,19 @@ export interface AdminDashboardFilters {
 }
 
 export default class ProjectDashboardService {
+    /** Major choices assigned to the authenticated Head of Program. */
+    static async getHopMajors(userId: number) {
+        if (!Number.isSafeInteger(userId) || userId <= 0) {
+            throw new ServiceError("Unauthorized", 401);
+        }
+        const assignments = await prisma.hoPMajor.findMany({
+            where: { user_id: userId },
+            select: { major: { select: { id: true, name: true } } },
+            orderBy: { major_id: "asc" }
+        });
+        return assignments.map(({ major }) => major);
+    }
+
     /** Every project, split by workflow status (1 submitted … 4 outstanding). */
     static async getAdminDashboard(params: AdminDashboardFilters) {
         const whereConditions = (statusId: number) => ({
