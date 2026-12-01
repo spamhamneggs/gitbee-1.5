@@ -25,6 +25,7 @@ const Page = () => {
   const { scrollYProgress } = useScroll();
   const { toast } = useToast();
   const prevScrollYRef = useRef(0);
+  const projectRequestIdRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [showDevelopers, setShowDevelopers] = useState(false);
   const [selectedDetailProject, setSelectedDetailProject] = useState<any>();
@@ -35,6 +36,7 @@ const Page = () => {
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
   const [project, setProject] = useState<any>([]);
+  const [projectsMajorId, setProjectsMajorId] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
@@ -101,8 +103,10 @@ const Page = () => {
   }, [scrollYProgress]);
 
   const fetchProjectData = useCallback(async () => {
+    const requestId = ++projectRequestIdRef.current;
+    setProject([]);
+    setProjectsMajorId("");
     if (!selectedMajorFilter) {
-      setProject([]);
       return;
     }
     const resultProject = await getAllProjects(
@@ -112,13 +116,18 @@ const Page = () => {
       "COMP6100001"
     );
 
+    if (requestId !== projectRequestIdRef.current) return;
     if (resultProject?.success) {
       setProject(resultProject?.data);
+      setProjectsMajorId(selectedMajorFilter);
     }
   }, [search, selectedMajorFilter]);
 
   useEffect(() => {
     fetchProjectData();
+    return () => {
+      projectRequestIdRef.current += 1;
+    };
   }, [fetchProjectData]);
 
   const handleScrollToTop = () => {
@@ -187,7 +196,7 @@ const Page = () => {
           showDevelopers={showDevelopers}
           expand={expand}
           handleScrollToTop={handleScrollToTop}
-          projects={project}
+          projects={projectsMajorId === selectedMajorFilter ? project : []}
         />
       )}
     </motion.div>

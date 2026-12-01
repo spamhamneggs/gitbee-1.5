@@ -172,11 +172,17 @@ describe("local RoleMiddleware access", () => {
     }
 
     const validClaims = {
+      exp: Math.floor(Date.now() / 1000) + 3600,
       userId: 1,
       nim: "LOCAL1",
       email: account.email,
       role: ["Admin", "Lecturer"],
     };
+    assert.equal(
+      (await request(app).get("/Admin").set("Cookie", cookieFor(signPayload(validClaims)))).status,
+      200,
+      "the unmodified claim fixture is a valid authorized session"
+    );
     for (const userId of [0, -1, Number.NaN, "1"]) {
       const token = signPayload({ ...validClaims, userId });
       assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(token))).status, 401);
