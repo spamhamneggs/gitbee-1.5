@@ -61,14 +61,19 @@ popover, which is already gone.
 Deploy the backend before the frontend. Existing login and local role-switch
 response bodies remain compatible with older frontend versions. New cookies
 include `authMethod`; the session endpoint also accepts older cookies, inferring
-their method from the existing Microsoft-token claim. SSO students without a
-local user row continue to work. No database migration or data rewrite is needed;
+their method from the existing Microsoft-token claim. New SSO students without
+a local user row can use their Atlantis NIM. Their sessions are explicitly
+marked as unprovisioned students and must contain a non-empty NIM. Existing
+unprovisioned-student cookies do not have that marker and will be rejected
+after this update; those students must sign in again.
+Tracked legacy cookies remain accepted when their database identity and
+credentials still resolve. No database migration or data rewrite is needed;
 rollback consists of restoring the previous application version.
 
 Deletion revokes sessions carrying `userId`. The existing resolver still treats
-a missing user as untracked when a legacy cookie has no `userId`, so deletion
-revocation is not guaranteed for those cookies. Restricting that fallback to
-unprovisioned students is separate work.
+a missing user as untracked when a legacy cookie has no `userId`. Protected
+routes reject those tokens unless they carry the narrowly scoped
+unprovisioned-student marker; staff roles cannot use this fallback.
 
 Task 5.9 still owns cookie hardening and removing Microsoft tokens from the
 backend's legacy login responses and JWTs (GB-04, #26). This change removes client

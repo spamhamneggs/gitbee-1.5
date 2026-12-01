@@ -3,7 +3,8 @@ export const getCurrStudentProject = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/all?student_id=${student_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/all?student_id=${student_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
