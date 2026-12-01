@@ -37,6 +37,7 @@ const Page = () => {
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
   const [project, setProject] = useState<any>([]);
   const [projectsMajorId, setProjectsMajorId] = useState("");
+  const [projectRefreshVersion, setProjectRefreshVersion] = useState(0);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
@@ -102,6 +103,10 @@ const Page = () => {
     };
   }, [scrollYProgress]);
 
+  const requestProjectRefresh = useCallback(() => {
+    setProjectRefreshVersion((version) => version + 1);
+  }, []);
+
   const fetchProjectData = useCallback(async () => {
     const requestId = ++projectRequestIdRef.current;
     setProject([]);
@@ -128,7 +133,7 @@ const Page = () => {
     return () => {
       projectRequestIdRef.current += 1;
     };
-  }, [fetchProjectData]);
+  }, [fetchProjectData, projectRefreshVersion]);
 
   const handleScrollToTop = () => {
     window.scrollTo({
@@ -187,7 +192,7 @@ const Page = () => {
           selectedDetailProject={selectedDetailProject}
           toast={toast}
           expand={expand}
-          fetchProjectData={fetchProjectData}
+          onProjectDecisionComplete={requestProjectRefresh}
         />
       ) : (
         <DashboardHopComponent

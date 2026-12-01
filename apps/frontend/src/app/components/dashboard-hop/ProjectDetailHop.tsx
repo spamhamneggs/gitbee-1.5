@@ -13,7 +13,7 @@ interface ProjectDetailHopProps {
   showDevelopers: boolean;
   expand: boolean;
   toast: any;
-  fetchProjectData: any;
+  onProjectDecisionComplete: () => void;
 }
 
 function ProjectDetailHop(props: ProjectDetailHopProps) {
@@ -43,7 +43,7 @@ function ProjectDetailHop(props: ProjectDetailHopProps) {
     }
     setShowConfirmFinalize(false);
     props.setShowDevelopers(false);
-    props.fetchProjectData();
+    props.onProjectDecisionComplete();
   };
 
   return (
