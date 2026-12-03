@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { NextFunction, Request, Response } from "express";
-import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, MicrosoftSsoConfigurationError, rejectSession, verifyMicrosoftIdToken } from "../../utils/auth/auth.js";
+import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, MicrosoftJwksUnavailableError, MicrosoftSsoConfigurationError, rejectSession, verifyMicrosoftIdToken } from "../../utils/auth/auth.js";
 import { getErrorMessage, sendSuccessResponse, sendErrorResponse, ServiceError } from "../../utils/response/response.js";
 import AuthService from "../../services/auth/authService.js";
 import { isLocalLoginEnabled, isSsoBypassEnabled } from "../../utils/auth/devBypass.js";
@@ -220,18 +220,18 @@ export default class AuthHandler {
 }
 
 export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerifier = verifyMicrosoftIdToken) {
-    return async (req: Request, res: Response) => {
+    return async (req: Request, res: Response, next: NextFunction) => {
         const schema = z.object({
             microsoft_token: z.string().optional(),
             role: z.string().optional()
         });
 
-        const valid = schema.safeParse(req.body);
+        const valid = schema.safeParse(req.body ?? {});
         if (valid.success != true) {
             return sendErrorResponse(res, valid?.error?.issues[0]?.message, 400);
         }
         const microsoftToken = valid.data.microsoft_token;
-        if (!microsoftToken) {
+        if (!microsoftToken?.trim()) {
             return sendErrorResponse(res, "Microsoft ID token is required", 401);
         }
 
@@ -244,8 +244,10 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                     res,
                     error instanceof MicrosoftSsoConfigurationError
                         ? "Microsoft SSO is not configured"
-                        : "Invalid Microsoft ID token",
-                    401,
+                        : error instanceof MicrosoftJwksUnavailableError
+                            ? "Microsoft identity service is temporarily unavailable"
+                            : "Invalid Microsoft ID token",
+                    error instanceof MicrosoftJwksUnavailableError ? 503 : 401,
                 );
             }
 
@@ -273,7 +275,7 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 name.toLowerCase(),
                 email.toLowerCase(),
                 roles,
-                microsoftToken,
+                "",
                 "",
                 activeRole,
                 user?.id,
@@ -294,13 +296,12 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 authMethod: "sso",
             }, token, {
                 BinusianId: username,
-                MicrosoftToken: microsoftToken
             });
         } catch (error) {
             if (error instanceof ServiceError) {
                 return sendErrorResponse(res, error.message, error.status);
             }
-            return sendErrorResponse(res, getErrorMessage(error), 400);
+            return next(error);
         }
     };
 }

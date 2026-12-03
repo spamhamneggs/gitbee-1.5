@@ -250,6 +250,7 @@ describe("backend session identity", () => {
       const payload = { ...aliasPayload };
       if (legacy) delete payload.authMethod;
       else delete payload.microsoftToken;
+      if (legacy) payload.microsoftToken = "legacy-upstream-token";
       const restored = await request(app).get("/auth/session").set("Cookie", cookieFor(sign(payload)));
       assert.equal(restored.status, 200);
       assert.equal(restored.body.data.authMethod, "sso");

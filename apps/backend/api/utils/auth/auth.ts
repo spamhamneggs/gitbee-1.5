@@ -211,17 +211,24 @@ export const createRoleToken = (
     expires: new Date(payload.exp * 1000),
 });
 
-export interface MicrosoftTokenPayload {
-    email?: string;
-    preferred_username?: string;
-    name?: string;
-    exp?: number;
+export interface MicrosoftTokenPayload extends jwt.JwtPayload {
+    email?: unknown;
+    preferred_username?: unknown;
+    name?: unknown;
+    tid?: unknown;
 }
 
 export class MicrosoftSsoConfigurationError extends Error {
     constructor() {
         super("Microsoft SSO is not configured");
         this.name = "MicrosoftSsoConfigurationError";
+    }
+}
+
+export class MicrosoftJwksUnavailableError extends Error {
+    constructor() {
+        super("Microsoft signing keys are temporarily unavailable");
+        this.name = "MicrosoftJwksUnavailableError";
     }
 }
 
@@ -240,30 +247,47 @@ function getTenantId(value: string | undefined): string | null {
     if (configured.includes("://")) {
         try {
             const authority = new URL(configured);
-            if (authority.protocol !== "https:" || authority.hostname !== "login.microsoftonline.com") {
+            if (authority.origin !== "https://login.microsoftonline.com" ||
+                authority.username || authority.password || authority.search || authority.hash) {
                 return null;
             }
-            const segments = authority.pathname.split("/").filter(Boolean);
-            if (segments.length !== 1) return null;
-            return /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(segments[0]!) ? segments[0]! : null;
+            const match = authority.pathname.match(/^\/([^/]+)(?:\/v2\.0)?\/?$/);
+            return match && /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(match[1]!)
+                ? match[1]!.toLowerCase()
+                : null;
         } catch {
             return null;
         }
     }
 
-    return /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(configured) ? configured : null;
+    return /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(configured) ? configured.toLowerCase() : null;
+}
+
+function isJwksUnavailable(error: unknown): boolean {
+    if (error instanceof TypeError) return true;
+    if (typeof error !== "object" || error === null || !("code" in error)) return false;
+    return error.code === "ERR_JOSE_GENERIC" ||
+        error.code === "ERR_JWKS_INVALID" ||
+        error.code === "ERR_JWKS_TIMEOUT";
+}
+
+function getNonEmptyStringClaim(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
 }
 
 export const verifyMicrosoftIdToken = async (
     idToken: string,
     options: MicrosoftIdTokenVerifierOptions = {},
-): Promise<MicrosoftTokenPayload & { email: string }> => {
+): Promise<{ email: string; name?: string; exp: number }> => {
     const tenantId = getTenantId(options.tenantId ?? process.env.MICROSOFT_TENANT_ID);
     const clientId = (options.clientId ?? process.env.MICROSOFT_CLIENT_ID)?.trim();
     if (!tenantId || !clientId) {
         throw new MicrosoftSsoConfigurationError();
     }
 
+    const multiTenantAuthority = tenantId === "common" || tenantId === "organizations";
     const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`;
     const jwksUri = `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`;
     let jwks = options.jwks;
@@ -275,19 +299,39 @@ export const verifyMicrosoftIdToken = async (
         }
     }
 
-    const { payload } = await jwtVerify<MicrosoftTokenPayload>(idToken, jwks, {
+    const resolveKey: JWTVerifyGetKey = async (protectedHeader, token) => {
+        try {
+            return await jwks!(protectedHeader, token);
+        } catch (error) {
+            if (isJwksUnavailable(error)) {
+                throw new MicrosoftJwksUnavailableError();
+            }
+            throw error;
+        }
+    };
+    const { payload } = await jwtVerify<MicrosoftTokenPayload>(idToken, resolveKey, {
         algorithms: ["RS256"],
         audience: clientId,
-        issuer,
+        ...(multiTenantAuthority ? {} : { issuer }),
+        clockTolerance: 10,
     });
+    if (multiTenantAuthority) {
+        const tokenTenantId = getNonEmptyStringClaim(payload.tid)?.toLowerCase();
+        if (!tokenTenantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(tokenTenantId) ||
+            payload.iss !== `https://login.microsoftonline.com/${tokenTenantId}/v2.0`) {
+            throw new Error("Microsoft ID token has an invalid tenant issuer");
+        }
+    }
     if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
         throw new Error("Microsoft ID token has no valid expiration");
     }
 
-    const email = (typeof payload.email === "string" ? payload.email : payload.preferred_username)?.trim();
+    const email = getNonEmptyStringClaim(payload.email) ??
+        getNonEmptyStringClaim(payload.preferred_username);
     if (!email) {
         throw new Error("Microsoft ID token has no email claim");
     }
 
-    return { ...payload, email };
+    const name = getNonEmptyStringClaim(payload.name);
+    return { email, exp: payload.exp, ...(name ? { name } : {}) };
 }

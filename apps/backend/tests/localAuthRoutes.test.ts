@@ -71,6 +71,47 @@ afterEach(() => {
 });
 
 describe("local authentication routes", () => {
+  it("keeps local login and role switching independent of Microsoft SSO configuration", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const previousNodeEnv = env.NODE_ENV;
+    const previousEnableLocalLogin = env.ENABLE_LOCAL_LOGIN;
+    const previousTenantId = env.MICROSOFT_TENANT_ID;
+    const previousClientId = env.MICROSOFT_CLIENT_ID;
+
+    try {
+      env.NODE_ENV = "development";
+      env.ENABLE_LOCAL_LOGIN = "true";
+      for (const [tenantId, clientId] of [
+        [undefined, undefined],
+        ["   ", "not-a-client-id"],
+      ]) {
+        if (tenantId === undefined) delete env.MICROSOFT_TENANT_ID;
+        else env.MICROSOFT_TENANT_ID = tenantId;
+        if (clientId === undefined) delete env.MICROSOFT_CLIENT_ID;
+        else env.MICROSOFT_CLIENT_ID = clientId;
+
+        const login = await request(app).post("/auth/login-local")
+          .send({ email: staff.email, password: originalPassword });
+        assert.equal(login.status, 200);
+        const cookie = login.headers["set-cookie"]![0]!.split(";")[0]!;
+        const switched = await request(app).post("/auth/login-local/role")
+          .set("Cookie", cookie)
+          .send({ role: "Lecturer" });
+        assert.equal(switched.status, 200);
+        assert.equal(switched.body.data.ActiveRole, "Lecturer");
+      }
+    } finally {
+      if (previousNodeEnv === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = previousNodeEnv;
+      if (previousEnableLocalLogin === undefined) delete env.ENABLE_LOCAL_LOGIN;
+      else env.ENABLE_LOCAL_LOGIN = previousEnableLocalLogin;
+      if (previousTenantId === undefined) delete env.MICROSOFT_TENANT_ID;
+      else env.MICROSOFT_TENANT_ID = previousTenantId;
+      if (previousClientId === undefined) delete env.MICROSOFT_CLIENT_ID;
+      else env.MICROSOFT_CLIENT_ID = previousClientId;
+    }
+  });
+
   it("never grants Lecturer access to an explicit Student with a blank or unknown type", async () => {
     user = { ...staff, id: 10, role: "Student", email: "student@example.com" };
     for (const type of ["", " ", "unknown", "staff", "student", null]) {
