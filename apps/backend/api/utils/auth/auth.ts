@@ -1,7 +1,8 @@
 import jwt from "jsonwebtoken"
 import dotenv from "dotenv"
 import type { Request, Response } from "express"
-import { getErrorMessage, sendErrorResponse } from "../response/response.js"
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose"
+import { sendErrorResponse } from "../response/response.js"
 dotenv.config()
 const secret = process.env.JWT_SECRET
 if (!secret) {
@@ -210,20 +211,127 @@ export const createRoleToken = (
     expires: new Date(payload.exp * 1000),
 });
 
-export interface MicrosoftTokenPayload {
-    preferred_username?: string;
-    unique_name?: string;
-    name?: string;
+export interface MicrosoftTokenPayload extends jwt.JwtPayload {
+    email?: unknown;
+    preferred_username?: unknown;
+    name?: unknown;
+    tid?: unknown;
 }
 
-export const parseJwt = (token: string): MicrosoftTokenPayload => {
-    try {
-        const decoded = jwt.decode(token);
-        if (!decoded || typeof decoded === "string") {
-            throw new Error("Invalid token");
-        }
-        return decoded as MicrosoftTokenPayload;
-    } catch (error) {
-        throw new Error(`Failed to parse token: ${getErrorMessage(error, "unknown error")}`, { cause: error });
+export class MicrosoftSsoConfigurationError extends Error {
+    constructor() {
+        super("Microsoft SSO is not configured");
+        this.name = "MicrosoftSsoConfigurationError";
     }
+}
+
+export class MicrosoftJwksUnavailableError extends Error {
+    constructor() {
+        super("Microsoft signing keys are temporarily unavailable");
+        this.name = "MicrosoftJwksUnavailableError";
+    }
+}
+
+export interface MicrosoftIdTokenVerifierOptions {
+    tenantId?: string;
+    clientId?: string;
+    jwks?: JWTVerifyGetKey;
+}
+
+const remoteJwks = new Map<string, JWTVerifyGetKey>();
+
+function getTenantId(value: string | undefined): string | null {
+    const configured = value?.trim();
+    if (!configured) return null;
+
+    if (configured.includes("://")) {
+        try {
+            const authority = new URL(configured);
+            if (authority.origin !== "https://login.microsoftonline.com" ||
+                authority.username || authority.password || authority.search || authority.hash) {
+                return null;
+            }
+            const match = authority.pathname.match(/^\/([^/]+)(?:\/v2\.0)?\/?$/);
+            return match && /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(match[1]!)
+                ? match[1]!.toLowerCase()
+                : null;
+        } catch {
+            return null;
+        }
+    }
+
+    return /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(configured) ? configured.toLowerCase() : null;
+}
+
+function isJwksUnavailable(error: unknown): boolean {
+    if (error instanceof TypeError) return true;
+    if (typeof error !== "object" || error === null || !("code" in error)) return false;
+    return error.code === "ERR_JOSE_GENERIC" ||
+        error.code === "ERR_JWKS_INVALID" ||
+        error.code === "ERR_JWKS_TIMEOUT";
+}
+
+function getNonEmptyStringClaim(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export const verifyMicrosoftIdToken = async (
+    idToken: string,
+    options: MicrosoftIdTokenVerifierOptions = {},
+): Promise<{ email: string; name?: string; exp: number }> => {
+    const tenantId = getTenantId(options.tenantId ?? process.env.MICROSOFT_TENANT_ID);
+    const clientId = (options.clientId ?? process.env.MICROSOFT_CLIENT_ID)?.trim();
+    if (!tenantId || !clientId) {
+        throw new MicrosoftSsoConfigurationError();
+    }
+
+    const multiTenantAuthority = tenantId === "common" || tenantId === "organizations";
+    const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`;
+    const jwksUri = `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`;
+    let jwks = options.jwks;
+    if (!jwks) {
+        jwks = remoteJwks.get(jwksUri);
+        if (!jwks) {
+            jwks = createRemoteJWKSet(new URL(jwksUri));
+            remoteJwks.set(jwksUri, jwks);
+        }
+    }
+
+    const resolveKey: JWTVerifyGetKey = async (protectedHeader, token) => {
+        try {
+            return await jwks!(protectedHeader, token);
+        } catch (error) {
+            if (isJwksUnavailable(error)) {
+                throw new MicrosoftJwksUnavailableError();
+            }
+            throw error;
+        }
+    };
+    const { payload } = await jwtVerify<MicrosoftTokenPayload>(idToken, resolveKey, {
+        algorithms: ["RS256"],
+        audience: clientId,
+        ...(multiTenantAuthority ? {} : { issuer }),
+        clockTolerance: 10,
+    });
+    if (multiTenantAuthority) {
+        const tokenTenantId = getNonEmptyStringClaim(payload.tid)?.toLowerCase();
+        if (!tokenTenantId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(tokenTenantId) ||
+            payload.iss !== `https://login.microsoftonline.com/${tokenTenantId}/v2.0`) {
+            throw new Error("Microsoft ID token has an invalid tenant issuer");
+        }
+    }
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+        throw new Error("Microsoft ID token has no valid expiration");
+    }
+
+    const email = getNonEmptyStringClaim(payload.email) ??
+        getNonEmptyStringClaim(payload.preferred_username);
+    if (!email) {
+        throw new Error("Microsoft ID token has no email claim");
+    }
+
+    const name = getNonEmptyStringClaim(payload.name);
+    return { email, exp: payload.exp, ...(name ? { name } : {}) };
 }

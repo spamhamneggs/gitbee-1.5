@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { NextFunction, Request, Response } from "express";
-import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, parseJwt, rejectSession } from "../../utils/auth/auth.js";
+import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, MicrosoftJwksUnavailableError, MicrosoftSsoConfigurationError, rejectSession, verifyMicrosoftIdToken } from "../../utils/auth/auth.js";
 import { getErrorMessage, sendSuccessResponse, sendErrorResponse, ServiceError } from "../../utils/response/response.js";
 import AuthService from "../../services/auth/authService.js";
 import { isLocalLoginEnabled, isSsoBypassEnabled } from "../../utils/auth/devBypass.js";
 import { checkResolvedUserRateLimit } from "../../middlewares/loginRateLimitMiddleware.js";
 
 type LocalUser = NonNullable<Awaited<ReturnType<typeof AuthService.findLocalUser>>>;
+type MicrosoftIdTokenVerifier = typeof verifyMicrosoftIdToken;
 
 const cookieName = () => process.env.COOKIE_NAME ?? "gitbee_token";
 
@@ -215,28 +216,45 @@ export default class AuthHandler {
         }
     }
 
-    static async login(req: Request, res: Response) {
+    static login = createMicrosoftLoginHandler();
+}
+
+export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerifier = verifyMicrosoftIdToken) {
+    return async (req: Request, res: Response, next: NextFunction) => {
         const schema = z.object({
-            microsoft_token: z.string(),
+            microsoft_token: z.string().optional(),
             role: z.string().optional()
         });
 
-        const valid = schema.safeParse(req.body);
+        const valid = schema.safeParse(req.body ?? {});
         if (valid.success != true) {
             return sendErrorResponse(res, valid?.error?.issues[0]?.message, 400);
         }
+        const microsoftToken = valid.data.microsoft_token;
+        if (!microsoftToken?.trim()) {
+            return sendErrorResponse(res, "Microsoft ID token is required", 401);
+        }
 
         try {
-            const microsoftToken = valid.data.microsoft_token;
-            const decodedToken = parseJwt(microsoftToken);
-
-            const email = decodedToken.preferred_username || decodedToken.unique_name;
-            const name = decodedToken.name;
-
-            if (!email || !name) {
-                return sendErrorResponse(res, "Invalid token: Missing email or name", 400);
+            let verifiedToken;
+            try {
+                verifiedToken = await verifyIdToken(microsoftToken);
+            } catch (error) {
+                return sendErrorResponse(
+                    res,
+                    error instanceof MicrosoftSsoConfigurationError
+                        ? "Microsoft SSO is not configured"
+                        : error instanceof MicrosoftJwksUnavailableError
+                            ? "Microsoft identity service is temporarily unavailable"
+                            : "Invalid Microsoft ID token",
+                    error instanceof MicrosoftJwksUnavailableError ? 503 : 401,
+                );
             }
 
+            const { email, name } = verifiedToken;
+            if (!name?.trim()) {
+                return sendErrorResponse(res, "Invalid Microsoft ID token", 401);
+            }
             const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(email);
 
             let activeRole: string | undefined;
@@ -257,7 +275,7 @@ export default class AuthHandler {
                 name.toLowerCase(),
                 email.toLowerCase(),
                 roles,
-                microsoftToken,
+                "",
                 "",
                 activeRole,
                 user?.id,
@@ -278,13 +296,12 @@ export default class AuthHandler {
                 authMethod: "sso",
             }, token, {
                 BinusianId: username,
-                MicrosoftToken: microsoftToken
             });
         } catch (error) {
             if (error instanceof ServiceError) {
                 return sendErrorResponse(res, error.message, error.status);
             }
-            return sendErrorResponse(res, getErrorMessage(error), 400);
+            return next(error);
         }
-    }
+    };
 }

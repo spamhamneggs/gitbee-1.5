@@ -4,16 +4,26 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import jwt from "jsonwebtoken";
 import request from "supertest";
+import { generateKeyPair, SignJWT, type JWTVerifyGetKey } from "jose";
 
 process.env.JWT_SECRET = "session-route-test-secret";
 process.env.DATABASE_URL = "mysql://test:test@127.0.0.1:3306/test";
 process.env.COOKIE_NAME = "session_route_test";
 const { prisma } = await import("../api/prisma/client.js");
-const { default: authRoutes } = await import("../api/routes/auth/authRoutes.js");
+const { createAuthRoutes } = await import("../api/routes/auth/authRoutes.js");
 const { AuthMiddleware } = await import("../api/middlewares/authMiddleware.js");
 const { RoleMiddleware } = await import("../api/middlewares/roleMiddleware.js");
 const { currentAdminMiddleware } = await import("../api/middlewares/currentAdminMiddleware.js");
-const { createLocalToken, createToken } = await import("../api/utils/auth/auth.js");
+const { createLocalToken, createToken, verifyMicrosoftIdToken } = await import("../api/utils/auth/auth.js");
+const microsoftTenantId = "11111111-2222-4333-8444-555555555555";
+const microsoftClientId = "session-route-client-id";
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const microsoftJwks: JWTVerifyGetKey = async () => publicKey;
+const authRoutes = createAuthRoutes((token) => verifyMicrosoftIdToken(token, {
+  tenantId: microsoftTenantId,
+  clientId: microsoftClientId,
+  jwks: microsoftJwks,
+}));
 
 const account = {
   id: 1, email: "staff@example.com", name: "Staff", role: "Admin",
@@ -38,6 +48,13 @@ after(async () => prisma.$disconnect());
 const cookieFor = (token: string) => `session_route_test=${token}`;
 const claims = (token: string) => jwt.verify(token, process.env.JWT_SECRET!) as jwt.JwtPayload;
 const sign = (payload: jwt.JwtPayload) => jwt.sign(payload, process.env.JWT_SECRET!);
+const signMicrosoftToken = (payload: Record<string, unknown>) => new SignJWT(payload)
+  .setProtectedHeader({ alg: "RS256" })
+  .setIssuer(`https://login.microsoftonline.com/${microsoftTenantId}/v2.0`)
+  .setAudience(microsoftClientId)
+  .setIssuedAt()
+  .setExpirationTime("5m")
+  .sign(privateKey);
 const assertExpiredCookie = (response: request.Response) => {
   assert.match(response.headers["set-cookie"]?.[0] ?? "", /^session_route_test=; Path=\/; Expires=Thu, 01 Jan 1970/);
 };
@@ -50,7 +67,7 @@ describe("backend session identity", () => {
     prisma.user.findFirst = (async () => user) as typeof originalFirst;
     t.after(() => { prisma.user.findFirst = originalFirst; });
     t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { NIM: "2702000001" } }));
-    const microsoft_token = jwt.sign({ preferred_username: account.email, name: "Staff" }, "upstream-test-secret");
+    const microsoft_token = await signMicrosoftToken({ preferred_username: account.email, name: "Staff" });
     for (const [role, user_type, expectedRoles] of [
       ["Lecturer", "lecturer", []], ["Lecturer", "Student", ["Student"]],
       ["admin", "staff", []], ["HOP", "staff", []],
@@ -97,7 +114,7 @@ describe("backend session identity", () => {
     const originalFirst = prisma.user.findFirst;
     prisma.user.findFirst = (async () => null) as unknown as typeof originalFirst;
     t.after(() => { prisma.user.findFirst = originalFirst; });
-    const microsoft_token = jwt.sign({ preferred_username: "new.student@example.com", name: "New Student" }, "upstream-test-secret");
+    const microsoft_token = await signMicrosoftToken({ preferred_username: "new.student@example.com", name: "New Student" });
 
     for (const [atlantis, status, message] of [
       // Unreachable, timed out, not configured, or an unusable answer.
@@ -210,7 +227,7 @@ describe("backend session identity", () => {
     t.after(() => { prisma.user.findFirst = originalFirst; });
     t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { KodeDosen: account.lecturer_code } }));
     const login = await request(app).post("/auth/login").send({
-      microsoft_token: jwt.sign({ preferred_username: principal, name: "Staff" }, "upstream-test-secret"),
+      microsoft_token: await signMicrosoftToken({ preferred_username: principal, name: "Staff" }),
     });
     assert.equal(login.status, 200);
     let cookie = login.headers["set-cookie"]![0]!.split(";")[0]!;
@@ -233,6 +250,7 @@ describe("backend session identity", () => {
       const payload = { ...aliasPayload };
       if (legacy) delete payload.authMethod;
       else delete payload.microsoftToken;
+      if (legacy) payload.microsoftToken = "legacy-upstream-token";
       const restored = await request(app).get("/auth/session").set("Cookie", cookieFor(sign(payload)));
       assert.equal(restored.status, 200);
       assert.equal(restored.body.data.authMethod, "sso");
@@ -280,10 +298,10 @@ describe("backend session identity", () => {
       data: { NIM: "2702000001" },
     }));
 
-    const microsoftToken = jwt.sign({
+    const microsoftToken = await signMicrosoftToken({
       preferred_username: "student@example.com",
       name: "Student",
-    }, "upstream-test-secret");
+    });
     const login = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
     assert.equal(login.status, 200);
     const issuedToken = login.headers["set-cookie"]![0]!.split(";")[0]!.split("=")[1]!;
@@ -319,10 +337,10 @@ describe("backend session identity", () => {
       data: { BinusianID: "BN-TEST" },
     }));
 
-    const microsoftToken = jwt.sign({
+    const microsoftToken = await signMicrosoftToken({
       preferred_username: "student@example.com",
       name: "Student",
-    }, "upstream-test-secret");
+    });
     const response = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
     assert.equal(response.status, 403);
     assert.equal(response.headers["set-cookie"], undefined);
@@ -425,7 +443,7 @@ describe("backend session identity", () => {
       for (const [path, body, authMethod] of [
         ["login-local", { email: account.email, password: "password123" }, "local"],
         ["login-dev", {}, "local"],
-        ["login", { microsoft_token: jwt.sign({ preferred_username: account.email, name: "Staff" }, "upstream-test-secret") }, "sso"],
+        ["login", { microsoft_token: await signMicrosoftToken({ preferred_username: account.email, name: "Staff" }) }, "sso"],
       ] as const) {
         const response = await request(app).post(`/auth/${path}`).send(body);
         assert.equal(response.status, 200);
