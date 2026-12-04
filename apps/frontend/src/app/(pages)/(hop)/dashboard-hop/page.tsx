@@ -17,7 +17,6 @@ import {
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import { BsCalendar4Range } from "react-icons/bs";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import ProjectDetailHop from "@/app/components/dashboard-hop/ProjectDetailHop";
 import DashboardHopComponent from "@/app/components/dashboard-hop/DashboardHopComponent";
 
@@ -44,7 +43,7 @@ const Page = () => {
   const [listSemester, setListSemester] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultCategory = await getAllCategory();
@@ -66,7 +65,7 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -184,7 +183,6 @@ const Page = () => {
           </div>
         </div>
       )}
-      <Toaster />
       {showDevelopers ? (
         <ProjectDetailHop
           setShowDevelopers={setShowDevelopers}

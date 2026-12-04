@@ -48,7 +48,7 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
     visible: { opacity: 1, transition: { duration: 1 } },
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultCategory = await getAllCategory();
@@ -62,7 +62,7 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const fetchProjectData = useCallback(async () => {
     setLoading(true);
@@ -242,18 +242,18 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
                   )}
               </div>
               <div className="px-2 md:w-1/3">
-                <Image
+                {project?.projectDetail?.thumbnail?.trim() && <Image
                   src={project?.projectDetail?.thumbnail}
                   width={800}
                   height={500}
                   alt="Project thumbnail"
                   unoptimized
                   className="w-full h-auto rounded-md border object-cover"
-                />
+                />}
               </div>
             </div>
             <div className="w-full h-96 my-3 flex overflow-auto gap-3">
-              {project?.galleries?.map((file: any) => (
+              {project?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((file: any) => (
                 <Image
                   key={file?.image}
                   src={file?.image}

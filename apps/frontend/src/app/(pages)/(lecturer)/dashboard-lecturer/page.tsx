@@ -76,7 +76,7 @@ const Page = () => {
     };
   }, [scrollYProgress]);
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultListSemester = await getAllSemester();
@@ -87,9 +87,9 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
+
+
   useEffect(() => {
     const fetchTransactionData = async () => {
       setLoading(true);
@@ -109,7 +109,7 @@ const Page = () => {
     };
     fetchTransactionData();
   }, [currentSemester, selectedCategoryFilter, session?.nim]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
+
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">

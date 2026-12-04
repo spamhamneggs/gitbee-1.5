@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,16 +25,6 @@ import { useAuth } from "@/app/context/AuthContext";
 import { IoArrowBack } from "react-icons/io5";
 import PopUpJoinGroup from "./PopUpJoinGroup";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { off } from "process";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -50,12 +40,14 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 interface PopUpInsertProps {
   fetchData: any;
   groupMembers: any;
   group: number;
   setShowInsertForm: (value: boolean) => void;
+  restoreFocusRef?: React.RefObject<HTMLButtonElement | null>;
   toast: (options: {
     title: string;
     description: string;
@@ -72,12 +64,14 @@ interface PopUpInsertProps {
 
 function PopUpInsert(props: PopUpInsertProps) {
   const steps = [
-    "Create Group",
-    "Preview Group",
-    "Insert Project",
-    "Preview Project",
+    "Create group",
+    "Review group",
+    "Project details",
+    "Review project",
   ];
-  const [currentStep, setCurrentStep] = useState(1);
+  const [currentStep, setCurrentStep] = useState(props.groupMembers?.length > 0 ? 2 : 1);
+  const stepTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { stepTitleRef.current?.focus(); }, [currentStep]);
   const { session } = useAuth();
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState("");
@@ -107,7 +101,8 @@ function PopUpInsert(props: PopUpInsertProps) {
   const [openStatesTechno, setOpenStatesTechno] = useState<boolean[]>([false]);
   const [majorId, setMajorId] = useState(0);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
-  const [listStudent, setListStudent] = useState();
+  const formRef = useRef<HTMLDivElement>(null);
+  const [listStudent, setListStudent] = useState<any[]>([]);
 
   const [prevGroupMembers, setPrevGroupMembers] = useState(props.groupMembers);
   if (props.groupMembers !== prevGroupMembers) {
@@ -117,7 +112,7 @@ function PopUpInsert(props: PopUpInsertProps) {
     }
   }
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
+
   useEffect(() => {
     const fetchStudentList = async () => {
       const resultStudentList = await getStudentDataInClass(
@@ -125,11 +120,11 @@ function PopUpInsert(props: PopUpInsertProps) {
         props.course_code,
         props.class_id
       );
-      setListStudent(resultStudentList?.data);
+      setListStudent(resultStudentList?.data ?? []);
     };
     fetchStudentList();
   }, [props.semester_id, props.course_code, props.class_id]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
+
 
   const isValidUrl = (urlString: string) => {
     var urlPattern = new RegExp(
@@ -189,13 +184,19 @@ function PopUpInsert(props: PopUpInsertProps) {
         "One or more gallery files exceed the maximum size of 500KB.";
     }
 
+    if (!categoryId) errors.categoryId = "Choose a category for your project.";
+
     if (!documentation)
       errors.documentation = "Project documentation is required";
     else if (!isFileUnderMaxSize(documentation))
       errors.documentation = "Documentation exceeds the maximum size of 500KB.";
 
     setFormErrors(errors);
-    return Object.keys(errors).length === 0;
+    const firstInvalid = Object.keys(errors)[0];
+    if (firstInvalid && formRef.current) {
+      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>(`[name="${firstInvalid}"]`)?.focus());
+    }
+    return !firstInvalid;
   };
 
   const addDropdown = () => {
@@ -240,85 +241,85 @@ function PopUpInsert(props: PopUpInsertProps) {
     const groupMembersId = props.groupMembers.map(
       (member: any) => member.student_id
     );
-    const result = await insertProject({
-      lecturerId: props.lecturer_id ? props.lecturer_id : "",
-      studentLeaderId,
-      title,
-      description,
-      semesterId: props.semester_id,
-      courseId: props.course_code,
-      className: props.class_id,
-      githubLink,
-      projectLink,
-      videoLink,
-      thumbnail,
-      documentation,
-      gallery,
-      categoryId,
-      selectedTechnologies,
-      majorId,
-      groupMembersId,
-      group: props.groupMembers[0]?.group
-        ? props.groupMembers[0]?.group
-        : props.group,
-    });
-    if (result?.success) {
-      props.toast({
-        title: "Your Project has been successfully submitted.",
-        description: `${title} has been successfully submitted`,
+    try {
+      const result = await insertProject({
+        lecturerId: props.lecturer_id ? props.lecturer_id : "",
+        studentLeaderId,
+        title,
+        description,
+        semesterId: props.semester_id,
+        courseId: props.course_code,
+        className: props.class_id,
+        githubLink,
+        projectLink,
+        videoLink,
+        thumbnail,
+        documentation,
+        gallery,
+        categoryId,
+        selectedTechnologies,
+        majorId,
+        groupMembersId,
+        group: props.groupMembers[0]?.group
+          ? props.groupMembers[0]?.group
+          : props.group,
       });
-    } else {
-      props.toast({
-        title: "Oops! Something went wrong!",
-        description: `${title} hasn't successfully submitted. You can try again later`,
-      });
+      if (!result?.success) {
+        props.toast({
+          title: "Project could not be submitted",
+          description: result?.message ?? "Check your connection and try again. Your files are still here.",
+          variant: "destructive",
+        });
+        return;
+      }
+      props.toast({ title: "Project submitted", description: `${title} has been submitted.` });
+      await props.fetchData();
+      props.setShowInsertForm(false);
+    } finally {
+      setLoading(false);
     }
-    props.fetchData();
-    setLoading(false);
-    props.setShowInsertForm(false);
   };
 
   return (
-    <div
-      className="fixed w-full h-full top-0 left-0 bg-black/50 flex flex-col justify-center items-center z-50"
-      onClick={() => props.setShowInsertForm(false)}
-    >
-      <div
-        className="bg-gray-50 border-x border-t rounded-t-md min-w-96 w-full max-w-[80vw] h-32 flex flex-col px-10 pt-7 overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open onOpenChange={(open) => { if (!open && !loading) props.setShowInsertForm(false); }}>
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-xl p-0"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          stepTitleRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (props.restoreFocusRef?.current) {
+            event.preventDefault();
+            props.restoreFocusRef.current.focus();
+          }
+        }}
       >
-        <div className="w-full flex gap-5">
-          {steps?.map((step, i) => (
-            <div
-              key={step}
-              className={`w-full flex flex-col ${
-                currentStep >= i + 1 && i !== 0
-                  ? "cursor-pointer"
-                  : "cursor-not-allowed"
-              }`}
-              onClick={() => {
-                currentStep >= i + 1 && i !== 0 ? setCurrentStep(i + 1) : null;
-              }}
-            >
-              <div
-                className={`w-full h-2 bg-gray-300 relative rounded-md overflow-hidden after:absolute after:bg-primary-binus after:h-full after:transition-all after:duration-700 after:ease-in-out transition-all duration-700 ease-in-out ${
-                  currentStep >= i + 1 ? "after:w-full" : "after:w-0"
-                } `}
-              ></div>
-              <span
-                className={` mt-3 ${
-                  currentStep >= i + 1 ? "text-primary-binus" : "text-gray-500"
-                }`}
-              >
-                Step {i + 1}
-              </span>
-              <span className="text-black">{step}</span>
-            </div>
-          ))}
+        <div className="border-b border-slate-200 px-5 pb-5 pt-6 sm:px-6">
+          <DialogTitle ref={stepTitleRef} tabIndex={-1} className="pr-8 font-montserrat text-xl font-semibold text-slate-900 outline-none">Upload project</DialogTitle>
+          <DialogDescription className="mt-2 text-sm text-slate-500">
+            {props.course_code}, class {props.class_id}
+          </DialogDescription>
+          <ol aria-label="Upload steps" className="mt-6 grid grid-cols-4 gap-2 sm:gap-4">
+            {steps.map((step, index) => (
+              <li key={step} aria-current={currentStep === index + 1 ? "step" : undefined}>
+                <button
+                  type="button"
+                  disabled={loading || index === 0 || currentStep < index + 1}
+                  aria-label={`Step ${index + 1}: ${step}`}
+                  onClick={() => setCurrentStep(index + 1)}
+                  className={`flex w-full flex-col items-start gap-2 rounded-md border-t-2 pt-3 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus sm:text-sm ${currentStep === index + 1 ? "border-primary-binus font-medium text-primary-binus" : "border-slate-200 text-slate-500"}`}
+                >
+                  <span className={currentStep === index + 1 ? "text-primary-binus" : "text-slate-500"}>{index + 1}</span>
+                  <span className={currentStep === index + 1 ? "text-primary-binus" : "text-slate-500"}>{step}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
         </div>
-        <div className="w-full h-px bg-gray-200 mt-7"></div>
-      </div>
-      {currentStep === 1 && !loading && (
+        <div aria-busy={loading} className="min-h-0 overflow-y-auto overscroll-contain">
+          <div inert={loading} className={loading ? "opacity-50" : undefined}>
+      {currentStep === 1 && (
         <PopUpJoinGroup
           listStudent={listStudent ? listStudent : []}
           setLoading={setLoading}
@@ -331,55 +332,39 @@ function PopUpInsert(props: PopUpInsertProps) {
           class_id={props.class_id}
         />
       )}
-      {currentStep === 2 && !loading && (
+      {currentStep === 2 && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="bg-gray-50 border-x border-b min-w-96 w-full max-w-[80vw] rounded-b-md h-auto max-h-[calc(80vh-8rem)] flex flex-col px-10 pt-3 pb-7 gap-5 overflow-y-auto"
+          className="flex min-w-0 flex-col gap-5 px-5 py-6 sm:px-6"
         >
-          <h1 className="text-xl">Group Forming</h1>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[35px]">NO</TableHead>
-                <TableHead className="w-32">NIM</TableHead>
-                <TableHead className="w-96">NAME</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {props.groupMembers.map((row: any, index: number) => (
-                <TableRow key={row?.student_id}>
-                  <TableCell className="font-medium text-center">
-                    {index + 1}
-                  </TableCell>
-                  <TableCell className="w-32">{row?.student_id}</TableCell>
-                  <TableCell className="w-96 truncate">
-                    {row?.student_name}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <div
-            className="bg-primary-binus w-full text-white text-center py-2 rounded-md text-xl cursor-pointer"
-            onClick={() => setCurrentStep(3)}
-          >
-            Next
-          </div>
+          <h3 className="text-lg font-semibold text-slate-900">Review your group</h3>
+          <ul className="divide-y divide-slate-100">
+            {props.groupMembers.map((member: any) => (
+              <li key={member.student_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <span className="min-w-0 break-words text-sm font-medium text-slate-700">{member.student_name}</span>
+                <span className="text-sm text-slate-500">NIM {member.student_id}</span>
+              </li>
+            ))}
+          </ul>
+          <Button type="button" className="w-full bg-primary-binus text-white hover:bg-primary-binus/90" onClick={() => setCurrentStep(3)}>
+            Continue to project details
+          </Button>
         </div>
       )}
-      {currentStep === 3 && !loading && (
+      {currentStep === 3 && (
         <div
+          ref={formRef}
           onClick={(e) => e.stopPropagation()}
-          className="bg-gray-50 border-x border-b rounded-b-md min-w-96 w-full max-w-[80vw] h-auto max-h-[calc(80vh-8rem)] flex flex-col px-10 py-7 gap-5 overflow-y-auto"
+          className="flex min-w-0 flex-col gap-5 px-5 py-6 sm:px-6"
         >
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="project_name">
+              <Label className="text-slate-700" htmlFor="project_name">
                 Project Name <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -390,25 +375,29 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <Input
               type="text"
+              id="project_name"
+                name="title"
+                aria-invalid={Boolean(formErrors.title)}
+                aria-describedby={formErrors.title ? "project_name-error" : undefined}
               placeholder="Project Name"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
             {formErrors.title && (
-              <span className="text-red-500 text-sm px-0.5">
+              <span id="project_name-error" role="alert" className="text-red-500 text-sm px-0.5">
                 {formErrors.title}
               </span>
             )}
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="project_description">
+              <Label className="text-slate-700" htmlFor="project_description">
                 Project Description{" "}
                 <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -421,24 +410,28 @@ function PopUpInsert(props: PopUpInsertProps) {
               </TooltipProvider>
             </div>
             <Textarea
+              id="project_description"
+                name="description"
+                aria-invalid={Boolean(formErrors.description)}
+                aria-describedby={formErrors.description ? "project_description-error" : undefined}
               placeholder="Describe Your Project . . ."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
             {formErrors.description && (
-              <span className="text-red-500 text-sm px-0.5">
+              <span id="project_description-error" role="alert" className="text-red-500 text-sm px-0.5">
                 {formErrors.description}
               </span>
             )}
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="github_link">
+              <Label className="text-slate-700" htmlFor="github_link">
                 GitHub Link <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -452,24 +445,28 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <Input
               type="text"
+              id="github_link"
+                name="githubLink"
+                aria-invalid={Boolean(formErrors.githubLink)}
+                aria-describedby={formErrors.githubLink ? "github_link-error" : undefined}
               placeholder="GitHub Link"
               value={githubLink}
               onChange={(e) => setGithubLink(e.target.value)}
             />
             {formErrors.githubLink && (
-              <span className="text-red-500 text-sm px-0.5">
+              <span id="github_link-error" role="alert" className="text-red-500 text-sm px-0.5">
                 {formErrors.githubLink}
               </span>
             )}
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="project_link">
+              <Label className="text-slate-700" htmlFor="project_link">
                 Project Link <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -484,22 +481,26 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <Input
               type="text"
+              id="project_link"
+                name="projectLink"
+                aria-invalid={Boolean(formErrors.projectLink)}
+                aria-describedby={formErrors.projectLink ? "project_link-error" : undefined}
               placeholder="Project Link"
               value={projectLink}
               onChange={(e) => setProjectLink(e.target.value)}
             />
             {formErrors.projectLink && (
-              <span className="text-red-500 text-sm px-0.5">
+              <span id="project_link-error" role="alert" className="text-red-500 text-sm px-0.5">
                 {formErrors.projectLink}
               </span>
             )}
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="project_link">Video Link</Label>
+              <Label className="text-slate-700" htmlFor="video_link">Video link</Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -510,6 +511,7 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <Input
               type="text"
+              id="video_link"
               placeholder="Video Link (Optional)"
               value={videoLink}
               onChange={(e) => setVideoLink(e.target.value)}
@@ -517,12 +519,12 @@ function PopUpInsert(props: PopUpInsertProps) {
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="cover">
+              <Label className="text-slate-700" htmlFor="cover">
                 Cover <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -542,6 +544,10 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <div>
               <Input
+                id="cover"
+                name="thumbnail"
+                aria-invalid={Boolean(formErrors.thumbnail)}
+                aria-describedby={formErrors.thumbnail ? "cover-error" : undefined}
                 type="file"
                 accept="image/jpeg, image/png"
                 onChange={(event) => {
@@ -553,7 +559,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                   * 1 File Only (.jpg .jpeg .png). Max Size 500 Kb
                 </span>
                 {formErrors.thumbnail && (
-                  <span className="text-red-500 text-sm px-0.5">
+                  <span id="cover-error" role="alert" className="text-red-500 text-sm px-0.5">
                     {formErrors.thumbnail}
                   </span>
                 )}
@@ -562,12 +568,12 @@ function PopUpInsert(props: PopUpInsertProps) {
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="cover">
+              <Label className="text-slate-700" htmlFor="gallery">
                 Gallery <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -588,6 +594,10 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <div>
               <Input
+                id="gallery"
+                name="gallery"
+                aria-invalid={Boolean(formErrors.gallery)}
+                aria-describedby={formErrors.gallery ? "gallery-error" : undefined}
                 type="file"
                 multiple
                 accept="image/jpeg, image/png"
@@ -613,7 +623,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                   * Max 4 File Only (.jpg .jpeg .png). Max Size 500 Kb
                 </span>
                 {formErrors.gallery && (
-                  <span className="text-red-500 text-sm px-0.5">
+                  <span id="gallery-error" role="alert" className="text-red-500 text-sm px-0.5">
                     {formErrors.gallery}
                   </span>
                 )}
@@ -622,12 +632,12 @@ function PopUpInsert(props: PopUpInsertProps) {
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="cover">
+              <Label className="text-slate-700" htmlFor="documentation">
                 Documentation <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -642,6 +652,10 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <div>
               <Input
+                id="documentation"
+                name="documentation"
+                aria-invalid={Boolean(formErrors.documentation)}
+                aria-describedby={formErrors.documentation ? "documentation-error" : undefined}
                 type="file"
                 accept="application/pdf"
                 onChange={(event) => {
@@ -657,7 +671,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                   * 1 File Only (.pdf)
                 </span>
                 {formErrors.documentation && (
-                  <span className="text-red-500 text-sm px-0.5">
+                  <span id="documentation-error" role="alert" className="text-red-500 text-sm px-0.5">
                     {formErrors.documentation}
                   </span>
                 )}
@@ -666,12 +680,12 @@ function PopUpInsert(props: PopUpInsertProps) {
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-start items-center gap-1">
-              <Label htmlFor="cover">
+              <Label className="text-slate-700" htmlFor="category">
                 Category <span className="text-primary-orange">*</span>
               </Label>
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger>
+                  <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                     <CiCircleQuestion className="w-4 h-4" />
                   </TooltipTrigger>
                   <TooltipContent>
@@ -682,6 +696,10 @@ function PopUpInsert(props: PopUpInsertProps) {
             </div>
             <div className="border rounded-md">
               <select
+                id="category"
+                name="categoryId"
+                aria-invalid={Boolean(formErrors.categoryId)}
+                aria-describedby={formErrors.categoryId ? "category-error" : undefined}
                 value={categoryId}
                 onChange={(event) => setCategoryId(event.target.value)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background border-r-8 border-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
@@ -695,17 +713,18 @@ function PopUpInsert(props: PopUpInsertProps) {
                   </option>
                 ))}
               </select>
+              {formErrors.categoryId && <p id="category-error" role="alert" className="mt-2 text-sm text-red-600">{formErrors.categoryId}</p>}
             </div>
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-between items-start">
               <div className="flex justify-start items-center gap-1">
-                <Label htmlFor="cover">
-                  Technology <span className="text-primary-orange">*</span>
+                <Label className="text-slate-700" htmlFor="technology-0">
+                  Technology (optional)
                 </Label>
                 <TooltipProvider>
                   <Tooltip>
-                    <TooltipTrigger>
+                    <TooltipTrigger type="button" aria-label="More information" className="inline-flex h-8 w-8 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
                       <CiCircleQuestion className="w-4 h-4" />
                     </TooltipTrigger>
                     <TooltipContent>
@@ -715,12 +734,9 @@ function PopUpInsert(props: PopUpInsertProps) {
                 </TooltipProvider>
               </div>
               <div className="pt-1">
-                <span
-                  className="text-primary-orange text-sm cursor-pointer"
-                  onClick={addDropdown}
-                >
-                  Add Technology +
-                </span>
+                <button type="button" className="rounded px-2 py-1 text-sm text-primary-binus hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus" onClick={addDropdown}>
+                  Add technology
+                </button>
               </div>
             </div>
             <div className="flex flex-col gap-3">
@@ -732,10 +748,11 @@ function PopUpInsert(props: PopUpInsertProps) {
                 >
                   <PopoverTrigger asChild>
                     <Button
+                      id={`technology-${techno}`}
                       variant="outline"
                       role="combobox"
                       aria-expanded={openStatesTechno[techno]}
-                      className="w-full justify-between"
+                      className="w-full min-w-0 justify-between whitespace-normal text-left"
                     >
                       {selectedTechnologies[techno]
                         ? props.technologies.find(
@@ -746,7 +763,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                       <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent className="min-w-[300px] w-full p-0">
+                  <PopoverContent className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] p-0">
                     <Command>
                       <CommandInput placeholder="Search technology..." />
                       <CommandList>
@@ -787,28 +804,28 @@ function PopUpInsert(props: PopUpInsertProps) {
           <button
             onClick={handleSubmit}
             type="submit"
-            className="bg-primary-binus text-white px-2 py-1 rounded-md"
+            className="min-h-10 rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
           >
-            Preview
+            Review project
           </button>
         </div>
       )}
-      {currentStep === 4 && !loading && (
+      {currentStep === 4 && (
         <motion.div
           onClick={(e) => e.stopPropagation()}
-          className="bg-gray-50 border-x border-b rounded-b-md min-w-96 w-full max-w-[80vw] h-auto max-h-[calc(80vh-8rem)] flex flex-col px-10 py-7 gap-5 overflow-y-auto"
+          className="flex min-w-0 flex-col gap-5 px-5 py-6 sm:px-6"
           initial="hidden"
           animate="visible"
           exit="hidden"
         >
           <motion.div
-            className="relative w-full pl-3 flex h-fit py-3 justify-start items-start transition-all ease-in-out duration-500"
+            className="w-full min-w-0"
             variants={containerVariants}
           >
-            <div className="w-full flex flex-col pr-5">
-              <div className="w-full flex justify-start items-start border-b pb-5">
-                <div className="mx-3 flex flex-col gap-1 w-2/3">
-                  <h1 className="text-3xl font-bold">
+            <div className="flex w-full min-w-0 flex-col">
+              <div className="flex w-full flex-col items-start gap-5 border-b border-slate-100 pb-5 sm:flex-row">
+                <div className="flex w-full min-w-0 flex-col gap-1 sm:w-2/3">
+                  <h2 className="break-words text-2xl font-semibold text-slate-900">
                     {title}{" "}
                     <span className="text-sm font-normal">
                       (
@@ -819,8 +836,8 @@ function PopUpInsert(props: PopUpInsertProps) {
                       }
                       )
                     </span>
-                  </h1>
-                  <h3 className="text-sm text-gray-500">
+                  </h2>
+                  <p className="text-sm text-slate-500">
                     By:{" "}
                     {props.groupMembers.map((row: any, index: number) => {
                       return (
@@ -833,14 +850,14 @@ function PopUpInsert(props: PopUpInsertProps) {
                         </span>
                       );
                     })}
-                  </h3>
-                  <div className="h-fit flex-grow my-3 pr-10">
-                    <h1 className="text-balance text-gray-700 overflow-auto">
+                  </p>
+                  <div className="my-3 max-w-prose">
+                    <p className="break-words text-sm leading-7 text-slate-600">
                       {description}
-                    </h1>
+                    </p>
                   </div>
                   <div className="h-fit flex-grow mb-3">
-                    <h1 className="text-primary-binus italic">
+                    <p className="text-sm text-slate-600">
                       {selectedTechnologies?.map((techId, index) => {
                         const tech = props.technologies.find(
                           (t: any) => t.id === techId
@@ -854,44 +871,44 @@ function PopUpInsert(props: PopUpInsertProps) {
                           </span>
                         );
                       })}
-                    </h1>
+                    </p>
                   </div>
                   <Link
                     href={githubLink}
-                    className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
+                    className="my-1 flex min-w-0 items-start gap-2 break-all text-sm text-primary-binus"
                   >
                     <SiGithub fill="#EB9327" />
                     {githubLink}
                   </Link>
                   <Link
                     href={projectLink}
-                    className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
+                    className="my-1 flex min-w-0 items-start gap-2 break-all text-sm text-primary-binus"
                   >
                     <BsGlobe2 fill="#EB9327" /> {projectLink}
                   </Link>
                   {videoLink && videoLink != "" && (
                     <Link
                       href={videoLink}
-                      className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
+                      className="my-1 flex min-w-0 items-start gap-2 break-all text-sm text-primary-binus"
                     >
                       <IoIosVideocam fill="#EB9327" />{" "}
                       {videoLink}
                     </Link>
                   )}
                 </div>
-                <div className="w-1/3">
+                <div className="w-full sm:w-1/3">
                   {thumbnailUrl ? (
                     <Image
                       src={thumbnailUrl}
                       width={960}
                       height={384}
                       alt="Thumbnail preview"
-                      className="w-full rounded-md border h-96 object-cover"
+                      className="aspect-square w-full rounded-lg border border-slate-200 object-contain"
                     />
                   ) : null}
                 </div>
               </div>
-              <div className="w-full h-96 my-3 flex overflow-auto gap-3">
+              <div className="my-4 grid w-full gap-3 sm:grid-cols-2">
                 {gallery.map((file, index) => (
                   <Image
                     key={file.name}
@@ -899,31 +916,32 @@ function PopUpInsert(props: PopUpInsertProps) {
                     width={576}
                     height={384}
                     alt={`Gallery Image ${index + 1}`}
-                    className="w-full rounded-md border h-full object-cover"
+                    className="aspect-video w-full rounded-lg border border-slate-200 object-contain"
                   />
                 ))}
               </div>
-              <h1 className="mt-10">
-                {documentation?.name} ~ {documentation?.size}
-              </h1>
-              {pdfUrl ? <iframe src={pdfUrl} className="w-full h-96" /> : null}
+              <p className="mt-4 break-words text-sm text-slate-600">{documentation?.name}</p>
+              {pdfUrl ? <iframe title="Documentation preview" src={pdfUrl} className="h-96 w-full" /> : null}
             </div>
           </motion.div>
           <button
             onClick={handleFinalized}
             type="submit"
-            className="w-full bg-purple-600 text-white py-2 rounded-md"
+            className="min-h-10 w-full rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
           >
-            Submit
+            Submit project
           </button>
         </motion.div>
       )}
+          </div>
       {loading && (
-        <div className="bg-gray-50 border-x border-b rounded-b-md min-w-96 w-full max-w-[80vw] h-auto max-h-[calc(80vh-8rem)] flex flex-col px-10 py-7 gap-5 overflow-y-auto justify-center items-center">
-          <div className="w-36 h-36 border-8 text-primary-orange text-4xl animate-spin border-gray-300 flex items-center justify-center border-t-primary-orange rounded-full"></div>
+        <div className="flex min-w-0 flex-col gap-5 px-5 py-6 sm:px-6 justify-center items-center">
+          <p role="status" className="py-10 text-center text-sm text-slate-600">Saving your changes...</p>
         </div>
       )}
-    </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

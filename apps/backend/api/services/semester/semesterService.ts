@@ -1,6 +1,7 @@
 import { defaultResponse } from "../../models/generic/response.js";
 import type { APIResponse } from "../../models/generic/response.js";
 import { getErrors } from "../../utils/response/response.js";
+import { prisma } from "../../prisma/client.js";
 import { externalApi } from "../../utils/http/externalApi.js";
 
 /**
@@ -90,6 +91,25 @@ function refresh(url: string, isUsable: (data: unknown) => boolean): Promise<API
 }
 
 async function getSemesters(path: string, isUsable: (data: unknown) => boolean, fresh = false): Promise<SemesterResult> {
+    if (!process.env.BLUEJACK_API?.trim()) {
+        try {
+            const [classes, enrolments] = await Promise.all([
+                prisma.classTransaction.findMany({ distinct: ["semester_id"], select: { semester_id: true } }),
+                prisma.studentListTransaction.findMany({ distinct: ["semester_id"], select: { semester_id: true } })
+            ]);
+            const semesters = [...new Set([...classes, ...enrolments].map(row => row.semester_id))]
+                .filter(id => id.trim() !== "")
+                .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+                .map(id => ({ SemesterID: id, Description: `Semester ${id}` }));
+            const latest = semesters.at(-1);
+            const data = path === "Semester/Active"
+                ? latest ? { SemesterId: latest.SemesterID, Description: latest.Description } : null
+                : semesters;
+            return { message: "successful", status: true, data, fromCache: false, usable: isUsable(data) };
+        } catch (error) {
+            return { ...defaultResponse, errors: getErrors(error), data: null, fromCache: false, usable: false };
+        }
+    }
     const url = `${process.env.BLUEJACK_API}${path}`;
     const cached = cache.get(url);
     if (!fresh && cached && cached.expiresAt > Date.now()) {

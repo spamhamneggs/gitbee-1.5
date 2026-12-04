@@ -61,12 +61,12 @@ function headerHarness(options = {}) {
     } }) },
     "framer-motion": { useScroll: () => ({ scrollYProgress: {} }) },
     "next/link": { __esModule: true, default: "a" },
-    "next/navigation": { useRouter: () => ({ push: (path) => paths.push(path) }) },
+    "next/navigation": { usePathname: () => options.pathname ?? "/dashboard-lecturer", useRouter: () => ({ push: (path) => paths.push(path) }) },
     "js-cookie": { __esModule: true, default: {
       get: (name) => { assert.equal(name, "header_test_session"); return cookie; },
       remove: (name, attributes) => { removed.push([name, attributes]); if (!options.cookieBlocked) cookie = undefined; },
     } },
-    "@/components/ui/avatar": { Avatar: "Avatar", AvatarImage: "AvatarImage" },
+    "@/components/ui/avatar": { Avatar: "Avatar", AvatarFallback: "AvatarFallback" },
     "@/components/ui/popover": { Popover: "Popover", PopoverContent: "PopoverContent", PopoverTrigger: "PopoverTrigger" },
     "react-icons/fa": { FaUser: "FaUser" },
     "react-icons/io5": { IoLogOut: "IoLogOut" },
@@ -100,7 +100,7 @@ test("Header switches a restored SSO session with an empty MSAL cache through it
     return Response.json({ status: true, data: { session: switched } });
   });
   const header = headerHarness();
-  await header.click("Login as Admin");
+  await header.click("Switch to Admin");
   assert.equal(requests.length, 1);
   assert.ok(requests[0].url.endsWith("auth/session/role"));
   assert.equal(requests[0].credentials, "include");
@@ -156,6 +156,17 @@ test("Header keeps public navigation available while restoring identity", () => 
   assert.ok(elements(tree).some((node) => node.type === "a" && node.props.href === "/explore"));
   assert.ok(elements(tree).some((node) => node.props.role === "status"));
   assert.ok(!elements(tree).some((node) => node.type === "button" && text(node) === "Login"));
+});
+
+test("all five role menus identify their current dashboard and use the account's initials", () => {
+  for (const [activeRole, pathname] of [["Student", "/dashboard"], ["Lecturer", "/dashboard-lecturer"], ["Admin", "/dashboard-admin"], ["SCC", "/dashboard-scc"], ["HoP", "/dashboard-hop"]]) {
+    const header = headerHarness({ session: { activeRole, name: "Andi Wijaya" }, pathname });
+    const nodes = elements(header.render());
+    assert.ok(nodes.some((node) => node.type === "nav" && node.props["aria-label"] === "Main navigation"));
+    assert.ok(nodes.some((node) => node.type === "a" && node.props.href === pathname && node.props["aria-current"] === "page"));
+    assert.ok(nodes.some((node) => node.type === "AvatarFallback" && text(node) === "AW"));
+    assert.ok(!nodes.some((node) => node.type === "AvatarImage"));
+  }
 });
 
 test("local and restored SSO role switches need only one cookie-authenticated request", async (t) => {

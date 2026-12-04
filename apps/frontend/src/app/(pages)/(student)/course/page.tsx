@@ -1,8 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { motion, useScroll } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -15,7 +13,6 @@ import {
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -30,15 +27,20 @@ import {
   getProjectDetail,
 } from "./actions";
 import { useAuth } from "@/app/context/AuthContext";
-import Loading from "@/app/components/Loading";
 import Link from "next/link";
 import Image from "next/image";
 import { SiGithub } from "react-icons/si";
 import { BsGlobe2 } from "react-icons/bs";
 import { useSearchParams } from "next/navigation";
-import { FaVideo } from "react-icons/fa";
 import { IoIosVideocam } from "react-icons/io";
 import { MdDelete } from "react-icons/md";
+
+const projectStatuses: Record<number, { label: string; className: string }> = {
+  1: { label: "Submitted", className: "bg-purple-100 text-purple-700" },
+  2: { label: "Graded", className: "bg-green-100 text-green-700" },
+  3: { label: "Reviewed", className: "bg-blue-100 text-blue-700" },
+  4: { label: "Finalized", className: "bg-orange-100 text-orange-700" },
+};
 
 const Page = () => {
   const searchParams = useSearchParams();
@@ -47,52 +49,19 @@ const Page = () => {
   const semester_id = searchParams.get("semester_id");
   const class_id = searchParams.get("class_id");
   const { session } = useAuth();
-  const { scrollYProgress } = useScroll();
-  const prevScrollYRef = useRef(0);
+  const uploadRef = useRef<HTMLButtonElement>(null);
   const { toast } = useToast();
-  const [expand, setExpand] = useState(true);
   const [showInsertForm, setShowInsertForm] = useState(false);
   const [groupDetail, setGroupDetail] = useState<any>([]);
-  const [projectDetail, setProjectDetail] = useState<any>([]);
+  const [projectDetail, setProjectDetail] = useState<any[]>([]);
   const [classTransactionDetail, setClassTransactionDetail] = useState<any>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<any>([]);
   const [technologies, setTechnologies] = useState<any>([]);
-
-  useEffect(() => {
-    const handleScroll = (currentScrollY: number) => {
-      if (currentScrollY < 0.1) setExpand(true);
-      else if (currentScrollY > prevScrollYRef.current) setExpand(false);
-      else if (currentScrollY < prevScrollYRef.current) setExpand(true);
-
-      if (
-        currentScrollY - prevScrollYRef.current > 0.15 ||
-        currentScrollY - prevScrollYRef.current < -0.15
-      ) {
-        prevScrollYRef.current = currentScrollY;
-      }
-    };
-
-    const mediaQuery = window.matchMedia("(max-width: 1535px)");
-
-    const scrollListener = () => {
-      if (!mediaQuery.matches) {
-        scrollYProgress.onChange(handleScroll);
-      }
-    };
-
-    scrollListener();
-
-    const resizeListener = () => {
-      scrollListener();
-    };
-    window.addEventListener("resize", resizeListener);
-
-    return () => {
-      window.removeEventListener("resize", resizeListener);
-      scrollYProgress.clearListeners();
-    };
-  }, [scrollYProgress]);
+  const canUpload =
+    !error &&
+    projectDetail.every((project) => project?.projectDetail?.status_id === 1);
 
   const handleDeleteGroup = async () => {
     await deleteGroup(
@@ -107,384 +76,272 @@ const Page = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setError(null);
 
-    const resultProjectDetail = await getProjectDetail(
-      semester_id ? semester_id : "",
-      course_code ? course_code : "",
-      class_id ? class_id : "",
-      session?.nim ? session?.nim : ""
-    );
-    setProjectDetail(resultProjectDetail?.data?.updatedProjects);
-    setClassTransactionDetail(resultProjectDetail?.data?.classTransactions);
-
-    if (resultProjectDetail?.data?.updatedProjects?.length > 0) {
-      setGroupDetail(
-        resultProjectDetail?.data?.updatedProjects[0]?.projectGroups
-      );
-    } else if (projectDetail?.length == 0) {
-      const resultDetailGroup = await getGroupDetail(
+    try {
+      const resultProjectDetail = await getProjectDetail(
         semester_id ? semester_id : "",
         course_code ? course_code : "",
         class_id ? class_id : "",
         session?.nim ? session?.nim : ""
       );
-      setGroupDetail(resultDetailGroup?.data);
+      const projects = resultProjectDetail?.data?.updatedProjects;
+      if (!resultProjectDetail?.success || !Array.isArray(projects)) {
+        setError("Couldn't load your submissions. Please try again.");
+        return;
+      }
+      setProjectDetail(projects);
+      setClassTransactionDetail(resultProjectDetail.data.classTransactions);
+
+      if (projects.length > 0) {
+        setGroupDetail(projects[0]?.projectGroups);
+      } else {
+        const resultDetailGroup = await getGroupDetail(
+          semester_id ? semester_id : "",
+          course_code ? course_code : "",
+          class_id ? class_id : "",
+          session?.nim ? session?.nim : ""
+        );
+        setGroupDetail(resultDetailGroup?.data);
+      }
+
+      const resultCategories = await getAllCategory();
+      setCategories(resultCategories?.data);
+
+      const resultTechnology = await getAllTech();
+      setTechnologies(resultTechnology?.data);
+    } catch {
+      setError("Couldn't load your submissions. Please try again.");
+    } finally {
+      setLoading(false);
     }
-
-    const resultCategories = await getAllCategory();
-    setCategories(resultCategories?.data);
-
-    const resultTechnology = await getAllTech();
-    setTechnologies(resultTechnology?.data);
-
-    setLoading(false);
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state, @eslint-react/exhaustive-deps -- loading flag tracks the mount-snapshot fetch lifecycle; depending on fetchData would refetch in a loop since it reads the initial projectDetail */
+  /* eslint-disable @eslint-react/exhaustive-deps -- load the current course snapshot on mount */
   useEffect(() => {
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state, @eslint-react/exhaustive-deps */
+  /* eslint-enable @eslint-react/exhaustive-deps */
+
+  const currentProject = projectDetail[0];
+  const detail = currentProject?.projectDetail;
+  const gallery = currentProject?.galleries?.filter((file: any) => file?.image) ?? [];
 
   return (
-    <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">
-      <div
-        className={`fixed top-0 w-full flex justify-center items-center transition-all ease-in-out duration-300 px-5 sm:px-10 xl:px-24 z-10 ${
-          expand ? "pt-24" : "pt-10"
-        } bg-gray-50`}
-      >
-        <div className="w-full border-b flex flex-col-reverse sm:flex-row justify-between items-start sm:items-center pb-3">
-          <div
-            className={`px-1 sm:text-nowrap ${
-              expand ? "sm:w-1/2" : "sm:w-[calc(50%-5rem)]"
-            }`}
-          >
-            <h1 className="font-montserrat text-base sm:text-lg md:text-xl text-primary-binus font-semibold">
-              <span className="text-primary-orange text-base lg:text-lg md:text-xl">
-                {course_code}
-              </span>{" "}
-              - {course_name}
-            </h1>
-          </div>
-          <div
-            className={`${
-              expand ? "w-0" : "w-40"
-            } transition-all ease-in-out duration-700 bg-transparent h-2 mx-2`}
-          ></div>
-          <div
-            className={` ${
-              expand ? "sm:w-1/2" : "sm:w-[calc(50%-5rem)]"
-            } flex justify-end items-center`}
-          >
-            <div className="bg-secondary-binus text-lg md:text-xl font-semibold rounded-lg px-2 text-nowrap">
-              {class_id?.toUpperCase()}
-            </div>
-          </div>
+    <div className="mx-auto w-full max-w-7xl px-4 pb-12 pt-24 sm:px-8 sm:pt-28 lg:px-12">
+      <Breadcrumb className="mb-6">
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink href="/dashboard" className="text-slate-500 hover:text-primary-binus">
+              My courses
+            </BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>
+            <BreadcrumbPage className="text-slate-600">{course_code}</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
+        <div className="min-w-0">
+          <h1 className="font-montserrat text-2xl font-semibold leading-tight text-slate-900 sm:text-3xl">
+            {course_name}
+          </h1>
+          <p className="mt-3 text-sm text-slate-500">{course_code}</p>
         </div>
-      </div>
+        <p className="rounded-lg bg-secondary-binus/50 px-3 py-2 text-sm font-medium text-primary-binus">
+          Class {class_id?.toUpperCase()}
+        </p>
+      </header>
 
-      <div
-        className={`fixed top-0 w-full h-fit hidden sm:flex justify-start items-center transition-all ease-in-out duration-300 px-5 sm:px-10 xl:px-24 pb-3 z-[5] ${
-          expand ? "sm:pt-36" : "sm:pt-[5.5rem]"
-        } bg-gray-50`}
-      >
-        <Breadcrumb className="px-1">
-          <BreadcrumbList>
-            <BreadcrumbItem>
-              <BreadcrumbLink
-                href="/dashboard"
-                className="relative text-primary-binus hover:text-primary-binus after:absolute after:bottom-0 after:left-0 after:w-0 hover:after:w-full after:h-px after:bg-primary-orange after:transition-all after:duration-300"
-              >
-                Dashboard
-              </BreadcrumbLink>
-            </BreadcrumbItem>
-            <BreadcrumbSeparator />
-            <BreadcrumbItem>
-              <BreadcrumbPage className="text-primary-orange">
-                {course_code} - {course_name}
-              </BreadcrumbPage>
-            </BreadcrumbItem>
-          </BreadcrumbList>
-        </Breadcrumb>
-      </div>
-      <div className="h-fit w-full pt-52 sm:pt-48 pb-10 flex flex-col gap-5">
-        {groupDetail?.length >= 1 && (
-          <div className="sm:w-[31rem] max-h-[21rem] h-fit overflow-y-auto shadow-xl border rounded-xl p-5">
-            <div className="w-full flex justify-between items-center">
-              <h1 className="text-xl">Group Forming</h1>
-
-              <button
-                onClick={() => {
-                  if (
-                    confirm(
-                      "Are you sure you want to delete Group " +
-                        groupDetail?.group +
-                        "?"
-                    )
-                  ) {
-                    handleDeleteGroup();
-                  }
-                }}
-                className="text-white bg-red-500 px-2 py-2 rounded-md flex justify-center items-center gap-2"
-              >
-                <MdDelete className="text-white fill-white w-5 h-5" />
-              </button>
-            </div>
-            <Table>
-              <TableHeader>
+      <section aria-labelledby="submission-heading" className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-6">
+          <h2 id="submission-heading" className="text-lg font-semibold text-slate-900">Project submission</h2>
+          {canUpload && !loading && (
+            <button
+              ref={uploadRef}
+              type="button"
+              className="rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
+              onClick={() => setShowInsertForm(true)}
+            >
+              Upload project
+            </button>
+          )}
+        </div>
+        {loading ? (
+          <p role="status" className="px-6 py-10 text-center text-sm text-slate-500">Loading submissions...</p>
+        ) : error ? (
+          <div className="px-6 py-10 text-center">
+            <p role="alert" className="text-sm text-red-700">{error}</p>
+            <button type="button" className="mt-3 rounded px-3 py-2 text-sm text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus" onClick={fetchData}>
+              Retry
+            </button>
+          </div>
+        ) : projectDetail.length > 0 ? (
+          <div className="px-5 sm:px-6">
+            <Table role="table" aria-label="Project submissions">
+              <TableHeader className="hidden sm:table-header-group">
                 <TableRow>
-                  <TableHead className="w-[35px]">NO</TableHead>
-                  <TableHead className="w-32">NIM</TableHead>
-                  <TableHead className="w-96">NAME</TableHead>
+                  <TableHead className="pl-0">Project</TableHead>
+                  <TableHead>Uploaded by</TableHead>
+                  <TableHead>Uploaded on</TableHead>
+                  <TableHead className="pr-0 text-right">Status</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
-                {groupDetail.map((row: any, index: number) => (
-                  <TableRow key={row?.student_id}>
-                    <TableCell className="font-medium text-center">
-                      {index + 1}
-                    </TableCell>
-                    <TableCell className="w-32">{row?.student_id}</TableCell>
-                    <TableCell className="w-96 truncate">
-                      {row?.student_name}
-                    </TableCell>
-                  </TableRow>
-                ))}
+              <TableBody role="rowgroup" className="block sm:table-row-group">
+                {projectDetail.map((project: any) => {
+                  const status = projectStatuses[project?.projectDetail?.status_id];
+                  return (
+                    <TableRow key={project?.id} role="row" className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-5 py-5 hover:bg-transparent sm:table-row sm:py-0">
+                      <TableCell role="cell" className="order-1 min-w-0 p-0 font-medium text-slate-900 sm:py-5 sm:pr-4">
+                        <span className="mb-1 block text-xs font-normal text-slate-500 sm:hidden">Project</span>
+                        {project?.projectDetail?.title}
+                      </TableCell>
+                      <TableCell role="cell" className="order-3 p-0 text-slate-600 sm:p-4">
+                        <span className="mb-1 block text-xs text-slate-500 sm:hidden">Uploaded by</span>
+                        {project?.student_leader_id}
+                      </TableCell>
+                      <TableCell role="cell" className="order-4 p-0 text-slate-600 sm:p-4">
+                        <span className="mb-1 block text-xs text-slate-500 sm:hidden">Uploaded on</span>
+                        <time dateTime={project?.created_at} className="text-slate-600">
+                          {new Date(project?.created_at).toLocaleString("en-GB", {
+                            day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+                          })}
+                        </time>
+                      </TableCell>
+                      <TableCell role="cell" className="order-2 p-0 text-right sm:py-4 sm:pl-4">
+                        <span className="mb-1 block text-xs text-slate-500 sm:hidden">Status</span>
+                        <span className={`${status?.className ?? "bg-gray-100 text-gray-700"} inline-block whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium`}>
+                          {status?.label ?? "Unknown"}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
-            {groupDetail < 1 && (
-              <div className="w-full text-center py-5 text-gray-500">
-                No Data . . .
-              </div>
-            )}
+          </div>
+        ) : (
+          <div className="mx-auto max-w-md px-6 py-12 text-center">
+            <h3 className="font-medium text-slate-900">No projects submitted yet.</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+              Upload your project to get started. You can add your group members and review your work before submitting.
+            </p>
           </div>
         )}
-        <div className="flex-grow max-h-[21rem] h-fit overflow-y-auto shadow-xl border rounded-xl p-5">
-          <h1 className="text-xl">Submitted Answer</h1>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="text-center">TYPE</TableHead>
-                <TableHead className="text-center">DEADLINE</TableHead>
-                <TableHead className="text-center">UPLOADED BY</TableHead>
-                <TableHead className="text-center">UPLOADED DATE</TableHead>
-                <TableHead className="text-center">STATUS</TableHead>
-                <TableHead className="text-center">ACTION</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {projectDetail?.length > 0 ? (
-                projectDetail?.map((project: any, index: number) => (
-                  <TableRow key={project?.student_leader_id}>
-                    <TableCell className="font-medium text-center">
-                      Project-1
-                    </TableCell>
-                    <TableCell className="text-center">
-                      10 December 2024, 18:17:12
-                    </TableCell>
-                    <TableCell className="text-center">
-                      {project?.student_leader_id}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      {new Date(project?.created_at)
-                        .toLocaleString("en-GB", {
-                          day: "2-digit",
-                          month: "long",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          second: "2-digit",
-                          hour12: false,
-                        })
-                        .replace(" at ", ", ")}
-                    </TableCell>
-                    <TableCell className="font-medium text-center">
-                      {project?.projectDetail?.status_id == 1 ? (
-                        <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded-md">
-                          Submitted
-                        </span>
-                      ) : project?.projectDetail?.status_id == 2 ? (
-                        <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded-md">
-                          Graded
-                        </span>
-                      ) : (
-                        <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-md">
-                          Review
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-medium text-center">
-                      <button
-                        className="bg-primary-binus text-white px-2 py-1 rounded-md hover:bg-primary-orange"
-                        onClick={() => setShowInsertForm(true)}
-                      >
-                        Upload
-                      </button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell className="font-medium text-center">
-                    Project-1
-                  </TableCell>
-                  <TableCell className="text-center">
-                    10 December 2024, 18:17:12
-                  </TableCell>
-                  <TableCell className="text-center">-</TableCell>
-                  <TableCell className="text-center">-</TableCell>
-                  <TableCell className="font-medium text-center">-</TableCell>
-                  <TableCell className="font-medium text-center">
-                    <button
-                      className={`bg-primary-binus hover:bg-primary-orange text-white px-2 py-1 rounded-md `}
-                      onClick={() => setShowInsertForm(true)}
-                    >
-                      Upload
-                    </button>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </div>
-        {projectDetail?.length > 0 && (
-          <div className="flex-grow h-fit overflow-y-auto shadow-xl border rounded-xl p-5">
-            <h1 className="text-lg sm:text-xl">Detail Project</h1>
-            <motion.div className="relative w-full flex h-fit py-5 justify-start items-start transition-all ease-in-out duration-500 sm:px-3">
-              <div className="w-full flex flex-col lg:pr-5">
-                <div className="w-full flex flex-col lg:flex-row justify-start items-start border-b pb-5 gap-5 lg:gap-0">
-                  <div className="flex flex-col gap-1 w-full lg:w-2/3">
-                    <h1 className="text-2xl sm:text-3xl font-bold">
-                      {projectDetail[0]?.projectDetail?.title}{" "}
-                      <span className="text-sm font-normal">
-                        (
-                        {
-                          categories?.find(
-                            (category: any) =>
-                              category?.id ==
-                              projectDetail[0].projectDetail?.category_id
-                          )?.name
-                        }
-                        )
-                      </span>
-                    </h1>
-                    <h3 className="text-sm text-gray-500">
-                      By:{" "}
-                      {groupDetail?.map((row: any, index: number) => {
-                        return (
-                          <span
-                            key={row?.student_id}
-                            className="capitalize text-gray-500"
-                          >
-                            {row?.student_name.toLowerCase()}
-                            {index + 1 < groupDetail?.length ? ", " : ""}
-                          </span>
-                        );
-                      })}
-                    </h3>
-                    <div className="h-fit flex-grow my-3 lg:pr-10">
-                      <h1 className="text-balance text-gray-700 overflow-auto">
-                        {projectDetail[0]?.projectDetail?.description}
-                      </h1>
-                    </div>
-                    <div className="h-fit flex-grow mb-3">
-                      <h1 className="text-primary-binus italic">
-                        {projectDetail[0]?.projectTechnologies?.map(
-                          (tech: any, index: number) => (
-                            <span key={tech?.technology_name}>
-                              {tech?.technology_name}
-                              {index + 1 <
-                              projectDetail[0]?.projectTechnologies?.length
-                                ? ", "
-                                : ""}
-                            </span>
-                          )
-                        )}
-                      </h1>
-                    </div>
-                    <Link
-                      href={projectDetail[0]?.projectDetail?.github_link}
-                      className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
-                    >
-                      <SiGithub fill="#EB9327" />
-                      {projectDetail[0]?.projectDetail?.github_link}
-                    </Link>
-                    <Link
-                      href={projectDetail[0]?.projectDetail?.project_link}
-                      className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
-                    >
-                      <BsGlobe2 fill="#EB9327" />{" "}
-                      {projectDetail[0]?.projectDetail?.project_link}
-                    </Link>
-                    {projectDetail[0]?.projectDetail?.video_link &&
-                      projectDetail[0]?.projectDetail?.video_link != "" && (
-                        <Link
-                          href={projectDetail[0]?.projectDetail?.video_link}
-                          className="flex justify-start items-center gap-2 text-sm my-1 text-primary-binus"
-                        >
-                          <IoIosVideocam fill="#EB9327" />{" "}
-                          {projectDetail[0]?.projectDetail?.video_link}
-                        </Link>
-                      )}
+      </section>
+
+      {!error && (
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          {detail && (
+            <article className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <h2 className="break-words font-montserrat text-xl font-semibold text-slate-900 sm:text-2xl">{detail.title}</h2>
+                    <p className="mt-2 text-sm text-slate-500">
+                      {categories?.find((category: any) => category?.id === detail.category_id)?.name}
+                    </p>
                   </div>
-                  <div className="w-full lg:w-1/3">
-                    {projectDetail[0]?.projectDetail?.thumbnail ? (
-                      <Image
-                        src={projectDetail[0]?.projectDetail?.thumbnail}
-                        width={960}
-                        height={384}
-                        alt="Project thumbnail"
-                        unoptimized
-                        className="w-full rounded-md border h-96 object-cover"
-                      />
-                    ) : null}
-                  </div>
-                </div>
-                <div className="w-full h-96 my-3 flex overflow-auto gap-3">
-                  {projectDetail[0]?.galleries?.filter((file: any) => file?.image).map(
-                    (file: any, index: number) => (
-                      <Image
-                        key={file?.image}
-                        src={file?.image}
-                        width={576}
-                        height={384}
-                        alt={`Gallery Image ${index + 1}`}
-                        unoptimized
-                        className="w-full rounded-md border h-full object-cover"
-                      />
-                    )
+                  {detail.thumbnail && (
+                    <Image src={detail.thumbnail} width={160} height={160} alt={`${detail.title} project cover`} unoptimized className="h-20 w-20 shrink-0 rounded-lg border border-slate-100 bg-slate-50 object-contain sm:h-28 sm:w-28" />
                   )}
                 </div>
-                {projectDetail[0]?.projectDetail?.documentation ? (
-                  <iframe
-                    src={projectDetail[0]?.projectDetail?.documentation}
-                    className="w-full h-96"
-                  />
-                ) : null}
+                <p className="mt-5 max-w-prose whitespace-pre-wrap text-sm leading-7 text-slate-600">{detail.description}</p>
+                {currentProject.projectTechnologies?.length > 0 && (
+                  <ul aria-label="Technologies" className="mt-5 flex flex-wrap gap-2">
+                    {currentProject.projectTechnologies.map((tech: any) => (
+                      <li key={tech.technology_name} className="rounded-md bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{tech.technology_name}</li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-6 flex flex-wrap gap-x-6 gap-y-3 border-t border-slate-100 pt-5">
+                  {detail.github_link && (
+                    <Link href={detail.github_link} className="inline-flex min-h-10 items-center gap-2 rounded text-sm font-medium text-primary-binus underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
+                      <SiGithub aria-hidden="true" className="shrink-0" /> Source code
+                    </Link>
+                  )}
+                  {detail.project_link && (
+                    <Link href={detail.project_link} className="inline-flex min-h-10 items-center gap-2 rounded text-sm font-medium text-primary-binus underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
+                      <BsGlobe2 aria-hidden="true" className="shrink-0" /> View project
+                    </Link>
+                  )}
+                  {detail.video_link && (
+                    <Link href={detail.video_link} className="inline-flex min-h-10 items-center gap-2 rounded text-sm font-medium text-primary-binus underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
+                      <IoIosVideocam aria-hidden="true" className="shrink-0" /> Watch demo
+                    </Link>
+                  )}
+                </div>
+                {gallery.length > 0 && (
+                  <section aria-labelledby="gallery-heading" className="mt-6 border-t border-slate-100 pt-6">
+                    <h3 id="gallery-heading" className="mb-4 text-sm font-semibold text-slate-900">Project gallery</h3>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {gallery.map((file: any, index: number) => (
+                        <Image key={file.image} src={file.image} width={576} height={384} alt={`Project gallery image ${index + 1}`} unoptimized className="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 object-contain" />
+                      ))}
+                    </div>
+                  </section>
+                )}
+                {detail.documentation && (
+                  <section aria-labelledby="documentation-heading" className="mt-6 border-t border-slate-100 pt-6">
+                    <h3 id="documentation-heading" className="mb-4 text-sm font-semibold text-slate-900">Documentation</h3>
+                    <iframe title="Project documentation" src={detail.documentation} className="h-[32rem] w-full rounded-lg border border-slate-200" />
+                  </section>
+                )}
               </div>
-            </motion.div>
-          </div>
-        )}
-      </div>
-      <Toaster />
-      {showInsertForm && (
+            </article>
+          )}
+          {groupDetail?.length > 0 && (
+            <aside aria-labelledby="group-heading" className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="group-heading" className="font-semibold text-slate-900">Project group</h2>
+                  <p className="mt-1 text-xs text-slate-500">{groupDetail.length} {groupDetail.length === 1 ? "member" : "members"}</p>
+                </div>
+                {projectDetail.length === 0 && !loading && (
+                  <button
+                    type="button"
+                    aria-label="Delete group"
+                    onClick={() => {
+                      if (confirm(`Delete group ${groupDetail[0]?.group}?`)) handleDeleteGroup();
+                    }}
+                    className="rounded-md p-2 text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                  >
+                    <MdDelete aria-hidden="true" className="h-5 w-5 fill-current" />
+                  </button>
+                )}
+              </div>
+              <ul className="mt-4 divide-y divide-slate-100">
+                {groupDetail.map((member: any) => (
+                  <li key={member.student_id} className="py-3 first:pt-0 last:pb-0">
+                    <p className="break-words text-sm font-medium text-slate-700">{member.student_name}</p>
+                    <p className="mt-1 text-xs text-slate-500">{member.student_id}</p>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          )}
+        </div>
+      )}
+      {showInsertForm && canUpload && (
         <PopUpInsert
-          groupMembers={groupDetail}
-          group={projectDetail[0]?.projectDetail?.group}
+          groupMembers={groupDetail ?? []}
+          group={detail?.group}
           fetchData={fetchData}
           setShowInsertForm={setShowInsertForm}
+          restoreFocusRef={uploadRef}
           toast={toast}
           technologies={technologies}
           categories={categories}
-          course_code={course_code ? course_code : ""}
-          semester_id={semester_id ? semester_id : ""}
-          class_id={class_id ? class_id : ""}
+          course_code={course_code ?? ""}
+          semester_id={semester_id ?? ""}
+          class_id={class_id ?? ""}
           userId={session?.nim}
           lecturer_id={classTransactionDetail?.lecturer_code}
         />
       )}
-      {loading && <Loading />}
-    </motion.div>
+    </div>
   );
 };
 

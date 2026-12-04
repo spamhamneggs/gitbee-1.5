@@ -19,7 +19,7 @@ function PopUpUsers(props: PopUpUsersProps) {
   );
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: majors can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchMajors = async () => {
       try {
@@ -31,7 +31,7 @@ function PopUpUsers(props: PopUpUsersProps) {
     };
     fetchMajors();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const handleMajorChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = parseInt(e.target.value, 10);

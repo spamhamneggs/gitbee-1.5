@@ -24,3 +24,17 @@ test("project submission includes the student session cookie", async (t) => {
   assert.equal(submitted.credentials, "include");
   assert.equal(JSON.parse(submitted.body).student_leader_id, "2702000001");
 });
+
+test("submission failures show the API's reason instead of its generic failed label", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    status: false, message: "failed", errors: "The project has already been graded.",
+  }, { status: 409 }));
+  const result = await insertProject({
+    lecturerId: "D1", studentLeaderId: "2702000001", title: "Project", description: "",
+    semesterId: "semester", courseId: "COMP1", className: "T01", githubLink: "",
+    projectLink: "", videoLink: "", gallery: [], categoryId: "1",
+    selectedTechnologies: [], majorId: 6, groupMembersId: ["2702000001"], group: 1,
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.message, "The project has already been graded.");
+});
