@@ -2,10 +2,16 @@
 // A route added, removed or renamed shows up here as a diff to review.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import cookieParser from "cookie-parser";
+import express from "express";
+import request from "supertest";
 
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET ??= "route-table-test-secret";
-const { resourceRoutes } = await import("../api/routes/Routes.js");
+const { default: routes, resourceRoutes } = await import("../api/routes/Routes.js");
+const { default: CategoryService } = await import("../api/services/category/categoryService.js");
+const { default: MajorService } = await import("../api/services/major/majorService.js");
+const { default: TechnologyService } = await import("../api/services/technology/technologyService.js");
 
 interface RouteLayer {
   route?: { path: string; methods: Record<string, boolean> };
@@ -18,6 +24,10 @@ const routeTable = Object.entries(resourceRoutes).flatMap(([prefix, router]) =>
 );
 
 describe("API route table", () => {
+  const app = express();
+  app.use(cookieParser(), express.json());
+  app.use("/api", routes);
+
   it("serves exactly the routes the app uses", () => {
     assert.deepEqual([...routeTable].sort(), [
       "POST /assessment/insert",
@@ -50,9 +60,11 @@ describe("API route table", () => {
 
       "PATCH /project/admin/disable-toggle",
       "GET /project/admin/dashboard",
+      "GET /project/admin/detail",
       "GET /project/all",
       "GET /project/detail",
       "GET /project/hop/dashboard",
+      "GET /project/hop/majors",
       "POST /project/insert",
       "GET /project/lecturer/all-reviewed",
       "GET /project/lecturer/class",
@@ -96,6 +108,53 @@ describe("API route table", () => {
       "POST /user/admin/upload-user-excel",
     ]) {
       assert.ok(!routeTable.includes(removed), `${removed} is still routed`);
+    }
+  });
+
+  it("rejects unauthenticated requests on every non-public API route", async () => {
+    const publicRoutes = new Set([
+      "POST /auth/login",
+      "POST /auth/login-dev",
+      "POST /auth/login-local",
+      "POST /auth/logout",
+      "GET /category/all",
+      "GET /major/all",
+      "GET /project/all",
+      "GET /project/detail",
+      "GET /technology/all",
+    ]);
+
+    for (const entry of routeTable) {
+      if (publicRoutes.has(entry)) continue;
+      const [method, path] = entry.split(" ", 2);
+      const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch"](`/api${path}`);
+      const response = method === "GET" ? await call : await call.send({});
+      assert.equal(response.status, 401, `${entry} accepted an unauthenticated request`);
+    }
+  });
+
+  it("keeps the Explore filter lookups reachable without authentication", async (t) => {
+    t.mock.method(CategoryService, "listCategories", async () => []);
+    t.mock.method(MajorService, "listMajors", async () => []);
+    t.mock.method(TechnologyService, "listTechnologies", async () => []);
+    for (const path of ["/api/category/all", "/api/major/all", "/api/technology/all"]) {
+      const response = await request(app).get(path);
+      assert.equal(response.status, 200, `${path} should be public: ${JSON.stringify(response.body)}`);
+      assert.equal(response.body.status, true);
+    }
+  });
+
+  it("keeps unmatched requests as 404s instead of applying route auth middleware", async () => {
+    for (const path of [
+      "/api/assessment/not-a-route",
+      "/api/class/not-a-route",
+      "/api/group/not-a-route",
+      "/api/outstanding-project/not-a-route",
+      "/api/project/not-a-route",
+      "/api/reviewed-project/not-a-route",
+      "/api/semester/not-a-route",
+    ]) {
+      assert.equal((await request(app).get(path)).status, 404, path);
     }
   });
 });

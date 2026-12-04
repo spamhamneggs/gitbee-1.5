@@ -52,7 +52,8 @@ export const getAllTech = async () => {
 export const getAllTransactions = async (search: string) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/get-transaction?search=${search}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/get-transaction?search=${search}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -74,6 +75,7 @@ export const uploadExcelTransactions = async (file: File) => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/upload-transaction-excel`,
       {
         method: "POST",
+        credentials: "include",
         body: formData,
       }
     );
@@ -95,6 +97,7 @@ export const deleteAllTransaction = async () => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/remove-transaction-excel`,
       {
         method: "PATCH",
+        credentials: "include",
       }
     );
     const result = await response.json();

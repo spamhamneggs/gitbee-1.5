@@ -39,6 +39,13 @@ export default class GroupHandler {
             }
 
             const { student_id, ...classRef } = validationResult.data;
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            if (student_id !== claims.nim) {
+                return sendErrorResponse(res, "Forbidden", 403);
+            }
             sendSuccessResponse(res, await GroupService.getStudentGroup(classRef, student_id));
         } catch (error) {
             next(error);
@@ -47,13 +54,24 @@ export default class GroupHandler {
 
     static async deleteGroup(req: Request, res: Response, next: NextFunction) {
         try {
-            const validationResult = validateSchema(z.object({ ...classQuery, group: z.number() }), req.body);
+            const validationResult = validateSchema(
+                z.object({ ...classQuery, group: z.number().int().positive() }),
+                req.body,
+            );
             if (validationResult.error) {
                 return sendErrorResponse(res, validationResult.message);
             }
 
             const { group, ...classRef } = validationResult.data;
-            sendSuccessResponse(res, await GroupService.deleteGroup(classRef, group));
+            const claims = res.locals.authPayload as { role?: unknown; nim?: unknown } | undefined;
+            const roles = Array.isArray(claims?.role) ? claims.role : [];
+            const nim = typeof claims?.nim === "string" && claims.nim.trim() !== "" ? claims.nim : undefined;
+            if (!nim) {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            const studentId = roles.includes("Lecturer") ? undefined : nim;
+            const lecturerId = roles.includes("Lecturer") ? nim : undefined;
+            sendSuccessResponse(res, await GroupService.deleteGroup(classRef, group, studentId, lecturerId));
         } catch (error) {
             next(error);
         }

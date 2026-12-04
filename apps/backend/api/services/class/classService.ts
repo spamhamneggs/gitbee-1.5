@@ -1,5 +1,6 @@
 import { prisma } from "../../prisma/client.js";
 import { idKey } from "../student/studentService.js";
+import { ServiceError } from "../../utils/response/response.js";
 
 export default class ClassService {
     /** The lecturer's classes in a semester (optionally one course), each with its enrolled student count. */
@@ -87,7 +88,23 @@ export default class ClassService {
     }
 
     /** The class roster; `is_disable` is 1 for students already in a group or a submitted project. */
-    static async listClassStudents(params: { semester_id: string; class: string; course_id: string }) {
+    static async listClassStudents(
+        params: { semester_id: string; class: string; course_id: string },
+        studentId: string,
+    ) {
+        const enrolled = await prisma.studentListTransaction.findFirst({
+            where: {
+                semester_id: params.semester_id,
+                class: params.class,
+                course_code: params.course_id,
+                student_id: studentId,
+            },
+            select: { id: true },
+        });
+        if (!enrolled) {
+            throw new ServiceError("You are not enrolled in this class", 403);
+        }
+
         const studentLists = await prisma.studentListTransaction.findMany({
             where: {
                 semester_id: params.semester_id,

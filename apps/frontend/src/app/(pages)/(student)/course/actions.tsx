@@ -164,6 +164,7 @@ export const createGroup = async ({
       `${process.env.NEXT_PUBLIC_BACKEND_API}group/student/insert`,
       {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -212,6 +213,7 @@ export const deleteGroup = async (
       `${process.env.NEXT_PUBLIC_BACKEND_API}group/lecturer/remove`,
       {
         method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -239,7 +241,8 @@ export const getProjectDetail = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/history?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/history?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -261,7 +264,8 @@ export const getGroupDetail = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}group/student/current?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}group/student/current?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 
@@ -282,7 +286,8 @@ export const getStudentDataInClass = async (
 ) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/list?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`
+      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/list?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`,
+      { credentials: "include" }
     );
     const result = await response.json();
 

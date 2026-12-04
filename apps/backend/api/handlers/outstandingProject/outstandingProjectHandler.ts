@@ -8,9 +8,9 @@ export default class OutstandingProjectHandler {
     static async recordDecision(req: Request, res: Response) {
         try {
             const schema = z.object({
-                project_id: z.number(),
-                is_outstanding: z.number(),
-                feedback: z.string().optional()
+                project_id: z.number().int().positive(),
+                is_outstanding: z.number().int().min(0).max(1),
+                feedback: z.string().max(4000).optional()
             });
 
             const validationResult = validateSchema(schema, req.body);
@@ -18,7 +18,11 @@ export default class OutstandingProjectHandler {
                 return sendErrorResponse(res, validationResult.details);
             }
 
-            sendSuccessResponse(res, await OutstandingProjectService.recordDecision(validationResult.data));
+            const userId = res.locals.authUser?.id as unknown;
+            if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+            sendSuccessResponse(res, await OutstandingProjectService.recordDecision(validationResult.data, userId));
         } catch (error) {
             sendServiceError(res, error, "Insert Failed");
         }

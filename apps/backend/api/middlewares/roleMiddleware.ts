@@ -1,57 +1,34 @@
 import type { Request, Response, NextFunction } from "express";
-import { getLocalRoles, verifyToken } from "../utils/auth/auth.js";
-import { resolveCurrentSession } from "../utils/auth/currentSession.js";
+import { getLocalRoles, getVerifiedAuthClaims } from "../utils/auth/auth.js";
+import { isUnprovisionedSsoStudent, resolveCurrentSession } from "../utils/auth/currentSession.js";
 import { sendErrorResponse } from "../utils/response/response.js";
 
-export const RoleMiddleware = (requiredRole: string) => {
+export const RoleMiddleware = (requiredRole: string | readonly string[]) => {
+  const requiredRoles = typeof requiredRole === "string" ? [requiredRole] : requiredRole;
   return async (req: Request, res: Response, next: NextFunction) => {
-    const cookieName = process.env.COOKIE_NAME ?? "gitbee_token";
-    const cookieToken = cookieName ? req.cookies?.[cookieName] : undefined;
-    const authorization = req.get("authorization");
-    const bearerToken = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    const token = cookieToken || bearerToken;
-
-    if (!token) {
-      return sendErrorResponse(res, "Unauthorized", 401);
-    }
-
-    const verify = verifyToken(token);
-    if (!verify.status || !verify.data) {
-      return sendErrorResponse(res, "Forbidden", 401);
-    }
-
-    const matchesRole = (value: unknown): boolean => {
-      if (Array.isArray(value)) {
-        return value.some(matchesRole);
-      }
-      if (typeof value === "string") {
-        return value.split(/[,\s]+/).includes(requiredRole);
-      }
-      return false;
-    };
+    const cachedSession = res.locals.authSession;
+    const claims = cachedSession ? res.locals.authPayload : getVerifiedAuthClaims(req);
+    if (!claims) return sendErrorResponse(res, "Unauthorized", 401);
 
     try {
-      const currentSession = await resolveCurrentSession(verify.data);
+      const currentSession = cachedSession ?? await resolveCurrentSession(claims);
       if (currentSession.status === "invalid") {
         return sendErrorResponse(res, "Unauthorized", 401);
       }
-
-      if (currentSession.status === "current") {
-        if (!getLocalRoles(currentSession.user).includes(requiredRole)) {
-          return sendErrorResponse(res, "Forbidden", 403);
-        }
-      } else {
-        const roles: unknown[] = [];
-        if (typeof verify.data === "object" && verify.data !== null) {
-          if ("role" in verify.data) roles.push(verify.data.role);
-          if ("roles" in verify.data) roles.push(verify.data.roles);
-        }
-        if (!roles.some(matchesRole)) {
-          return sendErrorResponse(res, "Forbidden", 403);
-        }
+      if (currentSession.status === "untracked" && !isUnprovisionedSsoStudent(claims)) {
+        return sendErrorResponse(res, "Unauthorized", 401);
       }
 
-      res.locals.authPayload = verify.data;
+      const assignedRoles = currentSession.status === "current"
+        ? getLocalRoles(currentSession.user)
+        : claims.role;
+      if (!requiredRoles.some((role) => assignedRoles.includes(role))) {
+        return sendErrorResponse(res, "Forbidden", 403);
+      }
+
+      res.locals.authPayload = claims;
+      res.locals.authSession = currentSession;
+      res.locals.authUser = currentSession.status === "current" ? currentSession.user : undefined;
       next();
     } catch (error) {
       next(error);

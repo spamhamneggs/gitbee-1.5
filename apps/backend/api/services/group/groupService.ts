@@ -1,7 +1,7 @@
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { ServiceError } from "../../utils/response/response.js";
-import StudentService, { type ClassRef } from "../student/studentService.js";
+import StudentService, { idKey, type ClassRef } from "../student/studentService.js";
 
 /** Rows of a class's temporary groups, bucketed by group number in ascending order. */
 export function groupByNumber<T extends { group: number }>(rows: T[]) {
@@ -103,9 +103,40 @@ export default class GroupService {
         });
     }
 
-    static deleteGroup(classRef: ClassRef, group: number) {
-        return prisma.temporaryGroup.deleteMany({
-            where: { ...classRef, group }
-        });
+    static deleteGroup(classRef: ClassRef, group: number, studentId?: string, lecturerId?: string) {
+        if (studentId !== undefined) {
+            return prisma.$transaction(async (tx) => {
+                const members = await tx.temporaryGroup.findMany({
+                    where: { ...classRef, group },
+                    select: { id: true, student_id: true },
+                });
+                if (!members.some((member) => idKey(member.student_id) === idKey(studentId))) {
+                    throw new ServiceError("You can only delete your own group", 403);
+                }
+                return tx.temporaryGroup.deleteMany({
+                    where: { id: { in: members.map((member) => member.id) } },
+                });
+            });
+        }
+        if (lecturerId !== undefined) {
+            return prisma.$transaction(async (tx) => {
+                const assignment = await tx.classTransaction.findFirst({
+                    where: {
+                        semester_id: classRef.semester_id,
+                        course_code: classRef.course_id,
+                        class: classRef.class,
+                        lecturer_code: lecturerId,
+                    },
+                    select: { id: true },
+                });
+                if (!assignment) {
+                    throw new ServiceError("You are not assigned to this class", 403);
+                }
+                return tx.temporaryGroup.deleteMany({
+                    where: { ...classRef, group },
+                });
+            });
+        }
+        throw new ServiceError("Unauthorized", 401);
     }
 }

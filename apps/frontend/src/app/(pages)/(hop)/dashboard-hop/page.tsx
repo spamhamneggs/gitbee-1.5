@@ -24,6 +24,7 @@ const Page = () => {
   const { scrollYProgress } = useScroll();
   const { toast } = useToast();
   const prevScrollYRef = useRef(0);
+  const projectRequestIdRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [showDevelopers, setShowDevelopers] = useState(false);
   const [selectedDetailProject, setSelectedDetailProject] = useState<any>();
@@ -34,6 +35,8 @@ const Page = () => {
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
   const [project, setProject] = useState<any>([]);
+  const [projectsMajorId, setProjectsMajorId] = useState("");
+  const [projectRefreshVersion, setProjectRefreshVersion] = useState(0);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
@@ -47,7 +50,15 @@ const Page = () => {
       if (resultCategory?.success) setCategories(resultCategory.data);
 
       const resultMajor = await getAllMajor();
-      if (resultMajor?.success) setMajors(resultMajor.data);
+      if (resultMajor?.success) {
+        const assignedMajors = Array.isArray(resultMajor.data) ? resultMajor.data : [];
+        setMajors(assignedMajors);
+        setSelectedMajorFilter((selected) =>
+          assignedMajors.some((major: { id: number }) => String(major.id) === selected)
+            ? selected
+            : assignedMajors[0] ? String(assignedMajors[0].id) : ""
+        );
+      }
 
       const resultTech = await getAllTech();
       if (resultTech?.success) setTechs(resultTech.data);
@@ -91,28 +102,37 @@ const Page = () => {
     };
   }, [scrollYProgress]);
 
+  const requestProjectRefresh = useCallback(() => {
+    setProjectRefreshVersion((version) => version + 1);
+  }, []);
+
   const fetchProjectData = useCallback(async () => {
+    const requestId = ++projectRequestIdRef.current;
+    setProject([]);
+    setProjectsMajorId("");
+    if (!selectedMajorFilter) {
+      return;
+    }
     const resultProject = await getAllProjects(
       search,
-      "6",
+      selectedMajorFilter,
       "be992b30-4b38-4361-8404-25f2d6912754",
       "COMP6100001"
     );
 
+    if (requestId !== projectRequestIdRef.current) return;
     if (resultProject?.success) {
       setProject(resultProject?.data);
+      setProjectsMajorId(selectedMajorFilter);
     }
-  }, [search]);
+  }, [search, selectedMajorFilter]);
 
   useEffect(() => {
     fetchProjectData();
-  }, [fetchProjectData]);
-
-  useEffect(() => {
-    fetchProjectData();
-  }, [fetchProjectData]);
-
-
+    return () => {
+      projectRequestIdRef.current += 1;
+    };
+  }, [fetchProjectData, projectRefreshVersion]);
 
   const handleScrollToTop = () => {
     window.scrollTo({
@@ -146,6 +166,20 @@ const Page = () => {
                 expand ? "w-full" : "w-[35.5rem]"
               } h-full p-3 px-12 rounded-md`}
             />
+            {majors.length > 1 && (
+              <select
+                aria-label="Filter by assigned major"
+                value={selectedMajorFilter}
+                onChange={(event) => setSelectedMajorFilter(event.target.value)}
+                className="ml-3 h-full rounded-md border bg-white px-3"
+              >
+                {majors.map((major) => (
+                  <option key={major.id} value={String(major.id)}>
+                    {major.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
       )}
@@ -156,7 +190,7 @@ const Page = () => {
           selectedDetailProject={selectedDetailProject}
           toast={toast}
           expand={expand}
-          fetchProjectData={fetchProjectData}
+          onProjectDecisionComplete={requestProjectRefresh}
         />
       ) : (
         <DashboardHopComponent
@@ -165,7 +199,7 @@ const Page = () => {
           showDevelopers={showDevelopers}
           expand={expand}
           handleScrollToTop={handleScrollToTop}
-          projects={project}
+          projects={projectsMajorId === selectedMajorFilter ? project : []}
         />
       )}
     </motion.div>

@@ -8,9 +8,9 @@ export default class ReviewedProjectHandler {
     static async recordReview(req: Request, res: Response) {
         try {
             const schema = z.object({
-                project_id: z.number(),
-                is_recommended: z.number(),
-                feedback: z.string().optional()
+                project_id: z.number().int().positive(),
+                is_recommended: z.number().int().min(0).max(1),
+                feedback: z.string().max(4000).optional()
             });
 
             const validationResult = validateSchema(schema, req.body);

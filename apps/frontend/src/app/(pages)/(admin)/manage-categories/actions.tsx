@@ -38,6 +38,7 @@ export const AddCategory = async (name: string) => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}category/admin/insert`,
       {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -62,6 +63,7 @@ export const AddTech = async (name: string) => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}technology/admin/insert`,
       {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -86,6 +88,7 @@ export const UpdateCategory = async (id: string, name: string) => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}category/admin/update`,
       {
         method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },
@@ -110,6 +113,7 @@ export const UpdateTechnologies = async (id: string, name: string) => {
       `${process.env.NEXT_PUBLIC_BACKEND_API}technology/admin/update`,
       {
         method: "PATCH",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
         },

@@ -185,3 +185,55 @@ test("project cards omit an absent thumbnail and preserve valid media", async ()
     assert.equal(images.length, image === "/valid.png" ? 1 : 0);
   }
 });
+
+test("student dashboard requests preserve session credentials and cancellation for the protected APIs", async (t) => {
+  const source = await readFile(new URL("../src/app/(pages)/(student)/dashboard/action.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
+  const actions = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const previousApi = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://dashboard.example/api/";
+  t.after(() => {
+    if (previousApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previousApi;
+  });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, options });
+    return Response.json({ status: true, data: [] });
+  });
+  const controller = new AbortController();
+  await actions.getAllSemester(controller.signal);
+  await actions.getCurrentSemester(controller.signal);
+  await actions.getTranscationByStudent("2026-1", "student+1", controller.signal);
+  assert.equal(requests.length, 3);
+  for (const { options } of requests) {
+    assert.equal(options.credentials, "include");
+    assert.equal(options.signal, controller.signal);
+  }
+  assert.equal(requests[2].url.searchParams.get("student_id"), "student+1");
+  assert.equal(requests[2].url.searchParams.get("semester_id"), "2026-1");
+});
+
+test("Explore only links a developer's portfolio for the student who owns it", async () => {
+  for (const session of [
+    { activeRole: "Student", nim: "001" },
+    { activeRole: "Student", nim: "002" },
+    { activeRole: "Lecturer", nim: "001" },
+    null,
+  ]) {
+    const getAuth = () => ({ session });
+    const page = await harness("components/explore/ProjectDetailComponent.tsx", detailProps, {
+      "@/app/context/AuthContext": { useAuth: getAuth },
+      "@/app/(pages)/explore/actions": { getProjectById: async () => ({ success: true, data: [{
+        projectDetail: { title: "Real project" },
+        projectGroups: [{ student_id: "001", student_name: "Student One" }],
+        galleries: [],
+      }] }) },
+    });
+    const tree = await page.settle();
+    const portfolios = elements(tree).filter((node) => node.type === "a" && node.props.href?.pathname === "/profile/001");
+    assert.equal(portfolios.length, session?.activeRole === "Student" && session.nim === "001" ? 1 : 0);
+    assert.match(text(tree), /Student One/);
+    page.unmount();
+  }
+});

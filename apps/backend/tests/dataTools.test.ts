@@ -74,6 +74,7 @@ describe("Admin data workspace", () => {
     );
   });
   it("rejects removed endpoints and invalid database requests", async () => {
+    assert.equal((await request(app).get("/not-a-route")).status, 404);
     for (const path of ["/student/preview", "/student/import", "/staff/import"]) {
       const response = await request(app).post(path).set("Cookie", cookie)
         .attach("file", sampleFile("staff", "csv"), "staff.csv");
