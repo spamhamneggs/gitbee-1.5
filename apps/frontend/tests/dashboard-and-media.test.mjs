@@ -237,3 +237,15 @@ test("Explore only links a developer's portfolio for the student who owns it", a
     page.unmount();
   }
 });
+
+
+test("an unavailable active semester is an error rather than an empty local dashboard", async () => {
+  const page = await dashboard({
+    getAllSemester: async () => ({ success: true, data: [] }),
+    getCurrentSemester: async () => ({ success: false }),
+  });
+  const tree = await page.settle();
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  assert.doesNotMatch(text(tree), /No semesters available/);
+  page.unmount();
+});

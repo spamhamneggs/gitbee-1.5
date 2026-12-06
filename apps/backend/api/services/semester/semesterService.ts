@@ -12,8 +12,8 @@ export const SEMESTER_CACHE_TTL_MS = 60 * 60 * 1000;
 
 /**
  * A semester answer. `fromCache`: it came from the cache rather than a Bluejack
- * call made for it. `usable`: it has the fields callers read, as opposed to a
- * failure or an odd answer passed on as is.
+ * call made for it. `usable`: it has the fields callers read, or is a valid
+ * empty local answer, rather than a failure or an odd upstream answer.
  */
 export type SemesterResult = APIResponse & { fromCache: boolean; usable: boolean };
 
@@ -105,7 +105,7 @@ async function getSemesters(path: string, isUsable: (data: unknown) => boolean, 
             const data = path === "Semester/Active"
                 ? latest ? { SemesterId: latest.SemesterID, Description: latest.Description } : null
                 : semesters;
-            return { message: "successful", status: true, data, fromCache: false, usable: isUsable(data) };
+            return { message: "successful", status: true, data, fromCache: false, usable: true };
         } catch (error) {
             return { ...defaultResponse, errors: getErrors(error), data: null, fromCache: false, usable: false };
         }

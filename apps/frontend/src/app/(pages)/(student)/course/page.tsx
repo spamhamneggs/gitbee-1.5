@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import {
   Breadcrumb,
@@ -26,6 +26,7 @@ import {
   getGroupDetail,
   getProjectDetail,
 } from "./actions";
+import { getTranscationByStudent } from "../dashboard/action";
 import { useAuth } from "@/app/context/AuthContext";
 import Link from "next/link";
 import Image from "next/image";
@@ -49,7 +50,9 @@ const Page = () => {
   const semester_id = searchParams.get("semester_id");
   const class_id = searchParams.get("class_id");
   const { session } = useAuth();
+  const studentId = session?.nim ?? "";
   const uploadRef = useRef<HTMLButtonElement>(null);
+  const requestRef = useRef(0);
   const { toast } = useToast();
   const [showInsertForm, setShowInsertForm] = useState(false);
   const [groupDetail, setGroupDetail] = useState<any>([]);
@@ -59,8 +62,14 @@ const Page = () => {
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<any>([]);
   const [technologies, setTechnologies] = useState<any>([]);
+  const [loadedCourseKey, setLoadedCourseKey] = useState<string | null>(null);
+  const [notFoundKey, setNotFoundKey] = useState<string | null>(null);
+  const courseKey = JSON.stringify([semester_id, course_code, class_id, studentId]);
+  const hasCourseParams = Boolean(semester_id?.trim() && course_code?.trim() && class_id?.trim());
+  const courseNotFound = !hasCourseParams || notFoundKey === courseKey;
+  const isLoading = loading || (!error && !courseNotFound && loadedCourseKey !== courseKey);
   const canUpload =
-    !error &&
+    loadedCourseKey === courseKey && !courseNotFound && !error &&
     projectDetail.every((project) => project?.projectDetail?.status_id === 1);
 
   const handleDeleteGroup = async () => {
@@ -74,17 +83,29 @@ const Page = () => {
     fetchData();
   };
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
 
     try {
+      if (!hasCourseParams) return;
+      const courses = await getTranscationByStudent(semester_id ?? "", studentId);
+      if (requestId !== requestRef.current) return;
+      if (!courses.success || !Array.isArray(courses.data)) {
+        setError("Couldn't load your course. Please try again.");
+        return;
+      }
+      if (!courses.data.some((course: any) => course.course_code === course_code && course.class === class_id)) {
+        setNotFoundKey(courseKey);
+        return;
+      }
+      setNotFoundKey(null);
+
       const resultProjectDetail = await getProjectDetail(
-        semester_id ? semester_id : "",
-        course_code ? course_code : "",
-        class_id ? class_id : "",
-        session?.nim ? session?.nim : ""
+        semester_id ?? "", course_code ?? "", class_id ?? "", studentId
       );
+      if (requestId !== requestRef.current) return;
       const projects = resultProjectDetail?.data?.updatedProjects;
       if (!resultProjectDetail?.success || !Array.isArray(projects)) {
         setError("Couldn't load your submissions. Please try again.");
@@ -97,33 +118,48 @@ const Page = () => {
         setGroupDetail(projects[0]?.projectGroups);
       } else {
         const resultDetailGroup = await getGroupDetail(
-          semester_id ? semester_id : "",
-          course_code ? course_code : "",
-          class_id ? class_id : "",
-          session?.nim ? session?.nim : ""
+          semester_id ?? "", course_code ?? "", class_id ?? "", studentId
         );
-        setGroupDetail(resultDetailGroup?.data);
+        if (requestId !== requestRef.current) return;
+        if (!resultDetailGroup?.success || !Array.isArray(resultDetailGroup.data)) {
+          setError("Couldn't load your project group. Please try again.");
+          return;
+        }
+        setGroupDetail(resultDetailGroup.data);
       }
 
-      const resultCategories = await getAllCategory();
+      const [resultCategories, resultTechnology] = await Promise.all([getAllCategory(), getAllTech()]);
+      if (requestId !== requestRef.current) return;
       setCategories(resultCategories?.data);
-
-      const resultTechnology = await getAllTech();
       setTechnologies(resultTechnology?.data);
+      setLoadedCourseKey(courseKey);
     } catch {
-      setError("Couldn't load your submissions. Please try again.");
+      if (requestId === requestRef.current) setError("Couldn't load your submissions. Please try again.");
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  };
+  }, [semester_id, course_code, class_id, studentId, hasCourseParams, courseKey,
+    setLoading, setError, setNotFoundKey, setProjectDetail, setClassTransactionDetail,
+    setGroupDetail, setCategories, setTechnologies, setLoadedCourseKey]);
 
-  /* eslint-disable @eslint-react/exhaustive-deps -- load the current course snapshot on mount */
   useEffect(() => {
-    fetchData();
-  }, []);
-  /* eslint-enable @eslint-react/exhaustive-deps */
+    void fetchData();
+    return () => { requestRef.current += 1; };
+  }, [fetchData]);
 
-  const currentProject = projectDetail[0];
+  if (courseNotFound) {
+    return (
+      <div className="mx-auto w-full max-w-7xl px-4 pb-12 pt-24 sm:px-8 sm:pt-28 lg:px-12">
+        <section className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+          <h1 className="text-2xl font-semibold text-slate-900">Course not found</h1>
+          <p role="alert" className="mt-3 text-sm text-slate-600">This course is unavailable or you are not enrolled in this class.</p>
+          <Link href="/dashboard" className="mt-6 inline-block rounded px-3 py-2 text-sm text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">Back to my courses</Link>
+        </section>
+      </div>
+    );
+  }
+
+  const currentProject = loadedCourseKey === courseKey ? projectDetail[0] : undefined;
   const detail = currentProject?.projectDetail;
   const gallery = currentProject?.galleries?.filter((file: any) => file?.image) ?? [];
 
@@ -146,7 +182,7 @@ const Page = () => {
       <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="min-w-0">
           <h1 className="font-montserrat text-2xl font-semibold leading-tight text-slate-900 sm:text-3xl">
-            {course_name}
+            {course_name ?? course_code}
           </h1>
           <p className="mt-3 text-sm text-slate-500">{course_code}</p>
         </div>
@@ -158,7 +194,7 @@ const Page = () => {
       <section aria-labelledby="submission-heading" className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-6">
           <h2 id="submission-heading" className="text-lg font-semibold text-slate-900">Project submission</h2>
-          {canUpload && !loading && (
+          {canUpload && !isLoading && (
             <button
               ref={uploadRef}
               type="button"
@@ -169,7 +205,7 @@ const Page = () => {
             </button>
           )}
         </div>
-        {loading ? (
+        {isLoading ? (
           <p role="status" className="px-6 py-10 text-center text-sm text-slate-500">Loading submissions...</p>
         ) : error ? (
           <div className="px-6 py-10 text-center">
@@ -292,14 +328,14 @@ const Page = () => {
               </div>
             </article>
           )}
-          {groupDetail?.length > 0 && (
+          {loadedCourseKey === courseKey && groupDetail?.length > 0 && (
             <aside aria-labelledby="group-heading" className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 id="group-heading" className="font-semibold text-slate-900">Project group</h2>
                   <p className="mt-1 text-xs text-slate-500">{groupDetail.length} {groupDetail.length === 1 ? "member" : "members"}</p>
                 </div>
-                {projectDetail.length === 0 && !loading && (
+                {projectDetail.length === 0 && !isLoading && (
                   <button
                     type="button"
                     aria-label="Delete group"

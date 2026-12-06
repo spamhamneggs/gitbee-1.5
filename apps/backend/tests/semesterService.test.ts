@@ -31,7 +31,7 @@ function configure(t: TestContext, api: string) {
     });
 }
 
-test("local semesters combine both rosters and choose the latest saved semester numerically", async (t) => {
+test("local semesters combine both rosters and sort numeric parts of their identifiers", async (t) => {
     configure(t, "");
     t.mock.method(externalApi(), "get", async () => { throw new Error("Local operation must not call BLUEJACK"); });
     stub(t, prisma.classTransaction, "findMany", async () => [
@@ -98,4 +98,17 @@ test("enrolments retain the course code even before class metadata has been impo
     const result = await ClassService.listStudentClasses({ student_id: "001", semester_id: "2026-1" });
     assert.equal(result[0]?.course_code, "COMP1");
     assert.equal(result[0]?.lecturer_name, null);
+});
+
+test("local GUID semester IDs use deterministic identifier order, not inferred chronology", async (t) => {
+    configure(t, "");
+    const guid = "be992b30-4b38-4361-8404-25f2d6912754";
+    stub(t, prisma.classTransaction, "findMany", async () => [{ semester_id: "SEM-2610" }, { semester_id: guid }]);
+    stub(t, prisma.studentListTransaction, "findMany", async () => []);
+    assert.deepEqual((await SemesterService.getAllSemesterData()).data, [
+        { SemesterID: guid, Description: `Semester ${guid}` },
+        { SemesterID: "SEM-2610", Description: "Semester SEM-2610" },
+    ]);
+    assert.deepEqual((await SemesterService.getCurrentSemesterData()).data,
+        { SemesterId: "SEM-2610", Description: "Semester SEM-2610" });
 });

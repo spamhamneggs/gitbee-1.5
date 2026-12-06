@@ -33,7 +33,7 @@ const button = (tree, label) => elements(tree).find((node) => node.type === "but
 
 // Execute the page's fetch and controls with stable hook state and controlled API responses.
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
-function courseHarness(getProjects = async () => response([])) {
+function courseHarness(getProjects = async () => response([]), options = {}) {
   const state = [];
   const effects = [];
   const requests = [];
@@ -48,6 +48,7 @@ function courseHarness(getProjects = async () => response([])) {
         return [state[index], (next) => { state[index] = typeof next === "function" ? next(state[index]) : next; }];
       },
       useRef: (initial) => ({ current: initial }),
+      useCallback: (callback) => callback,
       useEffect(effect) { if (!mounted) effects.push(effect); },
     },
     "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -60,9 +61,12 @@ function courseHarness(getProjects = async () => response([])) {
       ["Table", "TableBody", "TableCell", "TableHead", "TableHeader", "TableRow"].map((name) => [name, name])
     ),
     "@/app/components/course/PopUpInsert": { __esModule: true, default: "PopUpInsert" },
+    "../dashboard/action": {
+      getTranscationByStudent: options.getCourses ?? (async () => ({ success: true, data: [{ course_code: "COMP1", class: "T01" }] })),
+    },
     "./actions": {
       async getProjectDetail(...args) { requests.push(args); return getProjects(); },
-      getGroupDetail: async () => ({ success: true, data: [] }),
+      getGroupDetail: options.getGroup ?? (async () => ({ success: true, data: [] })),
       getAllCategory: async () => ({ success: true, data: [] }),
       getAllTech: async () => ({ success: true, data: [] }),
     },
@@ -70,7 +74,7 @@ function courseHarness(getProjects = async () => response([])) {
     "@/app/components/Loading": { __esModule: true, default: "Loading" },
     "next/link": { __esModule: true, default: "a" },
     "next/image": { __esModule: true, default: "img" },
-    "next/navigation": { useSearchParams: () => new URLSearchParams({
+    "next/navigation": { useSearchParams: () => new URLSearchParams(options.params ?? {
       course_code: "COMP1", course_name: "Computing", semester_id: "2026-1", class_id: "T01",
     }) },
     "react-icons/si": { SiGithub: "SiGithub" },
@@ -181,7 +185,52 @@ test("refreshing a group keeps the open wizard mounted while its data loads", as
   const upload = elements(course.render()).find((node) => node.type === "PopUpInsert");
   const pending = upload.props.fetchData();
   assert.ok(elements(course.render()).some((node) => node.type === "PopUpInsert"));
+  await settle();
   finish(response([]));
   await pending;
   assert.ok(elements(course.render()).some((node) => node.type === "PopUpInsert"));
+});
+
+test("missing and blank course parameters show Course not found without loading submissions", async () => {
+  for (const params of [{}, { course_code: "COMP1", semester_id: "2026-1" }, { course_code: " ", semester_id: "2026-1", class_id: "T01" }]) {
+    const course = courseHarness(undefined, { params });
+    const tree = await course.load();
+    assert.match(text(tree), /Course not found/);
+    assert.equal(button(tree, "Upload project"), undefined);
+    assert.equal(course.requests.length, 0);
+    assert.ok(elements(tree).some((node) => node.props.href === "/dashboard"));
+  }
+});
+
+test("a course outside the student's saved enrolments shows Course not found", async () => {
+  const course = courseHarness(undefined, {
+    getCourses: async () => ({ success: true, data: [{ course_code: "OTHER", class: "T01" }] }),
+  });
+  const tree = await course.load();
+  assert.match(text(tree), /Course not found/);
+  assert.doesNotMatch(text(tree), /No projects submitted/);
+  assert.equal(button(tree, "Upload project"), undefined);
+  assert.equal(course.requests.length, 0);
+});
+
+test("an enrolment lookup failure stays retryable and cannot enable Upload", async () => {
+  let failed = true;
+  const course = courseHarness(undefined, {
+    getCourses: async () => failed ? { success: false } : { success: true, data: [{ course_code: "COMP1", class: "T01" }] },
+  });
+  const tree = await course.load();
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  assert.doesNotMatch(text(tree), /Course not found|No projects submitted/);
+  assert.equal(button(tree, "Upload project"), undefined);
+  failed = false;
+  await button(tree, "Retry").props.onClick();
+  assert.ok(button(course.render(), "Upload project"));
+});
+
+test("a group lookup failure cannot turn an empty course into an uploadable one", async () => {
+  const course = courseHarness(undefined, { getGroup: async () => ({ success: false }) });
+  const tree = await course.load();
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  assert.equal(button(tree, "Upload project"), undefined);
+  assert.doesNotMatch(text(tree), /No projects submitted/);
 });
