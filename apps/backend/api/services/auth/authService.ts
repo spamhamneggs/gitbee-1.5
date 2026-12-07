@@ -19,6 +19,19 @@ const localUserSelect = {
     credential_version: true,
 } as const;
 
+const ssoUserSelect = {
+    id: true,
+    lecturer_code: true,
+    student_id: true,
+    binusian_id: true,
+    email: true,
+    role: true,
+    user_type: true,
+    credential_version: true,
+    microsoft_tenant_id: true,
+    microsoft_subject: true,
+} as const;
+
 export default class AuthService {
     /**
      * The account for a local credential login (email, NIM, or lecturer code),
@@ -127,40 +140,54 @@ export default class AuthService {
      * tenant and immutable subject. Email and Atlantis identifiers locate a
      * candidate account but do not establish ownership of it.
      */
-    static async resolveSsoAccount(email: string, microsoftTenantId: string, microsoftSubject: string) {
-        // A failed lookup (not configured, unreachable, timed out, or no such
-        // account) has no data, which leaves the email as the only match key.
-        const atlantis = await AtlantisService.getAtlantisData(email);
-        const atlantisAccount = atlantis.data as AtlantisAccountData | null;
-        const username = atlantisAccount?.BinusianID ?? "";
-        const lecturer_code = atlantisAccount?.KodeDosen ?? "";
-        // A NIM of only spaces counts as no NIM; padding is not part of a NIM.
-        const atlantisNim = atlantisAccount?.NIM?.trim() ?? "";
-
-        const userLookupConditions = [
-            { email: email },
-            ...(lecturer_code ? [{ lecturer_code }] : []),
-            ...(atlantisNim ? [{ student_id: atlantisNim }] : []),
-            ...(atlantisAccount?.BinusianID ? [{ binusian_id: atlantisAccount.BinusianID }] : []),
-        ];
-
-        const user = await prisma.user.findFirst({
+    static async resolveSsoAccount(
+        email: string,
+        microsoftTenantId: string,
+        microsoftSubject: string,
+        isHomeTenant: boolean,
+    ) {
+        let user = await prisma.user.findUnique({
             where: {
-                OR: userLookupConditions,
+                microsoft_tenant_id_microsoft_subject: {
+                    microsoft_tenant_id: microsoftTenantId,
+                    microsoft_subject: microsoftSubject,
+                },
             },
-            select: {
-                id: true,
-                lecturer_code: true,
-                student_id: true,
-                binusian_id: true,
-                email: true,
-                role: true,
-                user_type: true,
-                credential_version: true,
-                microsoft_tenant_id: true,
-                microsoft_subject: true,
-            },
+            select: ssoUserSelect,
         });
+        let username = user?.binusian_id ?? "";
+        let atlantisNim = "";
+        let atlantis: Awaited<ReturnType<typeof AtlantisService.getAtlantisData>> | null = null;
+
+        if (!user) {
+            if (!isHomeTenant) {
+                throw new ServiceError(
+                    "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
+                    403,
+                );
+            }
+
+            atlantis = await AtlantisService.getAtlantisData(email);
+            const atlantisAccount = atlantis.data as AtlantisAccountData | null;
+            username = atlantisAccount?.BinusianID ?? "";
+            const lecturer_code = atlantisAccount?.KodeDosen ?? "";
+            // A NIM of only spaces counts as no NIM; padding is not part of a NIM.
+            atlantisNim = atlantisAccount?.NIM?.trim() ?? "";
+
+            const userLookupConditions = [
+                { email },
+                ...(lecturer_code ? [{ lecturer_code }] : []),
+                ...(atlantisNim ? [{ student_id: atlantisNim }] : []),
+                ...(atlantisAccount?.BinusianID ? [{ binusian_id: atlantisAccount.BinusianID }] : []),
+            ];
+
+            user = await prisma.user.findFirst({
+                where: {
+                    OR: userLookupConditions,
+                },
+                select: ssoUserSelect,
+            });
+        }
 
         if (user) {
             if (
@@ -192,7 +219,7 @@ export default class AuthService {
         if (!user && !nim) {
             // Atlantis answered: it has no NIM for this person, or no such
             // account. Asking again won't change that.
-            if (atlantis.status === true || atlantis.notFound) {
+            if (atlantis?.status === true || atlantis?.notFound) {
                 throw new ServiceError("There is no GitBee account for this Microsoft account. Please ask an administrator to add you.", 403);
             }
             throw new ServiceError("Couldn't look up your account with BINUS's identity service. Please try again in a few minutes. If it keeps happening, ask an administrator to add your account.", 503);

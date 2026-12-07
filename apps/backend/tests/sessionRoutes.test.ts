@@ -118,8 +118,13 @@ describe("backend session identity", () => {
   it("refuses SSO sign-in without a GitBee account when Atlantis gives no NIM", async (t) => {
     const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
     const originalFirst = prisma.user.findFirst;
+    const originalUnique = prisma.user.findUnique;
     prisma.user.findFirst = (async () => null) as unknown as typeof originalFirst;
-    t.after(() => { prisma.user.findFirst = originalFirst; });
+    prisma.user.findUnique = (async () => null) as unknown as typeof originalUnique;
+    t.after(() => {
+      prisma.user.findFirst = originalFirst;
+      prisma.user.findUnique = originalUnique;
+    });
     const microsoft_token = await signMicrosoftToken({ preferred_username: "new.student@example.com", name: "New Student" });
 
     for (const [atlantis, status, message] of [
@@ -222,21 +227,44 @@ describe("backend session identity", () => {
     }
   });
 
-  it("restores and switches SSO accounts matched by lecturer code when the local email is an alias", async (t) => {
+  it("restores and switches SSO accounts by identity binding when the local email is an alias", async (t) => {
     const principal = "staff-principal@example.com";
     user = { ...account, email: "staff-alias@example.com" };
     const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
     const originalFirst = prisma.user.findFirst;
-    prisma.user.findFirst = (async ({ where }: { where: { OR: unknown[] } }) => {
-      assert.ok(where.OR.some((identity) => JSON.stringify(identity) === JSON.stringify({ lecturer_code: account.lecturer_code })));
+    const originalUnique = prisma.user.findUnique;
+    let fallbackLookups = 0;
+    prisma.user.findUnique = (async ({ where }: { where: Record<string, unknown> }) => {
+      if ("microsoft_tenant_id_microsoft_subject" in where) {
+        assert.deepEqual(where.microsoft_tenant_id_microsoft_subject, {
+          microsoft_tenant_id: microsoftTenantId,
+          microsoft_subject: "session-route-subject",
+        });
+      }
       return user;
+    }) as typeof originalUnique;
+    prisma.user.findFirst = (async () => {
+      fallbackLookups += 1;
+      return {
+        ...account,
+        id: 2,
+        email: principal,
+        microsoft_tenant_id: null,
+        microsoft_subject: null,
+      };
     }) as typeof originalFirst;
-    t.after(() => { prisma.user.findFirst = originalFirst; });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { KodeDosen: account.lecturer_code } }));
+    t.after(() => {
+      prisma.user.findFirst = originalFirst;
+      prisma.user.findUnique = originalUnique;
+    });
+    t.mock.method(AtlantisService, "getAtlantisData", async () => {
+      throw new Error("Identity-bound lookup must not depend on Atlantis");
+    });
     const login = await request(app).post("/auth/login").send({
       microsoft_token: await signMicrosoftToken({ preferred_username: principal, name: "Staff" }),
     });
     assert.equal(login.status, 200);
+    assert.equal(fallbackLookups, 0);
     let cookie = login.headers["set-cookie"]![0]!.split(";")[0]!;
     const payload = claims(cookie.split("=")[1]!);
     assert.equal(payload.userId, account.id);

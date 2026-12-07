@@ -80,19 +80,40 @@ Before enabling verified Microsoft login, provision the backend with
 separated allowlist of tenant GUIDs; for a GUID-based
 `MICROSOFT_TENANT_ID`, `pnpm env:sync` derives the allowlist from that GUID.
 For `common` or `organizations`, explicitly list every tenant that may sign in.
+Also set `MICROSOFT_HOME_TENANT_ID` to the institution's tenant GUID when using
+`common` or `organizations`; only identities from this tenant may use
+unprovisioned-student onboarding through Atlantis, and include it in
+`MICROSOFT_ALLOWED_TENANT_IDS`. Without it, that onboarding path is disabled
+for multitenant authorities. A single-tenant authority is its own home tenant.
 Existing deployments that only set `NEXT_PUBLIC_TENANT_ID` and
 `NEXT_PUBLIC_CLIENT_ID` must synchronize or set the corresponding backend
 variables before the backend rollout. Before an existing GitBee account can
 sign in with Microsoft, an administrator must provision its Microsoft tenant
-GUID and immutable subject in `microsoft_tenant_id` and `microsoft_subject`.
+GUID (`tid`) and Entra Object ID (`oid`) in `microsoft_tenant_id` and
+`microsoft_subject`, respectively. The frontend requests the OIDC `profile`
+scope so Entra includes `oid`; the verifier rejects tokens without it.
+
 Email and Atlantis identity lookups can locate a candidate account but do not
 prove ownership; existing accounts without a pre-provisioned binding are
-rejected. Unprovisioned students with no matching GitBee account can still use
-the restricted Student onboarding flow when Atlantis supplies their NIM. This
-release does not provide self-service account linking; populate the binding
-through a trusted provisioning process that verifies the immutable subject
-before enabling SSO for existing accounts. Do not bind accounts from email
-claims or user-submitted, unverified token data.
+rejected. This release does not provide self-service account linking. An
+administrator must verify the user's identity through a trusted process, obtain
+`tid` and `oid` from a verified Microsoft ID token, map them to the intended
+GitBee user by its immutable database ID, and bind them with a parameterized
+update such as:
+
+```sql
+UPDATE `user`
+SET microsoft_tenant_id = ?, microsoft_subject = ?
+WHERE id = ?
+  AND microsoft_tenant_id IS NULL
+  AND microsoft_subject IS NULL;
+```
+
+Confirm exactly one row was updated for each account. Never derive the binding
+from an email address or unverified, user-submitted token data. Unprovisioned
+students with no matching GitBee account can still use the restricted Student
+onboarding flow when Atlantis supplies their NIM and the token is from the
+home tenant.
 Apply the schema change before deploying the backend with
 `pnpm --filter ./apps/backend exec prisma migrate deploy --config ./api/prisma.config.ts`
 (use `pnpm --filter ./apps/backend exec prisma migrate dev --config ./api/prisma.config.ts`

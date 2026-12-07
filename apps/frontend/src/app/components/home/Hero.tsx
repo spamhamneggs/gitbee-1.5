@@ -89,7 +89,7 @@ export const Hero = () => {
 
   const loginMicrosoft = async () => {
     const loginRequest = {
-      scopes: ["user.read"],
+      scopes: ["openid", "profile", "email", "user.read"],
       prompt: "select_account",
     };
 

@@ -55,7 +55,7 @@ const Page = () => {
           }
           const response = await instance.acquireTokenSilent({
             account,
-            scopes: ["user.read"],
+            scopes: ["openid", "profile", "email", "user.read"],
           });
 
           if (!response) {

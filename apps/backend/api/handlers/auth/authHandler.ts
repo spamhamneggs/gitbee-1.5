@@ -251,7 +251,13 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 );
             }
 
-            const { email, name, tenantId: microsoftTenantId, subject: microsoftSubject } = verifiedToken;
+            const {
+                email,
+                name,
+                tenantId: microsoftTenantId,
+                subject: microsoftSubject,
+                isHomeTenant,
+            } = verifiedToken;
             if (!name?.trim()) {
                 return sendErrorResponse(res, "Invalid Microsoft ID token", 401);
             }
@@ -259,6 +265,7 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 email,
                 microsoftTenantId,
                 microsoftSubject,
+                isHomeTenant,
             );
 
             let activeRole: string | undefined;

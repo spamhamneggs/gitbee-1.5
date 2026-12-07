@@ -42,6 +42,7 @@ const {
   tenantId: microsoftTenantId,
   clientId: microsoftClientId,
   allowedTenantIds: microsoftAllowedTenantIds,
+  homeTenantId: microsoftHomeTenantId,
 } = resolveMicrosoftSsoConfig(values);
 
 const backendLines = [
@@ -54,6 +55,7 @@ const backendLines = [
   `MICROSOFT_TENANT_ID=${microsoftTenantId}`,
   `MICROSOFT_CLIENT_ID=${microsoftClientId}`,
   `MICROSOFT_ALLOWED_TENANT_IDS=${microsoftAllowedTenantIds}`,
+  `MICROSOFT_HOME_TENANT_ID=${microsoftHomeTenantId}`,
   `BLUEJACK_API=${values.BLUEJACK_API || ""}`,
   `ATLANTIS_API=${values.ATLANTIS_API || ""}`,
   `EXTERNAL_API_CA_FILE=${values.EXTERNAL_API_CA_FILE || ""}`,

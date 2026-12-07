@@ -246,6 +246,7 @@ export class MicrosoftJwksUnavailableError extends Error {
 
 export interface MicrosoftIdTokenVerifierOptions {
     tenantId?: string;
+    homeTenantId?: string;
     clientId?: string;
     jwks?: JWTVerifyGetKey;
     discovery?: {
@@ -353,7 +354,14 @@ async function resolveDiscovery(
 export const verifyMicrosoftIdToken = async (
     idToken: string,
     options: MicrosoftIdTokenVerifierOptions = {},
-): Promise<{ email: string; name?: string; exp: number; tenantId: string; subject: string }> => {
+): Promise<{
+    email: string;
+    name?: string;
+    exp: number;
+    tenantId: string;
+    subject: string;
+    isHomeTenant: boolean;
+}> => {
     const tenantId = getTenantId(options.tenantId ?? process.env.MICROSOFT_TENANT_ID);
     const clientId = (options.clientId ?? process.env.MICROSOFT_CLIENT_ID)?.trim();
     if (!tenantId || !clientId) {
@@ -482,9 +490,24 @@ export const verifyMicrosoftIdToken = async (
     }
 
     const name = getNonEmptyStringClaim(payload.name);
-    const subject = getNonEmptyStringClaim(payload.oid) ?? getNonEmptyStringClaim(payload.sub);
+    const subject = getNonEmptyStringClaim(payload.oid);
     if (!subject) {
-        throw new Error("Microsoft ID token has no immutable subject");
+        throw new Error("Microsoft ID token has no Entra object ID");
     }
-    return { email, exp: payload.exp, tenantId: tokenTenantId, subject, ...(name ? { name } : {}) };
+    const configuredHomeTenantId = getTenantId(
+        options.homeTenantId ?? process.env.MICROSOFT_HOME_TENANT_ID,
+    );
+    const homeTenantId = multiTenantAuthority
+        ? (configuredHomeTenantId && isTenantGuid(configuredHomeTenantId)
+            ? configuredHomeTenantId
+            : "")
+        : (isTenantGuid(tenantId) ? tenantId : discoveryTenantId ?? "");
+    return {
+        email,
+        exp: payload.exp,
+        tenantId: tokenTenantId,
+        subject,
+        isHomeTenant: tokenTenantId === homeTenantId,
+        ...(name ? { name } : {}),
+    };
 }

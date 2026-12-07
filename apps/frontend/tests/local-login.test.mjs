@@ -295,7 +295,7 @@ test("plain /login visit with cached MSAL accounts keeps the credential form and
   const ssoButton = findSsoButton();
   await ssoButton.props.onClick();
   assert.deepEqual(msalMock.state.redirects, [
-    { scopes: ["user.read"], prompt: "select_account" },
+    { scopes: ["openid", "profile", "email", "user.read"], prompt: "select_account" },
   ]);
 });
 

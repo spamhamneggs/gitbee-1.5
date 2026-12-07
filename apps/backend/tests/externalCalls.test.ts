@@ -528,8 +528,13 @@ describe("Atlantis lookup for Microsoft sign-in", () => {
 
     it("lets sign-in refuse someone Atlantis has no account or NIM for, and ask for a retry only in an outage", async (t) => {
         const original = prisma.user.findFirst;
+        const originalUnique = prisma.user.findUnique;
         prisma.user.findFirst = (async () => null) as unknown as typeof original;
-        t.after(() => { prisma.user.findFirst = original; });
+        prisma.user.findUnique = (async () => null) as unknown as typeof originalUnique;
+        t.after(() => {
+            prisma.user.findFirst = original;
+            prisma.user.findUnique = originalUnique;
+        });
 
         for (const [email, status] of [
             ["nobody@binus.edu", 403], // Atlantis: its own 404
@@ -541,7 +546,12 @@ describe("Atlantis lookup for Microsoft sign-in", () => {
             ["empty.404@binus.edu", 503], // a 404 with no body
         ] as const) {
             await assert.rejects(
-                AuthService.resolveSsoAccount(email, "11111111-2222-4333-8444-555555555555", "test-subject"),
+                AuthService.resolveSsoAccount(
+                    email,
+                    "11111111-2222-4333-8444-555555555555",
+                    "test-subject",
+                    true,
+                ),
                 (error: { status?: number }) => error.status === status,
                 email,
             );

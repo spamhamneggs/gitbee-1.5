@@ -33,11 +33,13 @@ export function resolveMicrosoftSsoConfig(values) {
   const explicitAllowed = typeof values.MICROSOFT_ALLOWED_TENANT_IDS === "string"
     ? values.MICROSOFT_ALLOWED_TENANT_IDS.trim()
     : "";
+  const homeTenantId = firstNonEmptyValue(values.MICROSOFT_HOME_TENANT_ID);
   const isGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId);
   const allowedTenantIds = explicitAllowed || (isGuid ? tenantId : "");
   return {
     tenantId,
     clientId: firstNonEmptyValue(values.MICROSOFT_CLIENT_ID, values.NEXT_PUBLIC_CLIENT_ID),
     allowedTenantIds,
+    homeTenantId,
   };
 }

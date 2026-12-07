@@ -15,6 +15,7 @@ describe("Microsoft SSO env synchronization", () => {
       tenantId: "backend-tenant",
       clientId: "backend-client",
       allowedTenantIds: "",
+      homeTenantId: "",
     });
   });
 
@@ -30,6 +31,7 @@ describe("Microsoft SSO env synchronization", () => {
       tenantId: "frontend-tenant",
       clientId: "frontend-client",
       allowedTenantIds: "",
+      homeTenantId: "",
     });
     assert.deepEqual(resolveMicrosoftSsoConfig(parseEnv(
       'MICROSOFT_TENANT_ID=""\nNEXT_PUBLIC_TENANT_ID=" "\nMICROSOFT_CLIENT_ID=\'\'',
@@ -37,6 +39,7 @@ describe("Microsoft SSO env synchronization", () => {
       tenantId: "",
       clientId: "",
       allowedTenantIds: "",
+      homeTenantId: "",
     });
   });
 
@@ -48,5 +51,8 @@ describe("Microsoft SSO env synchronization", () => {
     assert.equal(resolveMicrosoftSsoConfig(parseEnv(
       'MICROSOFT_TENANT_ID=common\nMICROSOFT_ALLOWED_TENANT_IDS="guid-one,guid-two"',
     )).allowedTenantIds, "guid-one,guid-two");
+    assert.equal(resolveMicrosoftSsoConfig(parseEnv(
+      'MICROSOFT_TENANT_ID=common\nMICROSOFT_HOME_TENANT_ID=" home-tenant "',
+    )).homeTenantId, "home-tenant");
   });
 });
