@@ -63,6 +63,7 @@ const Page = () => {
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<any>([]);
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
+  const [majorError, setMajorError] = useState<string | null>(null);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [technologies, setTechnologies] = useState<any>([]);
   const [loadedCourseKey, setLoadedCourseKey] = useState<string | null>(null);
@@ -131,13 +132,14 @@ const Page = () => {
         setGroupDetail(resultDetailGroup.data);
       }
 
-      const [resultCategories, resultTechnology, resultMajors] = await Promise.all([getAllCategory(), getAllTech(), getAllMajor()]);
+      const [resultCategories, resultTechnology, resultMajors] = await Promise.all([getAllCategory(), getAllTech(), getAllMajor().catch(() => null)]);
       if (requestId !== requestRef.current) return;
-      if (!resultMajors.success || !Array.isArray(resultMajors.data) || resultMajors.data.length === 0) {
-        setError("No project majors are available. Please contact your administrator or try again.");
-        return;
+      if (!resultMajors?.success || !Array.isArray(resultMajors.data) || resultMajors.data.length === 0) {
+        setMajorError("Project majors are unavailable. Upload is disabled. Please contact your administrator or try again.");
+      } else {
+        setMajorError(null);
+        setMajors(resultMajors.data);
       }
-      setMajors(resultMajors.data);
       setCategories(resultCategories?.data);
       setTechnologies(resultTechnology?.data);
       setLoadedCourseKey(courseKey);
@@ -148,7 +150,7 @@ const Page = () => {
     }
   }, [semester_id, course_code, class_id, studentId, hasCourseParams, courseKey,
     setLoading, setError, setNotFoundKey, setProjectDetail, setClassTransactionDetail,
-    setGroupDetail, setCategories, setTechnologies, setLoadedCourseKey, setMajors]);
+    setGroupDetail, setCategories, setTechnologies, setLoadedCourseKey, setMajors, setMajorError]);
 
   useEffect(() => {
     void fetchData();
@@ -206,13 +208,20 @@ const Page = () => {
             <button
               ref={uploadRef}
               type="button"
-              className="rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
+              disabled={Boolean(majorError)}
+              className="rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               onClick={() => setShowInsertForm(true)}
             >
               Upload project
             </button>
           )}
         </div>
+        {majorError && !isLoading && !error && (
+          <div className="border-b border-slate-100 px-6 py-4 text-sm">
+            <p role="alert" className="text-amber-800">{majorError}</p>
+            <button type="button" onClick={fetchData} className="mt-2 rounded px-3 py-2 text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">Retry majors</button>
+          </div>
+        )}
         {isLoading ? (
           <p role="status" className="px-6 py-10 text-center text-sm text-slate-500">Loading submissions...</p>
         ) : error ? (

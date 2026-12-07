@@ -38,6 +38,8 @@ const Page = () => {
     []
   );
   const [loading, setLoading] = useState(true);
+  const [updatingVisibility, setUpdatingVisibility] = useState(false);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [toggleStatus, setToggleStatus] = useState(-1);
   const [search, setSearch] = useState("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
@@ -140,8 +142,18 @@ const Page = () => {
   };
 
   const handleToggleIsDisabled = async () => {
-    const resultToggleIsDisable = await toggleIsDisable(id);
-    if (resultToggleIsDisable?.success) fetchProjectData();
+    if (updatingVisibility) return;
+    setUpdatingVisibility(true);
+    setVisibilityError(null);
+    try {
+      const result = await toggleIsDisable(id);
+      if (result?.success) await fetchProjectData();
+      else setVisibilityError("Project visibility could not be updated. Please try again.");
+    } catch {
+      setVisibilityError("Project visibility could not be updated. Please try again.");
+    } finally {
+      setUpdatingVisibility(false);
+    }
   };
 
   if (error) return <div className="px-6 pb-12 pt-28 text-center"><p role="alert">{error}</p><button type="button" className="mt-4 text-primary-binus underline" onClick={fetchProjectData}>Retry</button><Link href="/dashboard-admin" className="ml-4 text-primary-binus underline">Back to dashboard</Link></div>;
@@ -289,36 +301,37 @@ const Page = () => {
             </div>
             {project?.projectDetail?.documentation?.trim() && <iframe title="Project documentation" src={project.projectDetail.documentation} className="w-full h-96" />}
           </div>
+          {visibilityError && <p role="alert" className="mt-4 text-sm text-red-700">{visibilityError}</p>}
           <div className="w-full h-auto flex justify-end items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">
-              <div
+              <button type="button" aria-pressed={toggleStatus === 0} disabled={loading || updatingVisibility}
                 onClick={() => {
                   if (toggleStatus === 1) {
                     handleToggleIsDisabled();
                   }
                 }}
-                className={`px-5 py-1 ${
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 0
                     ? "bg-green-500 text-white"
                     : "bg-gray-100 text-green-500"
                 } cursor-pointer rounded-sm sm:text-lg`}
               >
                 Show Project
-              </div>
-              <div
+              </button>
+              <button type="button" aria-pressed={toggleStatus === 1} disabled={loading || updatingVisibility}
                 onClick={() => {
                   if (toggleStatus === 0) {
                     handleToggleIsDisabled();
                   }
                 }}
-                className={`px-5 py-1 ${
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 1
                     ? "bg-red-500 text-white"
                     : "bg-gray-100 text-red-500"
                 } cursor-pointer rounded-sm sm:text-lg`}
               >
                 Hide Project
-              </div>
+              </button>
             </div>
           </div>
         </motion.div>

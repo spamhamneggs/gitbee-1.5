@@ -164,6 +164,7 @@ const Page = () => {
         />
       ) : (
         <DashboardSccComponent
+          focusOnMount={Boolean(selectedDetailProject)}
           setShowDevelopers={setShowDevelopers}
           setSelectedDetailProject={setSelectedDetailProject}
           showDevelopers={showDevelopers}

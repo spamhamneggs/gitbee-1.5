@@ -26,7 +26,18 @@ async function harness(path, props = {}, imports = {}) {
   const states = [], setters = [], refs = [], callbacks = [], callbackDependencies = [], dependencies = [], cleanups = [], effects = [];
   let cursor = 0, refCursor = 0, callbackCursor = 0, effectCursor = 0;
   const scroll = { onChange() {}, clearListeners() {} };
-  const jsx = (type, props) => ({ type, props });
+  let focused;
+  const attachedRefs = new Set();
+  const jsx = (type, props) => {
+    if (typeof type === "string" && typeof props.ref === "object" && props.ref) {
+      props.ref.current = { focus: () => { focused = { type, props }; } };
+    }
+    if (typeof props.ref === "function" && !attachedRefs.has(props.ref)) {
+      attachedRefs.add(props.ref);
+      props.ref({ focus: () => { focused = { type, props }; } });
+    }
+    return { type, props };
+  };
   const exports = {};
   runInNewContext(outputText, {
     exports, AbortController, console,
@@ -77,6 +88,7 @@ async function harness(path, props = {}, imports = {}) {
   };
   return {
     render,
+    get focused() { return focused; },
     async settle() { for (let i = 0; i < 4; i++) { render(); await tick(); } return render(); },
     unmount() { for (const cleanup of cleanups) cleanup?.(); },
   };
@@ -352,26 +364,95 @@ test("Admin detail reads the route hook ID and reports failed or empty project r
   }
 });
 
-test("SCC status controls are buttons and both project lists support Enter and Space", async () => {
-  const selected = [];
-  const page = await harness("components/dashboard-scc/DashboardSccComponent.tsx", {
-    projects: { reviewed: [{ id: 1, projectDetail: { title: "Reviewed project" } }], "not reviewed": [{ id: 2, projectDetail: { title: "Pending project" } }] },
-    showDevelopers: false, expand: true, setShowDevelopers() {}, setSelectedDetailProject: (project) => selected.push(project.id), handleScrollToTop() {},
-  });
-  for (const reviewed of [false, true]) {
-    if (reviewed) elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
-    const tree = page.render();
-    assert.equal(elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed")).length, 2);
-    const card = elements(tree).find((node) => node.props.role === "button");
-    assert.equal(card.props.tabIndex, 0);
-    for (const key of ["Enter", " "]) {
-      let prevented = false;
-      card.props.onKeyDown({ key, preventDefault() { prevented = true; }, currentTarget: { click: card.props.onClick } });
-      assert.equal(prevented, true);
+for (const role of ["Scc", "Hop"]) {
+  test(`${role} filters and project cards support keyboard activation and return focus`, async () => {
+    const selected = [];
+    const props = {
+      projects: { reviewed: [{ id: 1, projectDetail: { title: "Reviewed project" } }], "not reviewed": [{ id: 2, projectDetail: { title: "Pending project" } }] },
+      focusOnMount: false, showDevelopers: false, expand: true, setShowDevelopers() {},
+      setSelectedDetailProject: (project) => selected.push(project.id), handleScrollToTop() {},
+    };
+    const page = await harness(`components/dashboard-${role.toLowerCase()}/Dashboard${role}Component.tsx`, props);
+    page.render();
+    assert.equal(page.focused, undefined);
+    props.focusOnMount = true;
+    page.render();
+    assert.match(text(page.focused), /Not Yet Review/);
+    for (const reviewed of [false, true]) {
+      if (reviewed) elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
+      const tree = page.render();
+      assert.equal(elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed")).length, 2);
+      const card = elements(tree).find((node) => node.props.role === "button");
+      assert.equal(card.props.tabIndex, 0);
+      for (const key of ["Enter", " "]) {
+        let prevented = false;
+        card.props.onKeyDown({ key, preventDefault() { prevented = true; }, currentTarget: { click: card.props.onClick } });
+        assert.equal(prevented, true);
+      }
     }
-  }
-  assert.deepEqual(selected, [2, 2, 1, 1]);
-});
+    assert.deepEqual(selected, [2, 2, 1, 1]);
+    page.unmount();
+  });
+
+  test(`${role} decisions focus detail, confirm accessibly, preserve failures and refresh only after success`, async () => {
+    const events = [], decisions = [];
+    let respond = async () => ({ success: false });
+    const page = await harness(`components/dashboard-${role.toLowerCase()}/ProjectDetail${role}.tsx`, {
+      selectedDetailProject: { id: 42, projectDetail: { title: "A project" }, projectGroups: [], galleries: [] },
+      setShowDevelopers: (open) => events.push(open),
+      fetchProjectData: () => events.push("refresh"), onProjectDecisionComplete: () => events.push("refresh"), toast() {},
+    }, {
+      [`@/app/(pages)/(${role.toLowerCase()})/dashboard-${role.toLowerCase()}/actions`]: {
+        setProjectStatus: async (...args) => { decisions.push(args); return respond(); },
+      },
+    });
+    let tree = page.render();
+    assert.match(text(page.focused), /Back to Dashboard/);
+    const mainFinalize = () => elements(page.render()).find((node) => node.type === "button" && text(node).trim() === "Finalize");
+    assert.equal(mainFinalize().props.disabled, true);
+    const choices = elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
+    assert.equal(choices.length, 2);
+    choices[1].props.onClick();
+    assert.equal(mainFinalize().props.disabled, false);
+    mainFinalize().props.onClick();
+    tree = page.render();
+    const dialog = () => elements(page.render()).find((node) => node.type === "Dialog");
+    const content = () => elements(dialog()).find((node) => node.type === "DialogContent");
+    const confirm = () => elements(content()).find((node) => node.type === "button" && /Finaliz/.test(text(node)));
+    assert.equal(dialog().props.open, true);
+    assert.ok(elements(content()).some((node) => node.type === "DialogTitle"));
+    assert.ok(elements(content()).some((node) => node.type === "DialogDescription"));
+    elements(content()).find((node) => node.type === "button" && text(node).trim() === "Cancel").props.onClick();
+    assert.equal(dialog().props.open, false);
+    content().props.onCloseAutoFocus({ preventDefault() {} });
+    assert.equal(text(page.focused).trim(), "Finalize");
+    mainFinalize().props.onClick();
+    for (const fail of [async () => ({ success: false }), async () => { throw new Error("Offline"); }]) {
+      respond = fail;
+      await confirm().props.onClick();
+      assert.equal(dialog().props.open, true);
+      assert.match(text(elements(content()).find((node) => node.props.role === "alert")), /could not be finalized/);
+      assert.deepEqual(events, []);
+    }
+    let finish;
+    respond = () => new Promise((resolve) => { finish = resolve; });
+    const submit = confirm().props.onClick;
+    const pending = submit();
+    await submit();
+    assert.equal(decisions.length, 3);
+    assert.equal(confirm().props.disabled, true);
+    dialog().props.onOpenChange(false);
+    assert.equal(dialog().props.open, true);
+    finish({ success: true });
+    await pending;
+    assert.deepEqual(decisions.at(-1), [42, 1]);
+    assert.deepEqual(events, [false, "refresh"]);
+    assert.equal(dialog().props.open, false);
+    elements(page.render()).find((node) => node.type === "button" && text(node).includes("Back to Dashboard")).props.onClick();
+    assert.equal(events.at(-1), false);
+    page.unmount();
+  });
+}
 
 test("user editor uses the shared modal, restores focus and preserves failed saves", async () => {
   let success = false, focused = false;
@@ -399,5 +480,37 @@ test("user editor uses the shared modal, restores focus and preserves failed sav
   success = true;
   await elements(tree).find((node) => node.type === "button" && text(node).trim() === "Save").props.onClick();
   assert.deepEqual(events, ["refresh", false]);
+  page.unmount();
+});
+
+test("Admin visibility buttons expose selection, block pending updates and retain failed updates", async () => {
+  let finish, hidden = 0;
+  const routeParams = () => ({ id: "42" });
+  const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
+    "next/navigation": { useParams: routeParams },
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [] }),
+      getAllTech: async () => ({ success: true, data: [] }),
+      getProjectDetail: async () => ({ success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] }),
+      toggleIsDisable: () => new Promise((resolve) => { finish = resolve; }),
+    },
+  });
+  await page.settle();
+  const buttons = () => elements(page.render()).filter((node) => node.type === "button" && /^(Show|Hide) Project$/.test(text(node).trim()));
+  assert.equal(buttons().length, 2);
+  assert.equal(buttons()[0].props["aria-pressed"], true);
+  buttons()[1].props.onClick();
+  assert.ok(buttons().every((node) => node.props.disabled));
+  finish({ success: false });
+  await page.settle();
+  assert.match(text(page.render()), /visibility could not be updated/);
+  assert.equal(buttons()[0].props["aria-pressed"], true);
+  buttons()[1].props.onClick();
+  hidden = 1;
+  finish({ success: true });
+  await page.settle();
+  assert.equal(buttons()[1].props["aria-pressed"], true);
+  assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
   page.unmount();
 });

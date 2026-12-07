@@ -1,8 +1,7 @@
 "use client";
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { motion } from "framer-motion";
 import Card from "../Card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface DashboardHopProps {
   setShowDevelopers: (value: boolean) => void;
@@ -11,10 +10,14 @@ interface DashboardHopProps {
   expand: boolean;
   projects: any;
   handleScrollToTop: () => void;
+  focusOnMount: boolean;
 }
 
 function DashboardHopComponent(props: DashboardHopProps) {
   const [currentStatus, setCurrentStatus] = useState(0);
+  const focusStatus = useCallback((node: HTMLButtonElement | null) => {
+    if (props.focusOnMount) node?.focus();
+  }, [props.focusOnMount]);
   const charVariants = {
     hidden: { opacity: 0 },
     reveal: { opacity: 1 },
@@ -32,12 +35,12 @@ function DashboardHopComponent(props: DashboardHopProps) {
     >
       <div
         className={`w-full h-auto bg-white sticky z-10 px-5 transition-all ease-in-out duration-0 visible ${
-          props.expand ? "top-36 sm:top-[12.25rem]" : "top-28"
+          props.expand ? "top-48 sm:top-64 lg:top-[12.25rem]" : "top-48 sm:top-64 lg:top-28"
         }`}
       >
-        <div className="p-1 rounded-md my-4 border flex justify-around items-center gap-3">
-          <div
-            className={`w-1/2  ${
+        <div role="group" aria-label="Review status" className="p-1 rounded-md my-4 border flex justify-around items-center gap-3">
+          <button type="button" aria-pressed={currentStatus === 1}
+            className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2  ${
               currentStatus == 1
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
@@ -54,9 +57,9 @@ function DashboardHopComponent(props: DashboardHopProps) {
             >
               {props.projects?.["count reviewed"]}
             </span>
-          </div>
-          <div
-            className={`w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
+          </button>
+          <button ref={focusStatus} type="button" aria-pressed={currentStatus === 0}
+            className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
               currentStatus == 0
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
@@ -73,7 +76,7 @@ function DashboardHopComponent(props: DashboardHopProps) {
             >
               {props.projects?.["count not reviewed"]}
             </span>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -88,7 +91,9 @@ function DashboardHopComponent(props: DashboardHopProps) {
           ? props.projects?.["reviewed"]?.map((project: any, index: number) => (
               <div
                 key={project.id}
-                className="flex justify-center items-center"
+                role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
+                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
+                className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
                 onClick={() => {
                   props.setShowDevelopers(!props.showDevelopers);
                   props.setSelectedDetailProject(project);
@@ -107,7 +112,9 @@ function DashboardHopComponent(props: DashboardHopProps) {
               (project: any, index: number) => (
                 <div
                   key={project.id}
-                  className="flex justify-center items-center"
+                  role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
+                  onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
+                  className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
                   onClick={() => {
                     props.setShowDevelopers(!props.showDevelopers);
                     props.setSelectedDetailProject(project);

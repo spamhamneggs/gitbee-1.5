@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { motion } from "framer-motion";
 import Card from "../Card";
 
@@ -10,10 +10,14 @@ interface DashboardSccProps {
   expand: boolean;
   projects: any;
   handleScrollToTop: () => void;
+  focusOnMount: boolean;
 }
 
 function DashboardSccComponent(props: DashboardSccProps) {
   const [currentStatus, setCurrentStatus] = useState(0);
+  const focusStatus = useCallback((node: HTMLButtonElement | null) => {
+    if (props.focusOnMount) node?.focus();
+  }, [props.focusOnMount]);
   const charVariants = {
     hidden: { opacity: 0 },
     reveal: { opacity: 1 },
@@ -54,7 +58,7 @@ function DashboardSccComponent(props: DashboardSccProps) {
               {props.projects?.["count reviewed"]}
             </span>
           </button>
-          <button type="button" aria-pressed={currentStatus === 0}
+          <button ref={focusStatus} type="button" aria-pressed={currentStatus === 0}
             className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
               currentStatus == 0
                 ? "bg-primary-binus text-white"

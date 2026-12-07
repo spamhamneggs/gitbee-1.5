@@ -61,7 +61,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
       ["Table", "TableBody", "TableCell", "TableHead", "TableHeader", "TableRow"].map((name) => [name, name])
     ),
     "@/app/components/course/PopUpInsert": { __esModule: true, default: "PopUpInsert" },
-    "../../explore/actions": { getAllMajor: async () => ({ success: true, data: [{ id: 1, name: "Computer Science" }] }) },
+    "../../explore/actions": { getAllMajor: options.getMajors ?? (async () => ({ success: true, data: [{ id: 1, name: "Computer Science" }] })) },
     "../dashboard/action": {
       getTranscationByStudent: options.getCourses ?? (async () => ({ success: true, data: [{ course_code: "COMP1", class: "T01" }] })),
     },
@@ -247,4 +247,32 @@ test("documentation is embedded only after the student requests a preview", asyn
   assert.equal(elements(course.render()).find((node) => node.type === "iframe").props.src, "/project.pdf");
   button(course.render(), "Hide documentation").props.onClick();
   assert.ok(!elements(course.render()).some((node) => node.type === "iframe"));
+});
+
+
+test("a failed or empty majors list disables Upload without hiding saved submissions", async () => {
+  for (const result of [undefined, { success: false }, { success: true, data: [] }]) {
+    for (const status of [1, 2]) {
+      const course = courseHarness(async () => response([project(status)]), { getMajors: async () => result });
+      const tree = await course.load();
+      assert.match(text(tree), /Student Gallery/);
+      assert.match(text(tree), status === 1 ? /Submitted/ : /Graded/);
+      assert.ok(elements(tree).some((node) => node.type === "article"));
+      if (status === 1) assert.equal(button(tree, "Upload project").props.disabled, true);
+      else assert.equal(button(tree, "Upload project"), undefined);
+    }
+  }
+});
+
+test("majors Retry restores Upload while an empty course stays readable", async () => {
+  let failed = true;
+  const course = courseHarness(undefined, { getMajors: async () => failed ? { success: false } : { success: true, data: [{ id: 1, name: "Major" }] } });
+  let tree = await course.load();
+  assert.match(text(tree), /No projects submitted yet/);
+  assert.equal(button(tree, "Upload project").props.disabled, true);
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  failed = false;
+  await button(tree, "Retry majors").props.onClick();
+  tree = course.render();
+  assert.equal(button(tree, "Upload project").props.disabled, false);
 });

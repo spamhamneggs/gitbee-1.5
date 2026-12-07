@@ -169,7 +169,7 @@ const Page = () => {
       ></div>
       {!showDevelopers && (
         <div
-          className={`sticky top-20 sm:top-28 2xl:top-7 z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-full sm:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
+          className={`sticky top-20 sm:top-28 2xl:top-7 z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-auto lg:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
         >
           <div className="relative w-full flex justify-start items-center h-full">
             <CiSearch
@@ -215,6 +215,7 @@ const Page = () => {
         />
       ) : (
         <DashboardHopComponent
+          focusOnMount={Boolean(selectedDetailProject)}
           setShowDevelopers={setShowDevelopers}
           setSelectedDetailProject={setSelectedDetailProject}
           showDevelopers={showDevelopers}

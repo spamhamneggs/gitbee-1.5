@@ -132,6 +132,7 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   elements(upload.render()).find((node) => node.props.id === "major").props.onChange({ target: { value: "1" } });
   await control(upload.render(), "Review project").props.onClick();
   assert.ok(control(upload.render(), "Submit project"), "valid files reach the preview");
+  assert.match(text(upload.render()), /Major: Computer Science/);
   await control(upload.render(), "Submit project").props.onClick();
   assert.equal(closed, false);
   assert.equal(refreshed, false);
@@ -180,4 +181,6 @@ test("group messages stay inside the dialog and outside its inert loading conten
   }
   group.props.setCurrentStep(2);
   assert.match(text(elements(upload.render()).find((node) => node.props.role === "status")), /Group created/);
+  control(upload.render(), "Continue to project details").props.onClick();
+  assert.doesNotMatch(text(upload.render()), /Group created/);
 });

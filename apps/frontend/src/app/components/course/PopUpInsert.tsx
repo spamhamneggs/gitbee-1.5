@@ -76,6 +76,10 @@ function PopUpInsert(props: PopUpInsertProps) {
   const { session } = useAuth();
   const [loading, setLoading] = useState(false);
   const [dialogMessage, setDialogMessage] = useState<Parameters<PopUpInsertProps["toast"]>[0] | null>(null);
+  const changeStep = (step: number) => {
+    setDialogMessage(null);
+    setCurrentStep(step);
+  };
   const announce = (message: Parameters<PopUpInsertProps["toast"]>[0]) => {
     setDialogMessage(message);
     props.toast(message);
@@ -227,7 +231,7 @@ function PopUpInsert(props: PopUpInsertProps) {
   };
 
   const handleSubmit = async () => {
-    if (validateForm()) setCurrentStep(4);
+    if (validateForm()) changeStep(4);
     const fileToBase64 = (file: File): Promise<string> => {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -316,7 +320,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                   type="button"
                   disabled={loading || index === 0 || currentStep < index + 1}
                   aria-label={`Step ${index + 1}: ${step}`}
-                  onClick={() => setCurrentStep(index + 1)}
+                  onClick={() => changeStep(index + 1)}
                   className={`flex w-full flex-col items-start gap-2 rounded-md border-t-2 pt-3 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus sm:text-sm ${currentStep === index + 1 ? "border-primary-binus font-medium text-primary-binus" : "border-slate-200 text-slate-500"}`}
                 >
                   <span className={currentStep === index + 1 ? "text-primary-binus" : "text-slate-500"}>{index + 1}</span>
@@ -360,7 +364,7 @@ function PopUpInsert(props: PopUpInsertProps) {
               </li>
             ))}
           </ul>
-          <Button type="button" className="w-full bg-primary-binus text-white hover:bg-primary-binus/90" onClick={() => setCurrentStep(3)}>
+          <Button type="button" className="w-full bg-primary-binus text-white hover:bg-primary-binus/90" onClick={() => changeStep(3)}>
             Continue to project details
           </Button>
         </div>
@@ -875,6 +879,7 @@ function PopUpInsert(props: PopUpInsertProps) {
                       );
                     })}
                   </p>
+                  <p className="text-sm text-slate-600">Major: {props.majors.find((major) => major.id === majorId)?.name}</p>
                   <div className="my-3 max-w-prose">
                     <p className="break-words text-sm leading-7 text-slate-600">
                       {description}
