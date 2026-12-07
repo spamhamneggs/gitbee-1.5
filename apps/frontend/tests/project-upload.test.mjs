@@ -24,7 +24,7 @@ const control = (tree, label) => elements(tree).find((node) => ["button", "Butto
 const member = { student_id: "2702000001", student_name: "Andi Wijaya", group: 1 };
 const defaultProps = {
   course_code: "COMP6047", semester_id: "2026-1", class_id: "LA65E", lecturer_id: "D1", userId: member.student_id,
-  groupMembers: [], group: 1, listStudent: [member], categories: [{ id: 1, name: "Web" }], technologies: [{ id: 1, name: "React" }],
+  groupMembers: [], group: 1, majors: [{ id: 1, name: "Computer Science" }], listStudent: [member], categories: [{ id: 1, name: "Web" }], technologies: [{ id: 1, name: "React" }],
   fetchData() {}, toast() {}, setCurrentStep() {}, setLoading() {}, setShowInsertForm() {},
 };
 
@@ -129,6 +129,7 @@ test("a failed project submission keeps the filled preview open for retry", asyn
     elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { files: [file] } });
   }
   elements(upload.render()).find((node) => node.props.id === "category").props.onChange({ target: { value: "1" } });
+  elements(upload.render()).find((node) => node.props.id === "major").props.onChange({ target: { value: "1" } });
   await control(upload.render(), "Review project").props.onClick();
   assert.ok(control(upload.render(), "Submit project"), "valid files reach the preview");
   await control(upload.render(), "Submit project").props.onClick();
@@ -136,6 +137,8 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   assert.equal(refreshed, false);
   assert.equal(messages.at(-1).variant, "destructive");
   assert.match(text(upload.render()), /Campus Connect/);
+  const alert = elements(upload.render()).find((node) => node.props.role === "alert");
+  assert.match(text(alert), /Project could not be submitted.*Please retry/);
   assert.ok(control(upload.render(), "Submit project"));
 });
 
@@ -151,4 +154,30 @@ test("invalid project fields keep the form open and expose their error messages"
   assert.match(text(error), /Choose a category/);
   assert.equal(error.props.role, "alert");
   assert.equal(control(upload.render(), "Submit project"), undefined);
+  assert.match(text(nodes.find((node) => node.props.id === "cover-error")), /Project cover is required/);
+  assert.doesNotMatch(text(nodes.find((node) => node.props.id === "cover-error")), /500KB/);
+  assert.match(text(nodes.find((node) => node.props.id === "major-error")), /Choose your major/);
+  nodes.find((node) => node.props.id === "cover").props.onChange({ target: { files: [new File([new Uint8Array(500 * 1024 + 1)], "cover.png")] } });
+  await control(upload.render(), "Review project").props.onClick();
+  assert.match(text(elements(upload.render()).find((node) => node.props.id === "cover-error")), /exceeds.*500KB/);
+});
+
+
+test("group messages stay inside the dialog and outside its inert loading content", () => {
+  const upload = harness("PopUpInsert");
+  const group = elements(upload.render()).find((node) => node.type === "PopUpJoinGroup");
+  for (const message of [
+    { title: "Agreement Required", description: "Please agree", variant: "destructive" },
+    { title: "Group could not be created", description: "Try again", variant: "destructive" },
+    { title: "Group created", description: "Review your group" },
+  ]) {
+    group.props.toast(message);
+    const tree = upload.render();
+    const announced = elements(tree).find((node) => node.props.role === (message.variant ? "alert" : "status"));
+    assert.match(text(announced), new RegExp(message.title));
+    const busyContent = elements(tree).find((node) => Object.hasOwn(node.props, "inert"));
+    assert.ok(!elements(busyContent).includes(announced));
+  }
+  group.props.setCurrentStep(2);
+  assert.match(text(elements(upload.render()).find((node) => node.props.role === "status")), /Group created/);
 });

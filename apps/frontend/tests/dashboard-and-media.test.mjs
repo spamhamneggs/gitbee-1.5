@@ -23,12 +23,14 @@ async function harness(path, props = {}, imports = {}) {
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   });
-  const states = [], dependencies = [], cleanups = [], effects = [];
-  let cursor = 0, effectCursor = 0;
+  const states = [], setters = [], refs = [], callbacks = [], callbackDependencies = [], dependencies = [], cleanups = [], effects = [];
+  let cursor = 0, refCursor = 0, callbackCursor = 0, effectCursor = 0;
+  const scroll = { onChange() {}, clearListeners() {} };
   const jsx = (type, props) => ({ type, props });
   const exports = {};
   runInNewContext(outputText, {
     exports, AbortController, console,
+    window: { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {}, scrollTo() {} },
     require(name) {
       if (name in imports) return imports[name];
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -36,7 +38,16 @@ async function harness(path, props = {}, imports = {}) {
         useState(initial) {
           const index = cursor++;
           if (!(index in states)) states[index] = initial;
-          return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+          setters[index] ??= (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; };
+          return [states[index], setters[index]];
+        },
+        useRef(initial) { const index = refCursor++; refs[index] ??= { current: initial }; return refs[index]; },
+        useCallback(callback, next) {
+          const index = callbackCursor++;
+          if (!callbackDependencies[index] || next.some((value, offset) => !Object.is(value, callbackDependencies[index][offset]))) {
+            callbacks[index] = callback; callbackDependencies[index] = next;
+          }
+          return callbacks[index];
         },
         useEffect(callback, next) {
           const index = effectCursor++;
@@ -47,16 +58,19 @@ async function harness(path, props = {}, imports = {}) {
         },
       };
       if (name === "@/app/context/AuthContext") return { useAuth: () => ({ session: { nim: "001", activeRole: "Lecturer" } }) };
-      if (name === "framer-motion") return { motion: { div: "div" } };
+      if (name === "framer-motion") return { motion: { div: "div" }, useScroll: () => ({ scrollYProgress: scroll }) };
       if (name === "next/link") return { __esModule: true, default: "a" };
       if (name === "next/image") return { __esModule: true, default: "Image" };
       if (name === "@/app/components/DDMenuSemester") return { __esModule: true, default: "SemesterPicker" };
+      if (name === "../Card") return { __esModule: true, default: "ProjectCard" };
+      if (name.startsWith("@/app/components/") || name.startsWith("../../../components/") || name.startsWith("../../../../components/")) return { __esModule: true, default: name.split("/").at(-1) };
+      if (name === "@/hooks/use-toast") return { useToast: () => ({ toast() {} }) };
       if (name.startsWith("@/components/ui/") || name.startsWith("react-icons/")) return new Proxy({}, { get: (_target, key) => key });
       throw new Error(`Unexpected import: ${name}`);
     },
   });
   const render = () => {
-    cursor = 0; effectCursor = 0;
+    cursor = 0; refCursor = 0; callbackCursor = 0; effectCursor = 0;
     const tree = exports.default(props);
     for (const effect of effects.splice(0)) effect();
     return tree;
@@ -247,5 +261,143 @@ test("an unavailable active semester is an error rather than an empty local dash
   const tree = await page.settle();
   assert.ok(elements(tree).some((node) => node.props.role === "alert"));
   assert.doesNotMatch(text(tree), /No semesters available/);
+  page.unmount();
+});
+
+
+const semesterActions = (active = "semester-A") => ({
+  getAllSemester: async () => ({ success: true, data: [
+    { SemesterID: "semester-A", Description: "Semester A" },
+    { SemesterID: "semester-B", Description: "Semester B" },
+  ] }),
+  getCurrentSemester: async () => ({ success: true, data: { SemesterId: active, Description: active } }),
+});
+
+test("lecturer requests wait for semester loading and ignore a late response after switching", async () => {
+  let selectActive, finishOld;
+  const calls = [];
+  const semesters = semesterActions();
+  semesters.getCurrentSemester = () => new Promise((resolve) => { selectActive = resolve; });
+  const page = await harness("(pages)/(lecturer)/dashboard-lecturer/page.tsx", {}, {
+    "@/app/(pages)/(student)/dashboard/action": semesters,
+    "./action": {
+      getTranscationByLecturer: (semester) => {
+        calls.push(semester);
+        return semester === "semester-A" ? new Promise((resolve) => { finishOld = resolve; })
+          : Promise.resolve({ success: true, data: [{ class: "LB01", course_code: "NEW", course_name: "New semester class" }] });
+      },
+      getCoursesByLecturer: async () => ({ success: true, data: [] }),
+    },
+  });
+  await page.settle();
+  assert.equal(calls.length, 0);
+  selectActive({ success: true, data: { SemesterId: "semester-A", Description: "Semester A" } });
+  let tree = await page.settle();
+  elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "semester-B" } });
+  tree = await page.settle();
+  assert.match(text(tree), /New semester class/);
+  finishOld({ success: true, data: [{ course_name: "Old semester class" }] });
+  tree = await page.settle();
+  assert.doesNotMatch(text(tree), /Old semester class/);
+  assert.deepEqual(calls, ["semester-A", "semester-B"]);
+  page.unmount();
+});
+
+test("HoP requests use the selected semester, discard stale projects and refresh the current selection", async () => {
+  const calls = [];
+  let finishOld;
+  const page = await harness("(pages)/(hop)/dashboard-hop/page.tsx", {}, {
+    "@/app/(pages)/(student)/dashboard/action": semesterActions(),
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [{ id: 17, name: "Major" }] }),
+      getAllTech: async () => ({ success: true, data: [] }),
+      getAllProjects: (...args) => { calls.push(args); return args[2] === "semester-A" ? new Promise((resolve) => { finishOld = resolve; }) : Promise.resolve({ success: true, data: { marker: "new" } }); },
+    },
+  });
+  let tree = await page.settle();
+  assert.deepEqual(calls, [["", "17", "semester-A"]]);
+  elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "semester-B" } });
+  tree = await page.settle();
+  finishOld({ success: true, data: { marker: "old" } });
+  tree = await page.settle();
+  const dashboard = elements(tree).find((node) => node.type === "DashboardHopComponent");
+  assert.equal(dashboard.props.projects.marker, "new");
+  dashboard.props.setShowDevelopers(true);
+  const detail = elements(page.render()).find((node) => node.type === "ProjectDetailHop");
+  detail.props.onProjectDecisionComplete();
+  await page.settle();
+  assert.equal(calls.at(-1)[2], "semester-B");
+  page.unmount();
+});
+
+test("Admin detail reads the route hook ID and reports failed or empty project responses without throwing", async () => {
+  for (const response of [undefined, { success: false }, { success: true, data: [] }, { success: true, data: [{ projectDetail: { title: "Admin project" }, projectGroups: [], galleries: [], is_disable: 0 }] }]) {
+    const ids = [];
+    const routeParams = () => ({ id: "42" });
+    const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
+      "next/navigation": { useParams: routeParams },
+      "./actions": {
+        getAllCategory: async () => ({ success: true, data: [] }),
+        getAllMajor: async () => ({ success: true, data: [] }),
+        getAllTech: async () => ({ success: true, data: [] }),
+        getProjectDetail: async (id) => { ids.push(id); return response; },
+      },
+    });
+    const tree = await page.settle();
+    assert.deepEqual(ids, ["42"]);
+    if (response?.data?.length) assert.match(text(tree), /Admin project/);
+    else assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+    page.unmount();
+  }
+});
+
+test("SCC status controls are buttons and both project lists support Enter and Space", async () => {
+  const selected = [];
+  const page = await harness("components/dashboard-scc/DashboardSccComponent.tsx", {
+    projects: { reviewed: [{ id: 1, projectDetail: { title: "Reviewed project" } }], "not reviewed": [{ id: 2, projectDetail: { title: "Pending project" } }] },
+    showDevelopers: false, expand: true, setShowDevelopers() {}, setSelectedDetailProject: (project) => selected.push(project.id), handleScrollToTop() {},
+  });
+  for (const reviewed of [false, true]) {
+    if (reviewed) elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
+    const tree = page.render();
+    assert.equal(elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed")).length, 2);
+    const card = elements(tree).find((node) => node.props.role === "button");
+    assert.equal(card.props.tabIndex, 0);
+    for (const key of ["Enter", " "]) {
+      let prevented = false;
+      card.props.onKeyDown({ key, preventDefault() { prevented = true; }, currentTarget: { click: card.props.onClick } });
+      assert.equal(prevented, true);
+    }
+  }
+  assert.deepEqual(selected, [2, 2, 1, 1]);
+});
+
+test("user editor uses the shared modal, restores focus and preserves failed saves", async () => {
+  let success = false, focused = false;
+  const events = [];
+  const page = await harness("components/manage-users/PopUpUsers.tsx", {
+    selectedUserToUpdate: { id: 1, role: "Lecturer", name: "Lecturer" },
+    setOpenPopUpUsers: (open) => events.push(open), fetchData: () => events.push("refresh"),
+    restoreFocusRef: { current: { focus: () => { focused = true; } } },
+  }, {
+    "@/app/(pages)/(admin)/manage-users/actions": {
+      getAllMajor: async () => ({ success: true, data: [] }),
+      updateUserRole: async () => ({ success, message: "Please retry" }),
+    },
+  });
+  let tree = await page.settle();
+  assert.equal(tree.type, "Dialog");
+  tree.props.onOpenChange(false);
+  assert.deepEqual(events, [false]); events.length = 0;
+  elements(tree).find((node) => node.type === "DialogContent").props.onCloseAutoFocus({ preventDefault() {} });
+  assert.equal(focused, true);
+  await elements(tree).find((node) => node.type === "button" && text(node).trim() === "Save").props.onClick();
+  tree = page.render();
+  assert.match(text(elements(tree).find((node) => node.props.role === "alert")), /Please retry/);
+  assert.equal(events.length, 0);
+  success = true;
+  await elements(tree).find((node) => node.type === "button" && text(node).trim() === "Save").props.onClick();
+  assert.deepEqual(events, ["refresh", false]);
   page.unmount();
 });

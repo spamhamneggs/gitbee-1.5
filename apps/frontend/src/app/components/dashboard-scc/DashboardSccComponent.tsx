@@ -2,7 +2,6 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
 import Card from "../Card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface DashboardSccProps {
   setShowDevelopers: (value: boolean) => void;
@@ -35,9 +34,9 @@ function DashboardSccComponent(props: DashboardSccProps) {
           props.expand ? "top-56  sm:top-60 lg:top-[12.25rem]" : "top-28"
         }`}
       >
-        <div className="p-1 rounded-md my-4 border flex justify-around items-center gap-3">
-          <div
-            className={`w-1/2  ${
+        <div role="group" aria-label="Review status" className="p-1 rounded-md my-4 border flex justify-around items-center gap-3">
+          <button type="button" aria-pressed={currentStatus === 1}
+            className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2  ${
               currentStatus == 1
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
@@ -54,9 +53,9 @@ function DashboardSccComponent(props: DashboardSccProps) {
             >
               {props.projects?.["count reviewed"]}
             </span>
-          </div>
-          <div
-            className={`w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
+          </button>
+          <button type="button" aria-pressed={currentStatus === 0}
+            className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
               currentStatus == 0
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
@@ -73,7 +72,7 @@ function DashboardSccComponent(props: DashboardSccProps) {
             >
               {props.projects?.["count not reviewed"]}
             </span>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -88,7 +87,9 @@ function DashboardSccComponent(props: DashboardSccProps) {
           ? props.projects?.["reviewed"]?.map((project: any, index: number) => (
               <div
                 key={project.id}
-                className="flex justify-center items-center"
+                role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
+                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
+                className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
                 onClick={() => {
                   props.setShowDevelopers(!props.showDevelopers);
                   props.setSelectedDetailProject(project);
@@ -107,7 +108,9 @@ function DashboardSccComponent(props: DashboardSccProps) {
               (project: any, index: number) => (
                 <div
                   key={project.id}
-                  className="flex justify-center items-center"
+                  role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
+                  onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
+                  className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
                   onClick={() => {
                     props.setShowDevelopers(!props.showDevelopers);
                     props.setSelectedDetailProject(project);

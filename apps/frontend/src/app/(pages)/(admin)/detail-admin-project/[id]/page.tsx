@@ -24,8 +24,12 @@ import Image from "next/image";
 import { SiGithub } from "react-icons/si";
 import { IoIosArrowRoundBack, IoIosVideocam } from "react-icons/io";
 import Loading from "@/app/components/Loading";
+import { useParams } from "next/navigation";
 
-const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
+const Page = () => {
+  const { id } = useParams<{ id: string }>();
+  const projectRequestRef = useRef(0);
+  const [error, setError] = useState<string | null>(null);
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
@@ -33,7 +37,7 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
   const [categories, setCategories] = useState<{ id: number; name: string }[]>(
     []
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [toggleStatus, setToggleStatus] = useState(-1);
   const [search, setSearch] = useState("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
@@ -65,12 +69,26 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
 
 
   const fetchProjectData = useCallback(async () => {
+    const requestId = ++projectRequestRef.current;
     setLoading(true);
-    const resultProject = await getProjectDetail(id);
-    if (resultProject?.success) setProject(resultProject.data[0]);
-    setToggleStatus(resultProject?.data[0]?.is_disable);
-    setLoading(false);
-  }, [id]);
+    setError(null);
+    try {
+      const result = await getProjectDetail(id);
+      if (requestId !== projectRequestRef.current) return;
+      const saved = result?.success && Array.isArray(result.data) ? result.data[0] : null;
+      if (!saved || typeof saved !== "object" || !saved.projectDetail) {
+        setProject(undefined);
+        setError("Project not found or could not be loaded. Please try again.");
+        return;
+      }
+      setProject(saved);
+      setToggleStatus(saved.is_disable);
+    } catch {
+      if (requestId === projectRequestRef.current) setError("Could not load this project. Please try again.");
+    } finally {
+      if (requestId === projectRequestRef.current) setLoading(false);
+    }
+  }, [id, setLoading, setError, setProject, setToggleStatus]);
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -108,7 +126,8 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
   }, [scrollYProgress]);
 
   useEffect(() => {
-    fetchProjectData();
+    void fetchProjectData();
+    return () => { projectRequestRef.current += 1; };
   }, [fetchProjectData]);
 
 
@@ -124,6 +143,9 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
     const resultToggleIsDisable = await toggleIsDisable(id);
     if (resultToggleIsDisable?.success) fetchProjectData();
   };
+
+  if (error) return <div className="px-6 pb-12 pt-28 text-center"><p role="alert">{error}</p><button type="button" className="mt-4 text-primary-binus underline" onClick={fetchProjectData}>Retry</button><Link href="/dashboard-admin" className="ml-4 text-primary-binus underline">Back to dashboard</Link></div>;
+  if (loading && !project) return <p role="status" className="p-6 pt-28 text-center">Loading project...</p>;
 
   return (
     <motion.div className="relative min-h-screen flex flex-col pt-28 2xl:px-16 bg-gray-50">
@@ -265,10 +287,7 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
                 />
               ))}
             </div>
-            <iframe
-              src={project?.projectDetail?.documentation}
-              className="w-full h-96"
-            />
+            {project?.projectDetail?.documentation?.trim() && <iframe title="Project documentation" src={project.projectDetail.documentation} className="w-full h-96" />}
           </div>
           <div className="w-full h-auto flex justify-end items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">

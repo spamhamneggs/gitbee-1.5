@@ -2,15 +2,18 @@ import {
   getAllMajor,
   updateUserRole,
 } from "@/app/(pages)/(admin)/manage-users/actions";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import React, { useEffect, useState } from "react";
 
 interface PopUpUsersProps {
   setOpenPopUpUsers: (value: boolean) => void;
   selectedUserToUpdate: any;
   fetchData: any;
+  restoreFocusRef?: { current: HTMLElement | null };
 }
 
 function PopUpUsers(props: PopUpUsersProps) {
+  const [error, setError] = useState("");
   const [role, setRole] = useState<string>(
     props.selectedUserToUpdate?.role || "Lecturer"
   );
@@ -24,7 +27,7 @@ function PopUpUsers(props: PopUpUsersProps) {
     const fetchMajors = async () => {
       try {
         const result = await getAllMajor();
-        setMajors(result?.data);
+        setMajors(result?.success && Array.isArray(result.data) ? result.data : []);
       } catch (error) {
         console.error("Failed to fetch majors:", error);
       }
@@ -49,32 +52,33 @@ function PopUpUsers(props: PopUpUsersProps) {
     }
 
     try {
-      if (role == "HoP" && selectedMajors.length < 1) return;
-      await updateUserRole(
+      setError("");
+      if (role == "HoP" && selectedMajors.length < 1) { setError("Select at least one major."); return; }
+      const result = await updateUserRole(
         props.selectedUserToUpdate.id.toString(),
         role,
         role === "HoP"
           ? selectedMajors.map((major) => major.toString())
           : undefined
       );
-      props.fetchData();
+      if (!result?.success) { setError(result?.message ?? "Could not update this user. Please try again."); return; }
+      await props.fetchData();
       props.setOpenPopUpUsers(false);
     } catch (error) {
       console.error("Failed to update user role:", error);
+      setError("Could not update this user. Please try again.");
     }
   };
 
 
 
   return (
-    <div
-      className="fixed bg-black/50 w-full h-screen top-0 left-0 z-50 flex justify-center items-center py-10 px-20"
-      onClick={() => props.setOpenPopUpUsers(false)}
-    >
-      <div
-        className="bg-white w-full max-h-full h-fit overflow-y-auto rounded-md p-10 flex flex-col max-w-[30rem] gap-2"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog open onOpenChange={(open) => { if (!open) props.setOpenPopUpUsers(false); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[30rem]"
+        onCloseAutoFocus={(event) => { if (props.restoreFocusRef?.current) { event.preventDefault(); props.restoreFocusRef.current.focus(); } }}>
+        <DialogTitle>Update user</DialogTitle>
+        <DialogDescription>Change this account's role and assigned majors.</DialogDescription>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex flex-col justify-start items-start">
           <label
             className="block mb-2 text-sm font-medium text-gray-900"
@@ -144,8 +148,8 @@ function PopUpUsers(props: PopUpUsersProps) {
         >
           Save
         </button>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 export default PopUpUsers;

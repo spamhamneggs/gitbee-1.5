@@ -26,6 +26,7 @@ import {
   getGroupDetail,
   getProjectDetail,
 } from "./actions";
+import { getAllMajor } from "../../explore/actions";
 import { getTranscationByStudent } from "../dashboard/action";
 import { useAuth } from "@/app/context/AuthContext";
 import Link from "next/link";
@@ -61,6 +62,8 @@ const Page = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<any>([]);
+  const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [technologies, setTechnologies] = useState<any>([]);
   const [loadedCourseKey, setLoadedCourseKey] = useState<string | null>(null);
   const [notFoundKey, setNotFoundKey] = useState<string | null>(null);
@@ -128,8 +131,13 @@ const Page = () => {
         setGroupDetail(resultDetailGroup.data);
       }
 
-      const [resultCategories, resultTechnology] = await Promise.all([getAllCategory(), getAllTech()]);
+      const [resultCategories, resultTechnology, resultMajors] = await Promise.all([getAllCategory(), getAllTech(), getAllMajor()]);
       if (requestId !== requestRef.current) return;
+      if (!resultMajors.success || !Array.isArray(resultMajors.data) || resultMajors.data.length === 0) {
+        setError("No project majors are available. Please contact your administrator or try again.");
+        return;
+      }
+      setMajors(resultMajors.data);
       setCategories(resultCategories?.data);
       setTechnologies(resultTechnology?.data);
       setLoadedCourseKey(courseKey);
@@ -140,7 +148,7 @@ const Page = () => {
     }
   }, [semester_id, course_code, class_id, studentId, hasCourseParams, courseKey,
     setLoading, setError, setNotFoundKey, setProjectDetail, setClassTransactionDetail,
-    setGroupDetail, setCategories, setTechnologies, setLoadedCourseKey]);
+    setGroupDetail, setCategories, setTechnologies, setLoadedCourseKey, setMajors]);
 
   useEffect(() => {
     void fetchData();
@@ -322,7 +330,12 @@ const Page = () => {
                 {detail.documentation && (
                   <section aria-labelledby="documentation-heading" className="mt-6 border-t border-slate-100 pt-6">
                     <h3 id="documentation-heading" className="mb-4 text-sm font-semibold text-slate-900">Documentation</h3>
-                    <iframe title="Project documentation" src={detail.documentation} className="h-[32rem] w-full rounded-lg border border-slate-200" />
+                    <button type="button" aria-expanded={previewKey === `${courseKey}:${detail.documentation}`} aria-controls="documentation-preview"
+                      className="rounded px-3 py-2 text-sm text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
+                      onClick={() => setPreviewKey(previewKey === `${courseKey}:${detail.documentation}` ? null : `${courseKey}:${detail.documentation}`)}>
+                      {previewKey === `${courseKey}:${detail.documentation}` ? "Hide documentation" : "Preview documentation"}
+                    </button>
+                    {previewKey === `${courseKey}:${detail.documentation}` && <iframe id="documentation-preview" title="Project documentation" src={detail.documentation} className="h-[32rem] w-full rounded-lg border border-slate-200" />}
                   </section>
                 )}
               </div>
@@ -369,6 +382,7 @@ const Page = () => {
           restoreFocusRef={uploadRef}
           toast={toast}
           technologies={technologies}
+          majors={majors}
           categories={categories}
           course_code={course_code ?? ""}
           semester_id={semester_id ?? ""}

@@ -159,7 +159,7 @@ export default function LocalLoginForm() {
           </p>
         ) : (
           <>
-            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <form method="post" action="/login" onSubmit={handleSubmit} className="space-y-4" noValidate>
               <div>
                 <label
                   htmlFor="identifier"

@@ -54,6 +54,7 @@ interface PopUpInsertProps {
     variant?: "default" | "destructive" | null;
   }) => void;
   categories: any;
+  majors: { id: number; name: string }[];
   technologies: any;
   userId?: string | undefined;
   course_code: string;
@@ -74,6 +75,11 @@ function PopUpInsert(props: PopUpInsertProps) {
   useEffect(() => { stepTitleRef.current?.focus(); }, [currentStep]);
   const { session } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [dialogMessage, setDialogMessage] = useState<Parameters<PopUpInsertProps["toast"]>[0] | null>(null);
+  const announce = (message: Parameters<PopUpInsertProps["toast"]>[0]) => {
+    setDialogMessage(message);
+    props.toast(message);
+  };
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [githubLink, setGithubLink] = useState("");
@@ -170,7 +176,7 @@ function PopUpInsert(props: PopUpInsertProps) {
 
     if (!thumbnail) errors.thumbnail = "Project cover is required";
 
-    if (!isFileUnderMaxSize(thumbnail))
+    else if (!isFileUnderMaxSize(thumbnail))
       errors.thumbnail = "Thumbnail exceeds the maximum size of 500KB.";
 
     if (gallery.length === 0)
@@ -183,6 +189,8 @@ function PopUpInsert(props: PopUpInsertProps) {
       errors.gallery =
         "One or more gallery files exceed the maximum size of 500KB.";
     }
+
+    if (!props.majors.some((major) => major.id === majorId)) errors.majorId = "Choose your major.";
 
     if (!categoryId) errors.categoryId = "Choose a category for your project.";
 
@@ -236,6 +244,7 @@ function PopUpInsert(props: PopUpInsertProps) {
   };
 
   const handleFinalized = async () => {
+    setDialogMessage(null);
     setLoading(true);
     const studentLeaderId = session?.nim ? session?.nim : "";
     const groupMembersId = props.groupMembers.map(
@@ -265,7 +274,7 @@ function PopUpInsert(props: PopUpInsertProps) {
           : props.group,
       });
       if (!result?.success) {
-        props.toast({
+        announce({
           title: "Project could not be submitted",
           description: result?.message ?? "Check your connection and try again. Your files are still here.",
           variant: "destructive",
@@ -317,6 +326,11 @@ function PopUpInsert(props: PopUpInsertProps) {
             ))}
           </ol>
         </div>
+        {dialogMessage && (
+          <p role={dialogMessage.variant === "destructive" ? "alert" : "status"} className="border-b border-slate-200 px-6 py-3 text-sm text-slate-700">
+            <strong>{dialogMessage.title}</strong> {dialogMessage.description}
+          </p>
+        )}
         <div aria-busy={loading} className="min-h-0 overflow-y-auto overscroll-contain">
           <div inert={loading} className={loading ? "opacity-50" : undefined}>
       {currentStep === 1 && (
@@ -324,7 +338,7 @@ function PopUpInsert(props: PopUpInsertProps) {
           listStudent={listStudent ? listStudent : []}
           setLoading={setLoading}
           fetchData={props.fetchData}
-          toast={props.toast}
+          toast={announce}
           userId={session?.nim}
           setCurrentStep={setCurrentStep}
           course_code={props.course_code}
@@ -715,6 +729,16 @@ function PopUpInsert(props: PopUpInsertProps) {
               </select>
               {formErrors.categoryId && <p id="category-error" role="alert" className="mt-2 text-sm text-red-600">{formErrors.categoryId}</p>}
             </div>
+          </div>
+          <div className="flex flex-col gap-3">
+            <Label htmlFor="major" className="text-slate-700">Major <span className="text-primary-orange">*</span></Label>
+            <select id="major" name="majorId" value={majorId || ""} onChange={(event) => setMajorId(Number(event.target.value))}
+              aria-invalid={Boolean(formErrors.majorId)} aria-describedby={formErrors.majorId ? "major-error" : undefined}
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <option value="" disabled>Choose your major</option>
+              {props.majors.map((major) => <option key={major.id} value={major.id}>{major.name}</option>)}
+            </select>
+            {formErrors.majorId && <p id="major-error" role="alert" className="text-sm text-red-600">{formErrors.majorId}</p>}
           </div>
           <div className="flex flex-col gap-3">
             <div className="flex justify-between items-start">

@@ -34,6 +34,7 @@ const Page = () => {
   const pageSize = 20;
   const importCsvRef = useRef<HTMLButtonElement>(null);
   const [openImportCsv, setOpenImportCsv] = useState(false);
+  const updateUserRef = useRef<HTMLButtonElement | null>(null);
   const [openPopUpUsers, setOpenPopUpUsers] = useState(false);
   const [selectedUserToUpdate, setSelectedUserToUpdate] = useState<Account>();
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
@@ -264,7 +265,8 @@ const Page = () => {
                   <TableCell className="text-center">
                     <button
                       className="bg-primary-binus px-2 py-1 text-white rounded-md"
-                      onClick={() => {
+                      onClick={(event) => {
+                        updateUserRef.current = event.currentTarget;
                         (setOpenPopUpUsers(true),
                           setSelectedUserToUpdate(user));
                       }}
@@ -317,6 +319,7 @@ const Page = () => {
         <PopUpUsers
           fetchData={fetchData}
           setOpenPopUpUsers={setOpenPopUpUsers}
+          restoreFocusRef={updateUserRef}
           selectedUserToUpdate={selectedUserToUpdate}
         />
       )}

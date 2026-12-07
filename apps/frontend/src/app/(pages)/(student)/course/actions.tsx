@@ -104,7 +104,7 @@ export const insertProject = async ({
       description,
       status_id: 1,
       category_id: Number(categoryId),
-      major_id: 6,
+      major_id: majorId,
       gallery: galleryBase64,
       group_members: groupMembersId,
       technology_ids: selectedTechnologies,

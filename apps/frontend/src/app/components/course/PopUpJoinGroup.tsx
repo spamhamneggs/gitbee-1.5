@@ -88,6 +88,7 @@ function PopUpJoinGroup(props: PopUpJoinGroupProps) {
     if (!isAgreementChecked) {
       props.toast({
         title: "Agreement Required",
+        variant: "destructive",
         description: "You must agree to the terms before creating the group.",
       });
       return;

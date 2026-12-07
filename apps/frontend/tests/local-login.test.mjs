@@ -446,3 +446,9 @@ test("next.config.mjs configures a 307 redirect from /login to /login/microsoft 
     else process.env.NEXT_PUBLIC_ENABLE_LOCAL_LOGIN = prevLocalLogin;
   }
 });
+
+test("credential form posts to a fixed local action before hydration", () => {
+  const html = mountForm();
+  assert.match(html, /<form[^>]*method="post"/);
+  assert.match(html, /<form[^>]*action="\/login"/);
+});

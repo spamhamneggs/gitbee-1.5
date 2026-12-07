@@ -18,11 +18,10 @@ import {
 } from "@/components/ui/table";
 import DDMenuCourses from "@/app/components/DDMenuCourses";
 import {
-  getAllSemester,
   getCoursesByLecturer,
-  getCurrentSemester,
   getTranscationByLecturer,
 } from "./action";
+import { getAllSemester, getCurrentSemester } from "@/app/(pages)/(student)/dashboard/action";
 import { useAuth } from "@/app/context/AuthContext";
 import Loading from "@/app/components/Loading";
 
@@ -32,14 +31,21 @@ const Page = () => {
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [listSemester, setListSemester] = useState<any>([]);
-  const [transactions, setTransactions] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
-  const [loading, setLoading] = useState(false);
+  const [semesterLoading, setSemesterLoading] = useState(true);
+  const [semesterError, setSemesterError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{ key: string; transactions: any[]; categories: any[]; error?: string } | null>(null);
 
-  const [categories, setCategories] = useState<
-    { course_code: string; course_name: string }[]
-  >([]);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
+  const semesterId = currentSemester?.data?.SemesterId as string | undefined;
+  const lecturerId = session?.nim;
+  const key = JSON.stringify([semesterId, lecturerId, selectedCategoryFilter]);
+  const currentResult = result?.key === key ? result : null;
+  const transactions = currentResult?.transactions ?? [];
+  const categories = currentResult?.categories ?? [];
+  const loading = semesterLoading || Boolean(semesterId && lecturerId && !currentResult);
+  const error = semesterError || currentResult?.error;
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -78,38 +84,40 @@ const Page = () => {
 
 
   useEffect(() => {
-    const fetchData = async () => {
-      const resultListSemester = await getAllSemester();
-      setListSemester(resultListSemester);
-
-      const resultCurrentSemester = await getCurrentSemester();
-      setCurrentSemester(resultCurrentSemester);
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const [semesters, active] = await Promise.all([getAllSemester(controller.signal), getCurrentSemester(controller.signal)]);
+        if (controller.signal.aborted) return;
+        if (!semesters.success || !active.success) { setSemesterError("Could not load semesters. Please try again."); return; }
+        setListSemester(semesters);
+        const selected = active.data ?? semesters.data[0];
+        const id = selected?.SemesterId ?? selected?.SemesterID;
+        setCurrentSemester(id ? { data: { SemesterId: id, Description: selected.Description } } : null);
+      } finally {
+        if (!controller.signal.aborted) setSemesterLoading(false);
+      }
     };
-    fetchData();
-  }, []);
-
-
+    void load();
+    return () => controller.abort();
+  }, [revision]);
 
   useEffect(() => {
-    const fetchTransactionData = async () => {
-      setLoading(true);
-      const resultTransactions = await getTranscationByLecturer(
-        currentSemester?.data?.SemesterId,
-        session?.nim ? session?.nim : "",
-        selectedCategoryFilter
-      );
-      setTransactions(resultTransactions?.data);
-
-    const resultCourses = await getCoursesByLecturer(
-      currentSemester?.data?.SemesterId,
-      session?.nim ? session?.nim : ""
-    );
-    setCategories(resultCourses?.data);
-    setLoading(false);
-    };
-    fetchTransactionData();
-  }, [currentSemester, selectedCategoryFilter, session?.nim]);
-
+    if (!semesterId || !lecturerId) return;
+    const controller = new AbortController();
+    Promise.all([
+      getTranscationByLecturer(semesterId, lecturerId, selectedCategoryFilter, controller.signal),
+      getCoursesByLecturer(semesterId, lecturerId, controller.signal),
+    ]).then(([classes, courses]) => {
+      if (controller.signal.aborted) return;
+      setResult(classes?.success && courses?.success && Array.isArray(classes.data) && Array.isArray(courses.data)
+        ? { key, transactions: classes.data, categories: courses.data }
+        : { key, transactions: [], categories: [], error: "Could not load your classes. Please try again." });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ key, transactions: [], categories: [], error: "Could not load your classes. Please try again." });
+    });
+    return () => controller.abort();
+  }, [semesterId, lecturerId, selectedCategoryFilter, key, revision]);
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">
@@ -140,18 +148,20 @@ const Page = () => {
               filter="Semester"
               icon={<BsCalendar4Range className="w-3 h-3 sm:w-4 sm:h-4" />}
               currentSemester={currentSemester}
-              setCurrentSemester={setCurrentSemester}
+              setCurrentSemester={(value: { data: { SemesterId: string; Description?: string } }) => { setSelectedCategoryFilter(""); setCurrentSemester(value); }}
             />
           </div>
         </div>
       </div>
       <div className="w-full mt-44 flex flex-col justify-start items-start gap-3">
-        <DDMenuCourses
+        <DDMenuCourses key={semesterId}
           options={categories}
           filter="All Courses"
           setSelectedValue={setSelectedCategoryFilter}
           icon={<BsCalendar4Range className="w-4 h-4" />}
         />
+        {error && <p role="alert" className="py-4 text-red-700">{error} <button type="button" className="underline" onClick={() => { setSemesterError(""); setSemesterLoading(true); setResult(null); setRevision((value) => value + 1); }}>Retry</button></p>}
+        {loading && <p role="status" className="py-4 text-slate-500">Loading your classes...</p>}
         <div className="w-full bg-white shadow-md rounded-md">
           <Table>
             <TableHeader>
@@ -202,15 +212,15 @@ const Page = () => {
               ))}
             </TableBody>
           </Table>
-          {transactions?.length < 1 && (
+          {!loading && !error && transactions.length === 0 && (
             <div className="w-full text-center py-5 text-gray-500">
-              No Data . . .
+              {semesterId ? "No classes in this semester" : "No semesters available yet"}
             </div>
           )}
         </div>
       </div>
 
-      {loading && <Loading />}
+
     </motion.div>
   );
 };

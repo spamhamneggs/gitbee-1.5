@@ -61,6 +61,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
       ["Table", "TableBody", "TableCell", "TableHead", "TableHeader", "TableRow"].map((name) => [name, name])
     ),
     "@/app/components/course/PopUpInsert": { __esModule: true, default: "PopUpInsert" },
+    "../../explore/actions": { getAllMajor: async () => ({ success: true, data: [{ id: 1, name: "Computer Science" }] }) },
     "../dashboard/action": {
       getTranscationByStudent: options.getCourses ?? (async () => ({ success: true, data: [{ course_code: "COMP1", class: "T01" }] })),
     },
@@ -233,4 +234,17 @@ test("a group lookup failure cannot turn an empty course into an uploadable one"
   assert.ok(elements(tree).some((node) => node.props.role === "alert"));
   assert.equal(button(tree, "Upload project"), undefined);
   assert.doesNotMatch(text(tree), /No projects submitted/);
+});
+
+
+test("documentation is embedded only after the student requests a preview", async () => {
+  const saved = project(2);
+  saved.projectDetail.documentation = "/project.pdf";
+  const course = courseHarness(async () => response([saved]));
+  const tree = await course.load();
+  assert.ok(!elements(tree).some((node) => node.type === "iframe"));
+  button(tree, "Preview documentation").props.onClick();
+  assert.equal(elements(course.render()).find((node) => node.type === "iframe").props.src, "/project.pdf");
+  button(course.render(), "Hide documentation").props.onClick();
+  assert.ok(!elements(course.render()).some((node) => node.type === "iframe"));
 });
