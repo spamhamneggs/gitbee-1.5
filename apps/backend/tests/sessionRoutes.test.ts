@@ -29,6 +29,7 @@ const account = {
   id: 1, email: "staff@example.com", name: "Staff", role: "Admin",
   user_type: "staff", student_id: null as string | null, lecturer_code: "D5001",
   binusian_id: null, credential_version: 0,
+  microsoft_tenant_id: microsoftTenantId, microsoft_subject: "session-route-subject",
 };
 let user: typeof account | null;
 const app = express();

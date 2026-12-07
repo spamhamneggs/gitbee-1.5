@@ -82,9 +82,17 @@ separated allowlist of tenant GUIDs; for a GUID-based
 For `common` or `organizations`, explicitly list every tenant that may sign in.
 Existing deployments that only set `NEXT_PUBLIC_TENANT_ID` and
 `NEXT_PUBLIC_CLIENT_ID` must synchronize or set the corresponding backend
-variables before the backend rollout. On first verified login for an existing
-local account, GitBee binds that account to the token's tenant and immutable
-Microsoft subject; later tokens from another tenant or subject are rejected.
+variables before the backend rollout. Before an existing GitBee account can
+sign in with Microsoft, an administrator must provision its Microsoft tenant
+GUID and immutable subject in `microsoft_tenant_id` and `microsoft_subject`.
+Email and Atlantis identity lookups can locate a candidate account but do not
+prove ownership; existing accounts without a pre-provisioned binding are
+rejected. Unprovisioned students with no matching GitBee account can still use
+the restricted Student onboarding flow when Atlantis supplies their NIM. This
+release does not provide self-service account linking; populate the binding
+through a trusted provisioning process that verifies the immutable subject
+before enabling SSO for existing accounts. Do not bind accounts from email
+claims or user-submitted, unverified token data.
 Apply the schema change before deploying the backend with
 `pnpm --filter ./apps/backend exec prisma migrate deploy --config ./api/prisma.config.ts`
 (use `pnpm --filter ./apps/backend exec prisma migrate dev --config ./api/prisma.config.ts`

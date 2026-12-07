@@ -248,6 +248,10 @@ describe("Microsoft ID token verification", () => {
                 tenantId: tenant,
                 clientId,
                 jwks,
+                discovery: {
+                    issuer: "https://login.microsoftonline.com/{tenantid}/v2.0",
+                    jwksUri: "https://login.microsoftonline.com/common/discovery/v2.0/keys",
+                },
                 allowedTenantIds: [tokenTenantId],
             });
             assert.equal(verified.email, "student@example.com");
@@ -292,89 +296,133 @@ describe("Microsoft ID token verification", () => {
         assert.equal(verified.tenantId, canonicalTenantId);
     });
 
-    it("binds existing accounts to immutable Microsoft identity and rejects subject or tenant mismatches", async (t) => {
+    it("requires a pre-provisioned binding for existing accounts", async (t) => {
         t.mock.method(AtlantisService, "getAtlantisData", async () => ({
             status: true,
             data: { NIM: "2702000017" },
         }));
         const findFirst = prisma.user.findFirst;
-        const findUnique = prisma.user.findUnique;
-        const updateMany = prisma.user.updateMany;
         t.after(() => {
             prisma.user.findFirst = findFirst;
-            prisma.user.findUnique = findUnique;
-            prisma.user.updateMany = updateMany;
         });
 
-        let boundTenant = "";
-        let boundSubject = "";
-        prisma.user.findFirst = (async () => ({
+        let account: {
+            id: number;
+            lecturer_code: string;
+            student_id: string | null;
+            binusian_id: string | null;
+            email: string;
+            role: string;
+            user_type: string;
+            credential_version: number;
+            microsoft_tenant_id: string | null;
+            microsoft_subject: string | null;
+        } = {
             id: 17,
             lecturer_code: "D5017",
-            student_id: "2702000017",
+            student_id: null,
             binusian_id: null,
-            email: "student@example.com",
-            role: "Student",
-            user_type: "student",
+            email: "admin@example.com",
+            role: "Admin",
+            user_type: "staff",
             credential_version: 0,
-            microsoft_tenant_id: null,
-            microsoft_subject: null,
-        })) as typeof prisma.user.findFirst;
-        prisma.user.updateMany = (async ({ data }: { data: Record<string, unknown> }) => {
-            boundTenant = data.microsoft_tenant_id as string;
-            boundSubject = data.microsoft_subject as string;
-            return { count: 1 };
-        }) as typeof prisma.user.updateMany;
+            microsoft_tenant_id: tenantId,
+            microsoft_subject: "immutable-subject",
+        };
+        prisma.user.findFirst = (async () => account) as typeof prisma.user.findFirst;
 
         const resolved = await AuthService.resolveSsoAccount(
-            "student@example.com",
+            "admin@example.com",
             tenantId,
             "immutable-subject",
         );
         assert.equal(resolved.user?.id, 17);
-        assert.equal(boundTenant, tenantId);
-        assert.equal(boundSubject, "immutable-subject");
+        assert.deepEqual(resolved.roles, ["Admin", "Lecturer"]);
 
-        prisma.user.findFirst = (async () => ({
-            id: 17,
-            lecturer_code: "D5017",
-            student_id: "2702000017",
-            binusian_id: null,
-            email: "student@example.com",
-            role: "Student",
-            user_type: "student",
-            credential_version: 0,
-            microsoft_tenant_id: "another-tenant",
-            microsoft_subject: "immutable-subject",
-        })) as typeof prisma.user.findFirst;
+        account = { ...account, microsoft_tenant_id: null, microsoft_subject: null };
         await assert.rejects(
-            AuthService.resolveSsoAccount("student@example.com", tenantId, "immutable-subject"),
+            AuthService.resolveSsoAccount("admin@example.com", tenantId, "immutable-subject"),
             (error: unknown) => error instanceof Error &&
-                error.message === "Microsoft account identity does not match this GitBee account",
+                error.message === "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
         );
 
-        prisma.user.findFirst = (async () => ({
-            id: 17,
-            lecturer_code: "D5017",
-            student_id: "2702000017",
+        account = { ...account, microsoft_tenant_id: "another-tenant", microsoft_subject: "immutable-subject" };
+        await assert.rejects(
+            AuthService.resolveSsoAccount("admin@example.com", tenantId, "immutable-subject"),
+            (error: unknown) => error instanceof Error &&
+                error.message === "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
+        );
+
+        account = { ...account, microsoft_tenant_id: tenantId, microsoft_subject: "different-subject" };
+        await assert.rejects(
+            AuthService.resolveSsoAccount("admin@example.com", tenantId, "immutable-subject"),
+            (error: unknown) => error instanceof Error &&
+                error.message === "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
+        );
+    });
+
+    it("does not let another allowed tenant claim an unbound privileged account by email", async (t) => {
+        const secondTenantId = "22222222-3333-4444-8555-666666666666";
+        const unboundAdmin = {
+            id: 18,
+            lecturer_code: "D5018",
+            student_id: null,
             binusian_id: null,
-            email: "student@example.com",
-            role: "Student",
-            user_type: "student",
+            email: "admin@example.com",
+            role: "Admin",
+            user_type: "staff",
             credential_version: 0,
             microsoft_tenant_id: null,
             microsoft_subject: null,
-        })) as typeof prisma.user.findFirst;
-        prisma.user.updateMany = (async () => ({ count: 0 })) as typeof prisma.user.updateMany;
-        prisma.user.findUnique = (async () => ({
-            microsoft_tenant_id: "another-tenant",
-            microsoft_subject: "different-subject",
-        })) as typeof prisma.user.findUnique;
-        await assert.rejects(
-            AuthService.resolveSsoAccount("student@example.com", tenantId, "immutable-subject"),
-            (error: unknown) => error instanceof Error &&
-                error.message === "Microsoft account identity does not match this GitBee account",
+        };
+        t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+            status: true,
+            data: { KodeDosen: "D5018" },
+        }));
+        const findFirst = prisma.user.findFirst;
+        const updateMany = prisma.user.updateMany;
+        let bindingWrites = 0;
+        prisma.user.findFirst = (async () => unboundAdmin) as typeof prisma.user.findFirst;
+        prisma.user.updateMany = (async () => {
+            bindingWrites += 1;
+            return { count: 1 };
+        }) as typeof prisma.user.updateMany;
+        t.after(() => {
+            prisma.user.findFirst = findFirst;
+            prisma.user.updateMany = updateMany;
+        });
+
+        const multiTenantApp = express();
+        multiTenantApp.use(express.json());
+        multiTenantApp.post("/login", createMicrosoftLoginHandler((token) =>
+            verifyMicrosoftIdToken(token, {
+                tenantId: "common",
+                clientId,
+                jwks,
+                discovery: {
+                    issuer: "https://login.microsoftonline.com/{tenantid}/v2.0",
+                    jwksUri: "https://login.microsoftonline.com/common/discovery/v2.0/keys",
+                },
+                allowedTenantIds: [tenantId, secondTenantId],
+            })
+        ));
+        multiTenantApp.use(errorHandler);
+
+        const token = await createToken({
+            email: "admin@example.com",
+            iss: `https://login.microsoftonline.com/${secondTenantId}/v2.0`,
+            tid: secondTenantId,
+        });
+        const response = await request(multiTenantApp)
+            .post("/login")
+            .send({ microsoft_token: token });
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            response.body.errors,
+            "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
         );
+        assert.equal(bindingWrites, 0);
     });
 
     it("reuses the cached remote JWKS resolver across logins", async (t) => {

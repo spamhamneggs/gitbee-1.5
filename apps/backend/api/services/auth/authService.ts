@@ -123,9 +123,9 @@ export default class AuthService {
     }
 
     /**
-     * Who a Microsoft-authenticated email is: the local user row (matched by
-     * email, lecturer code, NIM or Binusian ID from Atlantis), the roles that
-     * gives them, and the NIM or lecturer code their session is keyed on.
+     * Resolve a Microsoft identity only to a GitBee user pre-bound to its
+     * tenant and immutable subject. Email and Atlantis identifiers locate a
+     * candidate account but do not establish ownership of it.
      */
     static async resolveSsoAccount(email: string, microsoftTenantId: string, microsoftSubject: string) {
         // A failed lookup (not configured, unreachable, timed out, or no such
@@ -163,40 +163,16 @@ export default class AuthService {
         });
 
         if (user) {
-            if (user.microsoft_tenant_id === undefined && user.microsoft_subject === undefined) {
-                // Test doubles and older Prisma result shapes may not select
-                // the migration columns; real deployed rows expose nulls.
-            } else if (user.microsoft_tenant_id == null && user.microsoft_subject == null) {
-                const binding = await prisma.user.updateMany({
-                    where: {
-                        id: user.id,
-                        microsoft_tenant_id: null,
-                        microsoft_subject: null,
-                    },
-                    data: {
-                        microsoft_tenant_id: microsoftTenantId,
-                        microsoft_subject: microsoftSubject,
-                    },
-                });
-                if (binding.count === 0) {
-                    const currentBinding = await prisma.user.findUnique({
-                        where: { id: user.id },
-                        select: {
-                            microsoft_tenant_id: true,
-                            microsoft_subject: true,
-                        },
-                    });
-                    if (!currentBinding ||
-                        currentBinding.microsoft_tenant_id !== microsoftTenantId ||
-                        currentBinding.microsoft_subject !== microsoftSubject) {
-                        throw new ServiceError("Microsoft account identity does not match this GitBee account", 403);
-                    }
-                }
-            } else if (
+            if (
+                !user.microsoft_tenant_id ||
+                !user.microsoft_subject ||
                 user.microsoft_tenant_id !== microsoftTenantId ||
                 user.microsoft_subject !== microsoftSubject
             ) {
-                throw new ServiceError("Microsoft account identity does not match this GitBee account", 403);
+                throw new ServiceError(
+                    "Microsoft account is not linked to this GitBee account. Please contact an administrator.",
+                    403,
+                );
             }
         }
 
