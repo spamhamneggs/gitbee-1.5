@@ -74,6 +74,9 @@ const tokenFor = (studentId = leaderId, role = "Student") => role === "Lecturer"
     activeRole: "Student",
     authMethod: "sso",
     unprovisionedStudent: true,
+    ssoVerificationVersion: 3,
+    microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+    microsoftSubject: "project-concurrent-test-subject",
     email: `${studentId}@project-submit.example.test`,
   }, process.env.JWT_SECRET!);
 const submit = (body = payload(), studentId = body.student_leader_id) =>

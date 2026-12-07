@@ -53,6 +53,7 @@ const signMicrosoftToken = (payload: Record<string, unknown>) => new SignJWT({
   tid: microsoftTenantId,
   oid: "session-route-subject",
   sub: "session-route-subject",
+  acct: 0,
   ...payload,
 })
   .setProtectedHeader({ alg: "RS256" })
@@ -72,7 +73,10 @@ describe("backend session identity", () => {
     const originalFirst = prisma.user.findFirst;
     prisma.user.findFirst = (async () => user) as typeof originalFirst;
     t.after(() => { prisma.user.findFirst = originalFirst; });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { NIM: "2702000001" } }));
+    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+      status: true,
+      data: { NIM: "2702000001" },
+    }));
     const microsoft_token = await signMicrosoftToken({ preferred_username: account.email, name: "Staff" });
     for (const [role, user_type, expectedRoles] of [
       ["Lecturer", "lecturer", []], ["Lecturer", "Student", ["Student"]],
@@ -108,51 +112,30 @@ describe("backend session identity", () => {
     }
     user = null;
     const login = await request(app).post("/auth/login").send({ microsoft_token });
-    assert.equal(login.status, 200);
-    const restored = await request(app).get("/auth/session").set("Cookie", login.headers["set-cookie"]![0]!.split(";")[0]!);
-    assert.equal(restored.status, 200);
-    assert.equal(restored.body.data.nim, "2702000001");
-    assert.deepEqual(restored.body.data, login.body.data.session);
+    assert.equal(login.status, 403);
+    assert.equal(login.headers["set-cookie"], undefined);
+    assert.equal(atlantisLookup.mock.callCount(), 0);
   });
 
-  it("refuses SSO sign-in without a GitBee account when Atlantis gives no NIM", async (t) => {
+  it("refuses SSO sign-in without a pre-provisioned binding before Atlantis lookup", async (t) => {
     const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
-    const originalFirst = prisma.user.findFirst;
     const originalUnique = prisma.user.findUnique;
-    prisma.user.findFirst = (async () => null) as unknown as typeof originalFirst;
     prisma.user.findUnique = (async () => null) as unknown as typeof originalUnique;
     t.after(() => {
-      prisma.user.findFirst = originalFirst;
       prisma.user.findUnique = originalUnique;
     });
-    const microsoft_token = await signMicrosoftToken({ preferred_username: "new.student@example.com", name: "New Student" });
-
-    for (const [atlantis, status, message] of [
-      // Unreachable, timed out, not configured, or an unusable answer.
-      [{ status: false, data: null, errors: "timeout of 5000ms exceeded" }, 503, /try again in a few minutes/],
-      // Atlantis has no such account (a 404).
-      [{ status: false, data: null, errors: { message: "not found" }, notFound: true }, 403, /no GitBee account/],
-      // Atlantis knows the person but has no NIM (e.g. staff with no GitBee account).
-      [{ status: true, data: { NIM: "", KodeDosen: "D9999" } }, 403, /no GitBee account/],
-      [{ status: true, data: { NIM: "   " } }, 403, /no GitBee account/],
-    ] as const) {
-      const lookup = t.mock.method(AtlantisService, "getAtlantisData", async () => atlantis);
-      for (const role of [undefined, "Student"]) {
-        const login = await request(app).post("/auth/login").send({ microsoft_token, role });
-
-        assert.equal(login.status, status, JSON.stringify(atlantis));
-        assert.match(login.body.errors, message);
-        assert.equal(login.headers["set-cookie"], undefined, "no session with an empty NIM");
-      }
-      lookup.mock.restore();
-    }
-
-    // Padding around an Atlantis NIM isn't part of the NIM.
-    const lookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { NIM: " 2799999998 " } }));
+    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+      status: true,
+      data: { NIM: "2702000001" },
+    }));
+    const microsoft_token = await signMicrosoftToken({
+      preferred_username: "new.student@example.com",
+      name: "New Student",
+    });
     const login = await request(app).post("/auth/login").send({ microsoft_token });
-    assert.equal(login.status, 200);
-    assert.equal(login.body.data.session.nim, "2799999998");
-    lookup.mock.restore();
+    assert.equal(login.status, 403);
+    assert.equal(login.headers["set-cookie"], undefined);
+    assert.equal(atlantisLookup.mock.callCount(), 0);
   });
 
   it("rejects stale identity and membership consistently in every session guard", async () => {
@@ -324,13 +307,10 @@ describe("backend session identity", () => {
     }
   });
 
-  it("marks new unprovisioned SSO students and rejects unmarked legacy sessions", async (t) => {
+  it("rejects unbound SSO users even when Atlantis returns a NIM", async (t) => {
     user = null;
     const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
-    const originalFirst = prisma.user.findFirst;
-    prisma.user.findFirst = (async () => null) as typeof originalFirst;
-    t.after(() => { prisma.user.findFirst = originalFirst; });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
       status: true,
       data: { NIM: "2702000001" },
     }));
@@ -340,15 +320,9 @@ describe("backend session identity", () => {
       name: "Student",
     });
     const login = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
-    assert.equal(login.status, 200);
-    const issuedToken = login.headers["set-cookie"]![0]!.split(";")[0]!.split("=")[1]!;
-    assert.equal(claims(issuedToken).unprovisionedStudent, true);
-    const response = await request(app).get("/auth/session").set("Cookie", cookieFor(issuedToken));
-    assert.equal(response.status, 200);
-    assert.deepEqual(response.body.data, {
-      nim: "2702000001", name: "STUDENT", email: "student@example.com",
-      activeRole: "Student", roles: ["Student"], authMethod: "sso",
-    });
+    assert.equal(login.status, 403);
+    assert.equal(login.headers["set-cookie"], undefined);
+    assert.equal(atlantisLookup.mock.callCount(), 0);
 
     const legacyToken = createToken(
       "2702000001",
@@ -366,26 +340,6 @@ describe("backend session identity", () => {
       "session-route-subject",
     ).token;
     assert.equal((await request(app).get("/auth/session").set("Cookie", cookieFor(legacyToken))).status, 401);
-  });
-
-  it("does not issue an unprovisioned SSO session without an Atlantis NIM", async (t) => {
-    user = null;
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
-    const originalFirst = prisma.user.findFirst;
-    prisma.user.findFirst = (async () => null) as typeof originalFirst;
-    t.after(() => { prisma.user.findFirst = originalFirst; });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => ({
-      status: true,
-      data: { BinusianID: "BN-TEST" },
-    }));
-
-    const microsoftToken = await signMicrosoftToken({
-      preferred_username: "student@example.com",
-      name: "Student",
-    });
-    const response = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
-    assert.equal(response.status, 403);
-    assert.equal(response.headers["set-cookie"], undefined);
   });
 
   it("restores legacy local sessions and SSO sessions without an embedded Microsoft token", async () => {

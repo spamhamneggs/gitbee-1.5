@@ -44,7 +44,7 @@ export const createToken = (
         ...(unprovisionedStudent ? { unprovisionedStudent: true } : {}),
         microsoftToken: microsoftToken,
         ...(microsoftTenantId.trim() && microsoftSubject.trim() ? {
-            ssoVerificationVersion: 2,
+            ssoVerificationVersion: 3,
             microsoftTenantId,
             microsoftSubject,
         } : {}),
@@ -246,7 +246,6 @@ export class MicrosoftJwksUnavailableError extends Error {
 
 export interface MicrosoftIdTokenVerifierOptions {
     tenantId?: string;
-    homeTenantId?: string;
     clientId?: string;
     jwks?: JWTVerifyGetKey;
     discovery?: {
@@ -360,7 +359,6 @@ export const verifyMicrosoftIdToken = async (
     exp: number;
     tenantId: string;
     subject: string;
-    isHomeTenant: boolean;
 }> => {
     const tenantId = getTenantId(options.tenantId ?? process.env.MICROSOFT_TENANT_ID);
     const clientId = (options.clientId ?? process.env.MICROSOFT_CLIENT_ID)?.trim();
@@ -494,20 +492,11 @@ export const verifyMicrosoftIdToken = async (
     if (!subject) {
         throw new Error("Microsoft ID token has no Entra object ID");
     }
-    const configuredHomeTenantId = getTenantId(
-        options.homeTenantId ?? process.env.MICROSOFT_HOME_TENANT_ID,
-    );
-    const homeTenantId = multiTenantAuthority
-        ? (configuredHomeTenantId && isTenantGuid(configuredHomeTenantId)
-            ? configuredHomeTenantId
-            : "")
-        : (isTenantGuid(tenantId) ? tenantId : discoveryTenantId ?? "");
     return {
         email,
         exp: payload.exp,
         tenantId: tokenTenantId,
         subject,
-        isHomeTenant: tokenTenantId === homeTenantId,
         ...(name ? { name } : {}),
     };
 }

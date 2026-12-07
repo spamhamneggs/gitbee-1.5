@@ -3,7 +3,7 @@
 // (AR-14) and kept while a refresh runs or fails, failures and unusable
 // answers aren't cached, a passing failure is retried within the call, both
 // Excel upload endpoints pick up a newly added semester and report an outage
-// as one, and sign-in tells a missing Atlantis account apart from an outage.
+// as one; Microsoft SSO resolves provisioned identities without Atlantis.
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -526,35 +526,27 @@ describe("Atlantis lookup for Microsoft sign-in", () => {
         assert.equal(hits["/atlantis"], undefined);
     });
 
-    it("lets sign-in refuse someone Atlantis has no account or NIM for, and ask for a retry only in an outage", async (t) => {
+    it("refuses an unbound SSO identity without consulting mutable identifiers or Atlantis", async (t) => {
         const original = prisma.user.findFirst;
         const originalUnique = prisma.user.findUnique;
-        prisma.user.findFirst = (async () => null) as unknown as typeof original;
+        prisma.user.findFirst = (async () => {
+            throw new Error("SSO resolution must not query mutable identity fields");
+        }) as unknown as typeof original;
         prisma.user.findUnique = (async () => null) as unknown as typeof originalUnique;
         t.after(() => {
             prisma.user.findFirst = original;
             prisma.user.findUnique = originalUnique;
         });
+        let atlantisLookups = 0;
+        t.mock.method(AtlantisService, "getAtlantisData", async () => {
+            atlantisLookups += 1;
+            return { status: true, data: { NIM: "2702000001" } };
+        });
 
-        for (const [email, status] of [
-            ["nobody@binus.edu", 403], // Atlantis: its own 404
-            ["no.nim@binus.edu", 403], // Atlantis: an account without a NIM
-            ["null.nim@binus.edu", 403], // Atlantis: an account with a null NIM
-            ["eka@binus.edu", 403], // Atlantis: an account with an empty NIM
-            ["down@binus.edu", 503], // Atlantis: 503 twice
-            ["proxy.404@binus.edu", 503], // a proxy's 404 page
-            ["empty.404@binus.edu", 503], // a 404 with no body
-        ] as const) {
-            await assert.rejects(
-                AuthService.resolveSsoAccount(
-                    email,
-                    "11111111-2222-4333-8444-555555555555",
-                    "test-subject",
-                    true,
-                ),
-                (error: { status?: number }) => error.status === status,
-                email,
-            );
-        }
+        await assert.rejects(
+            AuthService.resolveSsoAccount("11111111-2222-4333-8444-555555555555", "test-subject"),
+            (error: { status?: number }) => error.status === 403,
+        );
+        assert.equal(atlantisLookups, 0);
     });
 });

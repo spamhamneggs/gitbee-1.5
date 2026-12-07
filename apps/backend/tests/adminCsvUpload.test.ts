@@ -89,7 +89,7 @@ const tokenWithClaims = (claims: Record<string, unknown>) =>
     exp: Math.floor(Date.now() / 1000) + 3600,
     nim: "claims-admin", email: "claims@example.com", userId: 104,
     activeRole: "Admin", authMethod: "sso", credentialVersion: 0,
-    ssoVerificationVersion: 2,
+    ssoVerificationVersion: 3,
     microsoftTenantId: "11111111-2222-4333-8444-555555555555",
     microsoftSubject: "test-microsoft-subject",
     ...claims,

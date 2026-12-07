@@ -20,7 +20,7 @@ export function isUnprovisionedSsoStudent(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && !Array.isArray(payload) &&
     !("userId" in payload) &&
     "authMethod" in payload && payload.authMethod === "sso" &&
-    "ssoVerificationVersion" in payload && payload.ssoVerificationVersion === 2 &&
+    "ssoVerificationVersion" in payload && payload.ssoVerificationVersion === 3 &&
     "microsoftTenantId" in payload && typeof payload.microsoftTenantId === "string" &&
     "microsoftSubject" in payload && typeof payload.microsoftSubject === "string" &&
     "unprovisionedStudent" in payload && payload.unprovisionedStudent === true &&
@@ -96,7 +96,7 @@ export async function resolveCurrentSession(payload: unknown): Promise<CurrentSe
     (authMethod === undefined && "microsoftToken" in payload && Boolean(payload.microsoftToken));
   if (isSso) {
     if (!("ssoVerificationVersion" in payload) ||
-      payload.ssoVerificationVersion !== 2) {
+      payload.ssoVerificationVersion !== 3) {
       return { status: "invalid" };
     }
     if (hasUserId) {

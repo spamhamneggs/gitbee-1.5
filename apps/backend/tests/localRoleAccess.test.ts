@@ -238,13 +238,27 @@ describe("local RoleMiddleware access", () => {
       activeRole: "Student",
       authMethod: "sso",
       unprovisionedStudent: true,
-      ssoVerificationVersion: 2,
+      ssoVerificationVersion: 3,
       microsoftTenantId: "11111111-2222-4333-8444-555555555555",
       microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
     assert.equal((await request(app).get("/session").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
     assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
     assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 403);
+
+    const preMemberCheckSessionToken = jwt.sign({
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      nim: "STUDENT1",
+      email: "unprovisioned@example.com",
+      role: ["Student"],
+      activeRole: "Student",
+      authMethod: "sso",
+      unprovisionedStudent: true,
+      ssoVerificationVersion: 2,
+      microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+      microsoftSubject: "test-microsoft-subject",
+    }, process.env.JWT_SECRET!);
+    assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(preMemberCheckSessionToken))).status, 401);
 
     const switchedMarkerToken = jwt.sign({
       exp: Math.floor(Date.now() / 1000) + 3600,
@@ -254,7 +268,7 @@ describe("local RoleMiddleware access", () => {
       activeRole: "Admin",
       authMethod: "sso",
       unprovisionedStudent: true,
-      ssoVerificationVersion: 2,
+      ssoVerificationVersion: 3,
       microsoftTenantId: "11111111-2222-4333-8444-555555555555",
       microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
@@ -267,7 +281,7 @@ describe("local RoleMiddleware access", () => {
       role: ["Admin"],
       authMethod: "sso",
       unprovisionedStudent: true,
-      ssoVerificationVersion: 2,
+      ssoVerificationVersion: 3,
       microsoftTenantId: "11111111-2222-4333-8444-555555555555",
       microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);

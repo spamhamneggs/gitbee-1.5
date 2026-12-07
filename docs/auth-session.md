@@ -62,15 +62,14 @@ Deploy the backend before the frontend. Existing login and local role-switch
 response bodies remain compatible with older frontend versions. New cookies
 include `authMethod`; the session endpoint also accepts older cookies, inferring
 their method from the existing Microsoft-token claim. New SSO students without
-a local user row can use their Atlantis NIM. Their sessions are explicitly
-marked as unprovisioned students and must contain a non-empty NIM. Existing
-unprovisioned-student cookies do not have that marker and will be rejected
-after this update; those students must sign in again.
-SSO sessions issued before Task 5.8 verification was deployed are rejected at
-the session cutover and require a new Microsoft sign-in. Local sessions and
-local role switching remain compatible. Deploy the identity-binding database
-migration before enabling verified Microsoft login. Rollback consists of
-restoring the previous application version after checking session invalidation.
+must have a pre-provisioned GitBee account binding; a missing binding is
+rejected, and Atlantis is not used to resolve SSO identities. The SSO session
+verification version is incremented to invalidate earlier SSO cookies,
+including previously issued unprovisioned-student sessions. Users must sign
+in again; local sessions and local role switching remain compatible. Deploy
+the identity-binding database migration before enabling verified Microsoft
+login. Rollback consists of restoring the previous application version after
+checking session invalidation.
 
 ### Microsoft SSO deployment prerequisite
 
@@ -80,11 +79,6 @@ Before enabling verified Microsoft login, provision the backend with
 separated allowlist of tenant GUIDs; for a GUID-based
 `MICROSOFT_TENANT_ID`, `pnpm env:sync` derives the allowlist from that GUID.
 For `common` or `organizations`, explicitly list every tenant that may sign in.
-Also set `MICROSOFT_HOME_TENANT_ID` to the institution's tenant GUID when using
-`common` or `organizations`; only identities from this tenant may use
-unprovisioned-student onboarding through Atlantis, and include it in
-`MICROSOFT_ALLOWED_TENANT_IDS`. Without it, that onboarding path is disabled
-for multitenant authorities. A single-tenant authority is its own home tenant.
 Existing deployments that only set `NEXT_PUBLIC_TENANT_ID` and
 `NEXT_PUBLIC_CLIENT_ID` must synchronize or set the corresponding backend
 variables before the backend rollout. Before an existing GitBee account can
@@ -93,13 +87,13 @@ GUID (`tid`) and Entra Object ID (`oid`) in `microsoft_tenant_id` and
 `microsoft_subject`, respectively. The frontend requests the OIDC `profile`
 scope so Entra includes `oid`; the verifier rejects tokens without it.
 
-Email and Atlantis identity lookups can locate a candidate account but do not
-prove ownership; existing accounts without a pre-provisioned binding are
-rejected. This release does not provide self-service account linking. An
-administrator must verify the user's identity through a trusted process, obtain
-`tid` and `oid` from a verified Microsoft ID token, map them to the intended
-GitBee user by its immutable database ID, and bind them with a parameterized
-update such as:
+All Microsoft users, including students, must have a pre-provisioned GitBee
+account binding. Automatic Atlantis-based onboarding is disabled because an
+email claim does not establish ownership of a NIM. This release does not
+provide self-service account linking. An administrator must verify the user's
+identity through a trusted process, obtain `tid` and `oid` from a verified
+Microsoft ID token, map them to the intended GitBee user by its immutable
+database ID, and bind them with a parameterized update such as:
 
 ```sql
 UPDATE `user`
@@ -110,10 +104,7 @@ WHERE id = ?
 ```
 
 Confirm exactly one row was updated for each account. Never derive the binding
-from an email address or unverified, user-submitted token data. Unprovisioned
-students with no matching GitBee account can still use the restricted Student
-onboarding flow when Atlantis supplies their NIM and the token is from the
-home tenant.
+from an email address or unverified, user-submitted token data.
 Apply the schema change before deploying the backend with
 `pnpm --filter ./apps/backend exec prisma migrate deploy --config ./api/prisma.config.ts`
 (use `pnpm --filter ./apps/backend exec prisma migrate dev --config ./api/prisma.config.ts`

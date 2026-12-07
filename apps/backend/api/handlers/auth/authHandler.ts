@@ -256,16 +256,13 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 name,
                 tenantId: microsoftTenantId,
                 subject: microsoftSubject,
-                isHomeTenant,
             } = verifiedToken;
             if (!name?.trim()) {
                 return sendErrorResponse(res, "Invalid Microsoft ID token", 401);
             }
             const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(
-                email,
                 microsoftTenantId,
                 microsoftSubject,
-                isHomeTenant,
             );
 
             let activeRole: string | undefined;
