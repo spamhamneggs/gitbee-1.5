@@ -32,6 +32,7 @@ model User {
   created_at    DateTime @default(now())
   hopMajors     HoPMajor[]
 
+  @@unique([microsoft_tenant_id, microsoft_subject], map: "user_microsoft_tenant_id_microsoft_subject_key")
   @@map("user")
 }
 

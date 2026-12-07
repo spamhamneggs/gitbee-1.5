@@ -86,8 +86,9 @@ variables before the backend rollout. On first verified login for an existing
 local account, GitBee binds that account to the token's tenant and immutable
 Microsoft subject; later tokens from another tenant or subject are rejected.
 Apply the schema change before deploying the backend with
-`pnpm --filter ./apps/backend exec prisma migrate deploy` (use
-`pnpm --filter ./apps/backend exec prisma migrate dev` for local development).
+`pnpm --filter ./apps/backend exec prisma migrate deploy --config ./api/prisma.config.ts`
+(use `pnpm --filter ./apps/backend exec prisma migrate dev --config ./api/prisma.config.ts`
+for local development).
 
 Deletion revokes sessions carrying `userId`. The existing resolver still treats
 a missing user as untracked when a legacy cookie has no `userId`. Protected
