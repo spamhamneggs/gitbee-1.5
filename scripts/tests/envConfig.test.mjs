@@ -14,6 +14,7 @@ describe("Microsoft SSO env synchronization", () => {
     assert.deepEqual(resolveMicrosoftSsoConfig(values), {
       tenantId: "backend-tenant",
       clientId: "backend-client",
+      allowedTenantIds: "",
     });
   });
 
@@ -28,12 +29,24 @@ describe("Microsoft SSO env synchronization", () => {
     assert.deepEqual(resolveMicrosoftSsoConfig(values), {
       tenantId: "frontend-tenant",
       clientId: "frontend-client",
+      allowedTenantIds: "",
     });
     assert.deepEqual(resolveMicrosoftSsoConfig(parseEnv(
       'MICROSOFT_TENANT_ID=""\nNEXT_PUBLIC_TENANT_ID=" "\nMICROSOFT_CLIENT_ID=\'\'',
     )), {
       tenantId: "",
       clientId: "",
+      allowedTenantIds: "",
     });
+  });
+
+  it("derives an allowed tenant from a GUID tenant and preserves explicit common allowlists", () => {
+    const guid = "11111111-2222-4333-8444-555555555555";
+    assert.equal(resolveMicrosoftSsoConfig(parseEnv(
+      `MICROSOFT_TENANT_ID=${guid}\nMICROSOFT_CLIENT_ID=client`,
+    )).allowedTenantIds, guid);
+    assert.equal(resolveMicrosoftSsoConfig(parseEnv(
+      'MICROSOFT_TENANT_ID=common\nMICROSOFT_ALLOWED_TENANT_IDS="guid-one,guid-two"',
+    )).allowedTenantIds, "guid-one,guid-two");
   });
 });

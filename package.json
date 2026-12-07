@@ -10,7 +10,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "test": "turbo run test",
+    "test": "node --test scripts/tests/*.test.mjs && turbo run test",
     "start": "turbo run start",
     "dev:backend": "pnpm --filter gitbee_backend dev",
     "dev:frontend": "pnpm --filter gitbee-frontend dev",

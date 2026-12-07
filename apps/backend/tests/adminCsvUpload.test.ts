@@ -63,7 +63,11 @@ const authToken = createToken(
   "",
   "",
   "Admin",
-  101
+  101,
+  0,
+  false,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const lecturerToken = createToken(
   "lecturer-user",
@@ -74,13 +78,20 @@ const lecturerToken = createToken(
   "",
   "",
   "Lecturer",
-  102
+  102,
+  0,
+  false,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const tokenWithClaims = (claims: Record<string, unknown>) =>
   jwt.sign({
     exp: Math.floor(Date.now() / 1000) + 3600,
     nim: "claims-admin", email: "claims@example.com", userId: 104,
     activeRole: "Admin", authMethod: "sso", credentialVersion: 0,
+    ssoVerificationVersion: 2,
+    microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+    microsoftSubject: "test-microsoft-subject",
     ...claims,
   }, "admin-csv-upload-test-secret");
 const adminStringToken = tokenWithClaims({ role: "Admin,Lecturer" });
@@ -98,7 +109,11 @@ const studentToken = createToken(
   "",
   "",
   "Student",
-  103
+  103,
+  0,
+  false,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const delimitedRoleToken = tokenWithClaims({ role: "Admin,Lecturer" });
 

@@ -238,6 +238,9 @@ describe("local RoleMiddleware access", () => {
       activeRole: "Student",
       authMethod: "sso",
       unprovisionedStudent: true,
+      ssoVerificationVersion: 2,
+      microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+      microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
     assert.equal((await request(app).get("/session").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
     assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
@@ -251,6 +254,9 @@ describe("local RoleMiddleware access", () => {
       activeRole: "Admin",
       authMethod: "sso",
       unprovisionedStudent: true,
+      ssoVerificationVersion: 2,
+      microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+      microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
     assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(switchedMarkerToken))).status, 401);
 
@@ -261,6 +267,9 @@ describe("local RoleMiddleware access", () => {
       role: ["Admin"],
       authMethod: "sso",
       unprovisionedStudent: true,
+      ssoVerificationVersion: 2,
+      microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+      microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
     assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(escalatedMarkerToken))).status, 401);
   });
@@ -279,6 +288,7 @@ describe("local RoleMiddleware access", () => {
     const token = createToken(
       "STUDENT-OWN", "BN1", "Student", "student-owner@example.com",
       ["Student"], "", "", "Student", undefined, 0, true,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(GroupService, "deleteGroup", async (_classRef, _group, studentId) => {
       assert.equal(studentId, "STUDENT-OWN");
@@ -312,6 +322,7 @@ describe("local RoleMiddleware access", () => {
     const token = createToken(
       studentId, "BN1", "Student", "student-owner@example.com",
       ["Student"], "", "", "Student", undefined, 0, true,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(ClassService, "listStudentClasses", async (params) => {
       assert.equal(params.student_id, studentId);

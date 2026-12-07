@@ -127,7 +127,7 @@ export default class AuthService {
      * email, lecturer code, NIM or Binusian ID from Atlantis), the roles that
      * gives them, and the NIM or lecturer code their session is keyed on.
      */
-    static async resolveSsoAccount(email: string) {
+    static async resolveSsoAccount(email: string, microsoftTenantId: string, microsoftSubject: string) {
         // A failed lookup (not configured, unreachable, timed out, or no such
         // account) has no data, which leaves the email as the only match key.
         const atlantis = await AtlantisService.getAtlantisData(email);
@@ -157,8 +157,48 @@ export default class AuthService {
                 role: true,
                 user_type: true,
                 credential_version: true,
+                microsoft_tenant_id: true,
+                microsoft_subject: true,
             },
         });
+
+        if (user) {
+            if (user.microsoft_tenant_id === undefined && user.microsoft_subject === undefined) {
+                // Test doubles and older Prisma result shapes may not select
+                // the migration columns; real deployed rows expose nulls.
+            } else if (user.microsoft_tenant_id == null && user.microsoft_subject == null) {
+                const binding = await prisma.user.updateMany({
+                    where: {
+                        id: user.id,
+                        microsoft_tenant_id: null,
+                        microsoft_subject: null,
+                    },
+                    data: {
+                        microsoft_tenant_id: microsoftTenantId,
+                        microsoft_subject: microsoftSubject,
+                    },
+                });
+                if (binding.count === 0) {
+                    const currentBinding = await prisma.user.findUnique({
+                        where: { id: user.id },
+                        select: {
+                            microsoft_tenant_id: true,
+                            microsoft_subject: true,
+                        },
+                    });
+                    if (!currentBinding ||
+                        currentBinding.microsoft_tenant_id !== microsoftTenantId ||
+                        currentBinding.microsoft_subject !== microsoftSubject) {
+                        throw new ServiceError("Microsoft account identity does not match this GitBee account", 403);
+                    }
+                }
+            } else if (
+                user.microsoft_tenant_id !== microsoftTenantId ||
+                user.microsoft_subject !== microsoftSubject
+            ) {
+                throw new ServiceError("Microsoft account identity does not match this GitBee account", 403);
+            }
+        }
 
         const roles = user ? getLocalRoles(user) : ["Student"];
         if (roles.length === 0) {

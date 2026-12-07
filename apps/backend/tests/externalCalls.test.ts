@@ -100,7 +100,8 @@ const sessionAdmin = {
 const originalFindUnique = prisma.user.findUnique;
 const sessionToken = createToken(
     "D5001", "BN9001", "External Calls Admin", sessionAdmin.email,
-    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id,
+    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id, 0, false,
+    "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
 ).token;
 
 const app = express();
@@ -540,7 +541,7 @@ describe("Atlantis lookup for Microsoft sign-in", () => {
             ["empty.404@binus.edu", 503], // a 404 with no body
         ] as const) {
             await assert.rejects(
-                AuthService.resolveSsoAccount(email),
+                AuthService.resolveSsoAccount(email, "11111111-2222-4333-8444-555555555555", "test-subject"),
                 (error: { status?: number }) => error.status === status,
                 email,
             );

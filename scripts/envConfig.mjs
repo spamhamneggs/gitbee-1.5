@@ -29,8 +29,15 @@ function firstNonEmptyValue(...values) {
 }
 
 export function resolveMicrosoftSsoConfig(values) {
+  const tenantId = firstNonEmptyValue(values.MICROSOFT_TENANT_ID, values.NEXT_PUBLIC_TENANT_ID);
+  const explicitAllowed = typeof values.MICROSOFT_ALLOWED_TENANT_IDS === "string"
+    ? values.MICROSOFT_ALLOWED_TENANT_IDS.trim()
+    : "";
+  const isGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId);
+  const allowedTenantIds = explicitAllowed || (isGuid ? tenantId : "");
   return {
-    tenantId: firstNonEmptyValue(values.MICROSOFT_TENANT_ID, values.NEXT_PUBLIC_TENANT_ID),
+    tenantId,
     clientId: firstNonEmptyValue(values.MICROSOFT_CLIENT_ID, values.NEXT_PUBLIC_CLIENT_ID),
+    allowedTenantIds,
   };
 }

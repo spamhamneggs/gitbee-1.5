@@ -32,6 +32,7 @@ const emailDomain = `group-lookup-${suffix}.example.test`;
 const sessionToken = createToken(
   nim("CALLER"), "BN-TEST", "Group Test Student", `caller-${suffix}@${emailDomain}`,
   ["Student"], "", "", "Student", undefined, 0, true,
+  "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
 ).token;
 
 const createGroup = (studentIds: string[]) => request(app)
@@ -144,6 +145,7 @@ describe("group members and names from the local database", {
     const outsider = createToken(
       nim("C"), "BN-TEST", "Group Test Student", `outsider-${suffix}@${emailDomain}`,
       ["Student"], "", "", "Student", undefined, 0, true,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     const rejected = await request(app).patch("/api/group/lecturer/remove")
       .set("Authorization", `Bearer ${outsider}`)
@@ -154,6 +156,7 @@ describe("group members and names from the local database", {
     const memberToken = createToken(
       ids[0]!, "BN-TEST", "Group Test Student", `member-${suffix}@${emailDomain}`,
       ["Student"], "", "", "Student", undefined, 0, true,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     const removed = await request(app).patch("/api/group/lecturer/remove")
       .set("Authorization", `Bearer ${memberToken}`)

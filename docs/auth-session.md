@@ -66,9 +66,28 @@ a local user row can use their Atlantis NIM. Their sessions are explicitly
 marked as unprovisioned students and must contain a non-empty NIM. Existing
 unprovisioned-student cookies do not have that marker and will be rejected
 after this update; those students must sign in again.
-Tracked legacy cookies remain accepted when their database identity and
-credentials still resolve. No database migration or data rewrite is needed;
-rollback consists of restoring the previous application version.
+SSO sessions issued before Task 5.8 verification was deployed are rejected at
+the session cutover and require a new Microsoft sign-in. Local sessions and
+local role switching remain compatible. Deploy the identity-binding database
+migration before enabling verified Microsoft login. Rollback consists of
+restoring the previous application version after checking session invalidation.
+
+### Microsoft SSO deployment prerequisite
+
+Before enabling verified Microsoft login, provision the backend with
+`MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, and
+`MICROSOFT_ALLOWED_TENANT_IDS`. `MICROSOFT_ALLOWED_TENANT_IDS` is a comma-
+separated allowlist of tenant GUIDs; for a GUID-based
+`MICROSOFT_TENANT_ID`, `pnpm env:sync` derives the allowlist from that GUID.
+For `common` or `organizations`, explicitly list every tenant that may sign in.
+Existing deployments that only set `NEXT_PUBLIC_TENANT_ID` and
+`NEXT_PUBLIC_CLIENT_ID` must synchronize or set the corresponding backend
+variables before the backend rollout. On first verified login for an existing
+local account, GitBee binds that account to the token's tenant and immutable
+Microsoft subject; later tokens from another tenant or subject are rejected.
+Apply the schema change before deploying the backend with
+`pnpm --filter ./apps/backend exec prisma migrate deploy` (use
+`pnpm --filter ./apps/backend exec prisma migrate dev` for local development).
 
 Deletion revokes sessions carrying `userId`. The existing resolver still treats
 a missing user as untracked when a legacy cookie has no `userId`. Protected

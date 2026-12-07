@@ -9,6 +9,8 @@ process.env.DATABASE_URL = "mysql://test:test@127.0.0.1:3306/test";
 process.env.COOKIE_NAME = "gitbee_token";
 
 const { default: AuthService } = await import("../api/services/auth/authService.js");
+const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
+const { prisma } = await import("../api/prisma/client.js");
 const { createMicrosoftLoginHandler } = await import("../api/handlers/auth/authHandler.js");
 const { verifyMicrosoftIdToken } = await import("../api/utils/auth/auth.js");
 const { errorHandler } = await import("../api/middlewares/errorMiddleware.js");
@@ -38,6 +40,9 @@ async function createToken(
     const token = new SignJWT({
         email: "student@example.com",
         name: "Student",
+        tid: tenantId,
+        oid: "test-microsoft-subject",
+        sub: "test-microsoft-subject",
         ...claims,
     })
         .setProtectedHeader(header)
@@ -68,7 +73,7 @@ describe("Microsoft ID token verification", () => {
             };
         });
 
-        for (const aud of [clientId, [clientId, "another-client-id"]]) {
+        for (const aud of [clientId]) {
             const microsoftIdToken = await createToken({ aud });
             const response = await request(app)
                 .post("/login")
@@ -82,7 +87,7 @@ describe("Microsoft ID token verification", () => {
             const sessionClaims = JSON.parse(Buffer.from(cookieToken.split(".")[1]!, "base64url").toString());
             assert.equal(sessionClaims.microsoftToken, "");
         }
-        assert.equal(lookups, 2);
+        assert.equal(lookups, 1);
     });
 
     it("rejects unsigned, non-RS256, incorrectly signed, expired, wrong-audience, and wrong-issuer tokens before lookup", async (t) => {
@@ -116,6 +121,7 @@ describe("Microsoft ID token verification", () => {
             .sign(unexpectedAlgorithmKey);
         const expired = await createToken({ exp: Math.floor(Date.now() / 1000) - 60 });
         const wrongAudience = await createToken({ aud: "another-client-id" });
+        const additionalAudience = await createToken({ aud: [clientId, "another-client-id"] });
         const wrongAudienceArray = await createToken({ aud: ["another-client-id", "still-not-this-client"] });
         const wrongIssuer = await createToken({ iss: "https://login.microsoftonline.com/another-tenant/v2.0" });
         const differentKey = await createToken({}, otherPrivateKey);
@@ -131,7 +137,7 @@ describe("Microsoft ID token verification", () => {
 
         for (const token of [
             unsigned, hs256, rs384, differentKey, expired, missingExpiration,
-            wrongAudience, wrongAudienceArray, wrongIssuer,
+            wrongAudience, additionalAudience, wrongAudienceArray, wrongIssuer,
         ]) {
             const response = await request(app).post("/login").send({ microsoft_token: token });
             assert.equal(response.status, 401);
@@ -238,14 +244,19 @@ describe("Microsoft ID token verification", () => {
         const tenantIssuer = `https://login.microsoftonline.com/${tokenTenantId}/v2.0`;
         const tenantToken = await createToken({ iss: tenantIssuer, tid: tokenTenantId });
         for (const tenant of ["common", "organizations"]) {
-            const verified = await verifyMicrosoftIdToken(tenantToken, { tenantId: tenant, clientId, jwks });
+            const verified = await verifyMicrosoftIdToken(tenantToken, {
+                tenantId: tenant,
+                clientId,
+                jwks,
+                allowedTenantIds: [tokenTenantId],
+            });
             assert.equal(verified.email, "student@example.com");
         }
         await assert.rejects(
             verifyMicrosoftIdToken(await createToken({
                 iss: `https://login.microsoftonline.com/common/v2.0`,
                 tid: tokenTenantId,
-            }), { tenantId: "common", clientId, jwks }),
+            }), { tenantId: "common", clientId, jwks, allowedTenantIds: [tokenTenantId] }),
             { name: "Error" },
         );
 
@@ -264,6 +275,108 @@ describe("Microsoft ID token verification", () => {
         }
     });
 
+    it("uses canonical discovery metadata for tenant-domain authorities", async () => {
+        const canonicalTenantId = "99999999-8888-4777-8666-555555555555";
+        const canonicalIssuer = `https://login.microsoftonline.com/${canonicalTenantId}/v2.0`;
+        const token = await createToken({ iss: canonicalIssuer, tid: canonicalTenantId });
+        const verified = await verifyMicrosoftIdToken(token, {
+            tenantId: "contoso.onmicrosoft.com",
+            clientId,
+            jwks,
+            discovery: {
+                issuer: canonicalIssuer,
+                jwksUri: `https://login.microsoftonline.com/${canonicalTenantId}/discovery/v2.0/keys`,
+            },
+            allowedTenantIds: [canonicalTenantId],
+        });
+        assert.equal(verified.tenantId, canonicalTenantId);
+    });
+
+    it("binds existing accounts to immutable Microsoft identity and rejects subject or tenant mismatches", async (t) => {
+        t.mock.method(AtlantisService, "getAtlantisData", async () => ({
+            status: true,
+            data: { NIM: "2702000017" },
+        }));
+        const findFirst = prisma.user.findFirst;
+        const findUnique = prisma.user.findUnique;
+        const updateMany = prisma.user.updateMany;
+        t.after(() => {
+            prisma.user.findFirst = findFirst;
+            prisma.user.findUnique = findUnique;
+            prisma.user.updateMany = updateMany;
+        });
+
+        let boundTenant = "";
+        let boundSubject = "";
+        prisma.user.findFirst = (async () => ({
+            id: 17,
+            lecturer_code: "D5017",
+            student_id: "2702000017",
+            binusian_id: null,
+            email: "student@example.com",
+            role: "Student",
+            user_type: "student",
+            credential_version: 0,
+            microsoft_tenant_id: null,
+            microsoft_subject: null,
+        })) as typeof prisma.user.findFirst;
+        prisma.user.updateMany = (async ({ data }: { data: Record<string, unknown> }) => {
+            boundTenant = data.microsoft_tenant_id as string;
+            boundSubject = data.microsoft_subject as string;
+            return { count: 1 };
+        }) as typeof prisma.user.updateMany;
+
+        const resolved = await AuthService.resolveSsoAccount(
+            "student@example.com",
+            tenantId,
+            "immutable-subject",
+        );
+        assert.equal(resolved.user?.id, 17);
+        assert.equal(boundTenant, tenantId);
+        assert.equal(boundSubject, "immutable-subject");
+
+        prisma.user.findFirst = (async () => ({
+            id: 17,
+            lecturer_code: "D5017",
+            student_id: "2702000017",
+            binusian_id: null,
+            email: "student@example.com",
+            role: "Student",
+            user_type: "student",
+            credential_version: 0,
+            microsoft_tenant_id: "another-tenant",
+            microsoft_subject: "immutable-subject",
+        })) as typeof prisma.user.findFirst;
+        await assert.rejects(
+            AuthService.resolveSsoAccount("student@example.com", tenantId, "immutable-subject"),
+            (error: unknown) => error instanceof Error &&
+                error.message === "Microsoft account identity does not match this GitBee account",
+        );
+
+        prisma.user.findFirst = (async () => ({
+            id: 17,
+            lecturer_code: "D5017",
+            student_id: "2702000017",
+            binusian_id: null,
+            email: "student@example.com",
+            role: "Student",
+            user_type: "student",
+            credential_version: 0,
+            microsoft_tenant_id: null,
+            microsoft_subject: null,
+        })) as typeof prisma.user.findFirst;
+        prisma.user.updateMany = (async () => ({ count: 0 })) as typeof prisma.user.updateMany;
+        prisma.user.findUnique = (async () => ({
+            microsoft_tenant_id: "another-tenant",
+            microsoft_subject: "different-subject",
+        })) as typeof prisma.user.findUnique;
+        await assert.rejects(
+            AuthService.resolveSsoAccount("student@example.com", tenantId, "immutable-subject"),
+            (error: unknown) => error instanceof Error &&
+                error.message === "Microsoft account identity does not match this GitBee account",
+        );
+    });
+
     it("reuses the cached remote JWKS resolver across logins", async (t) => {
         const cacheTenantId = "77777777-8888-4999-8aaa-aaaaaaaaaaaa";
         const keyId = "cached-test-key";
@@ -280,7 +393,10 @@ describe("Microsoft ID token verification", () => {
 
         for (let index = 0; index < 2; index += 1) {
             const cacheIssuer = `https://login.microsoftonline.com/${cacheTenantId}/v2.0`;
-            const token = await createToken({ iss: cacheIssuer }, privateKey, keyId);
+            const token = await createToken({
+                iss: cacheIssuer,
+                tid: cacheTenantId,
+            }, privateKey, keyId);
             const verified = await verifyMicrosoftIdToken(token, {
                 tenantId: cacheTenantId,
                 clientId,
@@ -288,6 +404,29 @@ describe("Microsoft ID token verification", () => {
             assert.equal(verified.email, "student@example.com");
         }
         assert.equal(fetches, 1);
+    });
+
+    it("rejects a signing key scoped to a different issuer", async (t) => {
+        const cacheTenantId = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+        const keyId = "issuer-scoped-key";
+        const jwk = await exportJWK(publicKey);
+        Object.assign(jwk, {
+            kid: keyId,
+            use: "sig",
+            alg: "RS256",
+            issuer: "https://login.microsoftonline.com/another-tenant/v2.0",
+        });
+        t.mock.method(globalThis, "fetch", async () => new Response(
+            JSON.stringify({ keys: [jwk] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+        ));
+
+        const cacheIssuer = `https://login.microsoftonline.com/${cacheTenantId}/v2.0`;
+        const token = await createToken({ iss: cacheIssuer, tid: cacheTenantId }, privateKey, keyId);
+        await assert.rejects(
+            verifyMicrosoftIdToken(token, { tenantId: cacheTenantId, clientId }),
+            { name: "Error" },
+        );
     });
 
     it("returns generic errors for JWKS outages and malformed request bodies", async () => {

@@ -48,7 +48,12 @@ after(async () => prisma.$disconnect());
 const cookieFor = (token: string) => `session_route_test=${token}`;
 const claims = (token: string) => jwt.verify(token, process.env.JWT_SECRET!) as jwt.JwtPayload;
 const sign = (payload: jwt.JwtPayload) => jwt.sign(payload, process.env.JWT_SECRET!);
-const signMicrosoftToken = (payload: Record<string, unknown>) => new SignJWT(payload)
+const signMicrosoftToken = (payload: Record<string, unknown>) => new SignJWT({
+  tid: microsoftTenantId,
+  oid: "session-route-subject",
+  sub: "session-route-subject",
+  ...payload,
+})
   .setProtectedHeader({ alg: "RS256" })
   .setIssuer(`https://login.microsoftonline.com/${microsoftTenantId}/v2.0`)
   .setAudience(microsoftClientId)
@@ -200,7 +205,8 @@ describe("backend session identity", () => {
   it("returns one token-free shape for local and SSO logins", async () => {
     const tokens = [
       [createLocalToken(account).token, "local"],
-      [createToken("D5001", "BN1", "Staff", account.email, ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id).token, "sso"],
+      [createToken("D5001", "BN1", "Staff", account.email, ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id,
+        0, false, microsoftTenantId, "session-route-subject").token, "sso"],
     ];
     for (const [token, authMethod] of tokens) {
       const response = await request(app).get("/auth/session").set("Cookie", cookieFor(token!));
@@ -260,7 +266,8 @@ describe("backend session identity", () => {
   it("keeps email equality checks for local and unbound SSO sessions", async () => {
     const local = claims(createLocalToken(account).token);
     const unboundSso = claims(createToken("D5001", "BN1", "Staff", "other@example.com",
-      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer").token);
+      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", undefined,
+      0, false, microsoftTenantId, "session-route-subject").token);
     for (const payload of [{ ...local, email: "other@example.com" }, unboundSso]) {
       const cookie = cookieFor(sign(payload));
       assert.equal((await request(app).get("/auth/session").set("Cookie", cookie)).status, 401);
@@ -272,7 +279,8 @@ describe("backend session identity", () => {
 
   it("still rejects changed identity, membership, revoked credentials and deleted users for SSO aliases", async () => {
     const cookie = cookieFor(createToken("D5001", "BN1", "Staff", "staff-principal@example.com",
-      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", account.id).token);
+      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", account.id,
+      0, false, microsoftTenantId, "session-route-subject").token);
     for (const changed of [
       { ...account, lecturer_code: "D5002" },
       { ...account, role: "Lecturer" },
@@ -322,6 +330,11 @@ describe("backend session identity", () => {
       "upstream-secret",
       "",
       "Student",
+      undefined,
+      0,
+      false,
+      microsoftTenantId,
+      "session-route-subject",
     ).token;
     assert.equal((await request(app).get("/auth/session").set("Cookie", cookieFor(legacyToken))).status, 401);
   });
@@ -351,10 +364,13 @@ describe("backend session identity", () => {
       const payload = claims(createLocalToken(account).token);
       delete payload.microsoftToken;
       if (authMethod === "local") delete payload.authMethod;
-      else payload.authMethod = "sso";
+      else {
+        payload.authMethod = "sso";
+        delete payload.ssoVerificationVersion;
+      }
       const response = await request(app).get("/auth/session").set("Cookie", cookieFor(sign(payload)));
-      assert.equal(response.status, 200);
-      assert.equal(response.body.data.authMethod, authMethod);
+      assert.equal(response.status, authMethod === "local" ? 200 : 401);
+      if (authMethod === "local") assert.equal(response.body.data.authMethod, authMethod);
     }
   });
 
@@ -368,17 +384,20 @@ describe("backend session identity", () => {
 
   it("switches restored SSO sessions using only their cookie and preserves their method and expiry", async () => {
     const payload = claims(createToken("D5001", "BN1", "Staff", account.email,
-      ["Admin", "Lecturer"], "", "", "Lecturer", account.id).token);
+      ["Admin", "Lecturer"], "", "", "Lecturer", account.id,
+      0, false, microsoftTenantId, "session-route-subject").token);
     delete payload.microsoftToken;
     for (const legacy of [false, true]) {
       if (legacy) {
         delete payload.authMethod;
         delete payload.userId;
+        delete payload.ssoVerificationVersion;
         payload.microsoftToken = "legacy-upstream-secret";
       }
       const switched = await request(app).post("/auth/session/role")
         .set("Cookie", cookieFor(sign(payload))).send({ role: "Admin" });
-      assert.equal(switched.status, 200);
+      assert.equal(switched.status, legacy ? 401 : 200);
+      if (legacy) continue;
       assert.deepEqual(switched.body.data.session, {
         nim: "D5001", name: "STAFF", email: account.email,
         activeRole: "Admin", roles: ["Admin", "Lecturer"], authMethod: "sso",

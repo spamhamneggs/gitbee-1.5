@@ -251,11 +251,15 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 );
             }
 
-            const { email, name } = verifiedToken;
+            const { email, name, tenantId: microsoftTenantId, subject: microsoftSubject } = verifiedToken;
             if (!name?.trim()) {
                 return sendErrorResponse(res, "Invalid Microsoft ID token", 401);
             }
-            const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(email);
+            const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(
+                email,
+                microsoftTenantId,
+                microsoftSubject,
+            );
 
             let activeRole: string | undefined;
             if (valid.data.role) {
@@ -281,6 +285,8 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 user?.id,
                 user?.credential_version ?? 0,
                 user === null,
+                microsoftTenantId,
+                microsoftSubject,
             );
 
             if (!process.env.COOKIE_NAME) {

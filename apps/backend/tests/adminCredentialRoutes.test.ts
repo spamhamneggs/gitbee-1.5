@@ -57,7 +57,8 @@ const victimAdmin = {
 const adminToken = createLocalToken(adminAccount).token;
 const microsoftAdminToken = createToken(
   "D5000", "B5000", "Admin", "admin@example.com", ["Admin", "Lecturer"], "microsoft-token",
-  "", "Admin", adminAccount.id, adminAccount.credential_version
+  "", "Admin", adminAccount.id, adminAccount.credential_version, false,
+  "11111111-2222-4333-8444-555555555555", "test-microsoft-subject"
 ).token;
 const lecturerToken = createLocalToken(lecturerAccount).token;
 const victimToken = createLocalToken(victimAdmin).token;
