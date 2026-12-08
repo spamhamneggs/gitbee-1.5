@@ -1,7 +1,18 @@
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { ServiceError } from "../../utils/response/response.js";
-import StudentService, { idKey, type ClassRef } from "../student/studentService.js";
+import StudentService, { findRepeatedIds, idKey, type ClassRef } from "../student/studentService.js";
+// Attempts at the allocate-and-insert transaction before giving up with 409.
+const CREATE_GROUP_ATTEMPTS = 5;
+/** Next group number in a class: one past the highest number used by a waiting group or a submitted project. */
+export function nextGroupNumber(temporaryMax: number | null, projectMax: number | null) {
+    return Math.max(temporaryMax ?? 0, projectMax ?? 0) + 1;
+}
+// P2034: a serializable transaction deadlocked or hit a write conflict.
+// P2002: temporary_group_student_key rejected a member another request saved first.
+// Both mean a concurrent group creation won; a fresh attempt sees its rows.
+const isLostRace = (error: unknown) =>
+    error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2002");
 
 /** Rows of a class's temporary groups, bucketed by group number in ascending order. */
 export function groupByNumber<T extends { group: number }>(rows: T[]) {
@@ -22,11 +33,15 @@ export function groupByNumber<T extends { group: number }>(rows: T[]) {
 
 export default class GroupService {
     /**
-     * Reserves the next free group number in a class for the given students.
-     * Every member must be on the class roster and in no other group or project
-     * for this class.
+     * Reserves the next group number in a class (see nextGroupNumber) for the
+     * given students. Every member must be listed once, be on the class roster
+     * and be in no other group or project for this class.
      */
     static async createGroup(classRef: ClassRef, requestedIds: string[]) {
+        const repeated = findRepeatedIds(requestedIds);
+        if (repeated.length > 0) {
+            throw new ServiceError(`Listed more than once: ${repeated.join(", ")}`);
+        }
         // Check the members against the class roster and read their names
         // before taking the serializable locks below (and their retries).
         const { members, notEnrolled } = await StudentService.resolveClassMembers(classRef, requestedIds);
@@ -43,7 +58,7 @@ export default class GroupService {
             class: classRef.class
         };
 
-        for (let attempt = 0; ; attempt++) {
+        for (let attempt = 1; ; attempt++) {
             try {
                 const insertedGroups = await prisma.$transaction(async (tx) => {
                     const [existingMember, existingProject] = await Promise.all([
@@ -61,13 +76,14 @@ export default class GroupService {
                     ]);
                     if (existingMember || existingProject) return null;
 
-                    const [temporaryGroups, projectGroups] = await Promise.all([
-                        tx.temporaryGroup.findMany({ where: whereCondition, select: { group: true } }),
-                        tx.projectDetail.findMany({ where: whereCondition, select: { group: true } })
+                    // Serializable makes these reads share-lock the class's
+                    // range, so two requests can't both take the same number:
+                    // one of them deadlocks (P2034) and retries.
+                    const [temporaryMax, projectMax] = await Promise.all([
+                        tx.temporaryGroup.aggregate({ where: whereCondition, _max: { group: true } }),
+                        tx.projectDetail.aggregate({ where: whereCondition, _max: { group: true } })
                     ]);
-                    const usedNumbers = new Set([...temporaryGroups, ...projectGroups].map((row) => row.group));
-                    let group = 1;
-                    while (usedNumbers.has(group)) group++;
+                    const group = nextGroupNumber(temporaryMax._max.group, projectMax._max.group);
 
                     return Promise.all(members.map((member) => tx.temporaryGroup.create({
                         data: { ...whereCondition, group, ...member }
@@ -79,9 +95,10 @@ export default class GroupService {
                 }
                 return insertedGroups;
             } catch (error) {
-                // Serializable allocations can deadlock; retry from a fresh snapshot.
-                if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
-                    if (attempt < 4) continue;
+                // Retry from a fresh snapshot: if a member was taken, the
+                // membership check above now rejects the request with 400.
+                if (isLostRace(error)) {
+                    if (attempt < CREATE_GROUP_ATTEMPTS) continue;
                     throw new ServiceError("Another group is being created. Please try again.", 409);
                 }
                 throw error;

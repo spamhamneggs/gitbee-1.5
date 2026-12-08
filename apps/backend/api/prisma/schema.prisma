@@ -193,6 +193,9 @@ model TemporaryGroup {
   student_name          String          @db.VarChar(200)
   student_binusian_id   String          @db.VarChar(150)
 
+  // A student waits in at most one group per class. Group creation treats a
+  // P2002 on this key as a lost race and retries (AR-06).
+  @@unique([semester_id, course_id, class, student_id], name: "temporary_group_student_key", map: "temporary_group_student_key")
   @@map("temporary_group")
 }
 

@@ -102,9 +102,15 @@ describe("group members and names from the local database", {
     assert.equal((await savedMembers([nim("F"), nim("E"), nim("Z")])).length, 0);
   });
 
-  it("ignores blank member slots and repeated IDs, and saves the ID as first requested", async () => {
+  it("rejects a member listed twice, ignoring case and spaces, and saves nothing", async () => {
+    const response = await createGroup([nim("G").toUpperCase(), nim("F"), ` ${nim("G")} `]);
+    assert.equal(response.status, 400);
+    assert.equal(response.body.errors, `Listed more than once: ${nim("G").toUpperCase()}`);
+    assert.equal((await savedMembers([nim("G"), nim("F")])).length, 0);
+  });
+  it("ignores blank member slots and saves the ID as requested", async () => {
     const requested = nim("G").toUpperCase();
-    const response = await createGroup([requested, "", "  ", nim("G")]);
+    const response = await createGroup([requested, "", "  "]);
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const rows = await savedMembers([nim("G")]);
     assert.deepEqual(rows.map((row) => [row.student_id, row.student_name]), [[requested, "Gita Roster"]]);
