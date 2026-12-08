@@ -9,7 +9,6 @@ import { FaCode } from "react-icons/fa";
 import ProjectDetailComponent from "@/app/components/explore/ProjectDetailComponent";
 import ExploreComponent from "@/app/components/explore/ExploreComponent";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import {
   getAllCategory,
   getAllMajor,
@@ -55,7 +54,7 @@ const Page = () => {
     fetchData();
   }, [toast]);
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
+
   useEffect(() => {
     const fetchProjectData = async () => {
       const resultProject = await getAllProjects(
@@ -78,7 +77,7 @@ const Page = () => {
     selectedTechnologyFilter,
     toast,
   ]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
+
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -128,7 +127,6 @@ const Page = () => {
 
   return (
     <motion.div className="relative min-h-screen w-full max-w-full overflow-x-clip flex flex-col pt-28 xl:px-16 bg-gray-50">
-      <Toaster />
       <div
         className={`bg-gray-50 fixed top-0 ${
           expand ? "h-[21rem] sm:h-60 lg:h-[12.25rem]" : "h-[7rem]"

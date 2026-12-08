@@ -1,181 +1,118 @@
 "use client";
-import React, { useEffect, useRef, useState } from "react";
-import { motion, useScroll } from "framer-motion";
-import DDMenu from "@/app/components/DDMenu";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { BsCalendar4Range } from "react-icons/bs";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
-import Card from "@/app/components/Card";
-import Link from "next/link";
-import {
-  getAllSemester,
-  getCurrentSemester,
-  getTranscationByStudent,
-} from "./action";
-import Loading from "@/app/components/Loading";
 import { useAuth } from "@/app/context/AuthContext";
+import { getAllSemester, getCurrentSemester, getTranscationByStudent } from "./action";
 
 const Page = () => {
   const { session } = useAuth();
-  const { scrollYProgress } = useScroll();
-  const prevScrollYRef = useRef(0);
-  const [expand, setExpand] = useState(true);
-  const [listSemester, setListSemester] = useState<any>([]);
-  const [currentSemester, setCurrentSemester] = useState<any>();
-  const [transactions, setTransactions] = useState<any>([]);
-  const [loading, setLoading] = useState(false);
+  const [listSemester, setListSemester] = useState<any>({ data: [] });
+  const [currentSemester, setCurrentSemester] = useState<any>(null);
+  const [semesterLoading, setSemesterLoading] = useState(true);
+  const [semesterError, setSemesterError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [courses, setCourses] = useState<{ key: string; items: any[]; error?: string } | null>(null);
+  const semesterId = currentSemester?.data?.SemesterId as string | undefined;
+  const studentId = session?.nim;
+  const key = `${studentId ?? ""}:${semesterId ?? ""}`;
+  const currentCourses = courses?.key === key ? courses : null;
+
 
   useEffect(() => {
-    const handleScroll = (currentScrollY: number) => {
-      if (currentScrollY < 0.1) setExpand(true);
-      else if (currentScrollY > prevScrollYRef.current) setExpand(false);
-      else if (currentScrollY < prevScrollYRef.current) setExpand(true);
-
-      if (
-        currentScrollY - prevScrollYRef.current > 0.15 ||
-        currentScrollY - prevScrollYRef.current < -0.15
-      ) {
-        prevScrollYRef.current = currentScrollY;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const [semesters, active] = await Promise.all([
+          getAllSemester(controller.signal), getCurrentSemester(controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+        if (!semesters.success || !active.success) {
+          setSemesterError("Could not load semesters. Please try again.");
+          return;
+        }
+        setListSemester(semesters);
+        const selected = active.data ?? semesters.data[0];
+        const id = selected?.SemesterId ?? selected?.SemesterID;
+        setCurrentSemester(id ? { data: { SemesterId: id, Description: selected.Description } } : null);
+      } catch {
+        if (!controller.signal.aborted) setSemesterError("Could not load semesters. Please try again.");
+      } finally {
+        if (!controller.signal.aborted) setSemesterLoading(false);
       }
     };
+    void load();
+    return () => controller.abort();
+  }, [revision]);
 
-    const mediaQuery = window.matchMedia("(max-width: 1535px)");
 
-    const scrollListener = () => {
-      if (!mediaQuery.matches) {
-        scrollYProgress.onChange(handleScroll);
-      }
-    };
-
-    scrollListener();
-
-    const resizeListener = () => {
-      scrollListener();
-    };
-    window.addEventListener("resize", resizeListener);
-
-    return () => {
-      window.removeEventListener("resize", resizeListener);
-      scrollYProgress.clearListeners();
-    };
-  }, [scrollYProgress]);
-
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
   useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      const resultListSemester = await getAllSemester();
-      setListSemester(resultListSemester);
+    if (!semesterId || !studentId) return;
+    const controller = new AbortController();
+    getTranscationByStudent(semesterId, studentId, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setCourses(result.success && Array.isArray(result.data)
+          ? { key, items: result.data }
+          : { key, items: [], error: "Could not load your courses. Please try again." });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCourses({ key, items: [], error: "Could not load your courses. Please try again." });
+      });
+    return () => controller.abort();
+  }, [semesterId, studentId, key, revision]);
 
-      const resultCurrentSemester = await getCurrentSemester();
-      setCurrentSemester(resultCurrentSemester);
-      setLoading(false);
-    };
-    fetchData();
-  }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
-
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
-  useEffect(() => {
-    const fetchTransactionData = async () => {
-      setLoading(true);
-      const resultTransactions = await getTranscationByStudent(
-        currentSemester?.data?.SemesterId,
-        session?.nim ? session?.nim : ""
-      );
-      setTransactions(resultTransactions?.data);
-      setLoading(false);
-    };
-    fetchTransactionData();
-  }, [currentSemester, session?.nim]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
-
-
-
-
+  const error = semesterError ?? currentCourses?.error;
+  const loading = semesterLoading || Boolean(semesterId && studentId && !currentCourses);
 
   return (
-    <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-9 xl:px-[6.25rem] ">
-      <div
-        className={`fixed top-0 w-full flex justify-center items-center transition-all ease-in-out duration-300 px-5 sm:px-9 xl:px-24 z-20 ${
-          expand ? "pt-24" : "pt-10"
-        } bg-gray-50`}
-      >
-        <div className="w-full border-b flex justify-between items-center pb-3">
-          <div className={`px-1 ${expand ? "w-1/2" : "w-[calc(50%-5rem)]"}`}>
-            <h1 className="font-montserrat  text-xl sm:text-3xl font-semibold text-primary-binus">
-              My Courses
-            </h1>
-          </div>
-          <div
-            className={`${
-              expand ? "w-0" : "w-40"
-            } transition-all ease-in-out duration-700 bg-transparent h-2 mx-2`}
-          ></div>
-          <div
-            className={` ${
-              expand ? "w-1/2" : "w-[calc(50%-5rem)]"
-            } flex justify-end items-center`}
-          >
-            <DDMenuSemester
-              options={listSemester}
-              filter="Semester"
-              icon={<BsCalendar4Range className="w-3 h-3 sm:w-4 sm:h-4" />}
-              currentSemester={currentSemester}
-              setCurrentSemester={setCurrentSemester}
-            />
-          </div>
+    <div className="mx-auto w-full max-w-7xl px-4 pb-12 pt-24 sm:px-8 sm:pt-28 lg:px-12">
+      <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-6">
+        <h1 className="font-montserrat text-2xl font-semibold text-slate-900 sm:text-3xl">My courses</h1>
+        <DDMenuSemester
+          options={listSemester}
+          filter="Semester"
+          icon={<BsCalendar4Range aria-hidden="true" className="h-4 w-4" />}
+          currentSemester={currentSemester}
+          setCurrentSemester={setCurrentSemester}
+        />
+      </header>
+      {error ? (
+        <div className="rounded-xl border border-red-100 bg-white px-6 py-10 text-center">
+          <p role="alert" className="text-sm text-red-700">{error}</p>
+          <button type="button" className="mt-3 rounded px-3 py-2 text-sm text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus" onClick={() => { setSemesterLoading(true); setSemesterError(null); setCourses(null); setRevision((value) => value + 1); }}>Retry</button>
         </div>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 h-fit pt-44 w-full gap-5">
-        {transactions?.map((transaction: any) => (
-          <Link
-            key={`${transaction?.course_code}-${transaction?.class}`}
-            href={{
-              pathname: `/course`,
-              query: {
-                course_code: transaction?.course_code,
-                course_name: transaction?.course_name,
-                semester_id: currentSemester?.data?.SemesterId,
-                class_id: transaction?.class,
-              },
-            }}
-            className="h-fit bg-white shadow-md hover:shadow-xl rounded-md p-5 cursor-pointer"
-          >
-            <div className="flex justify-between w-full">
-              <div className="flex flex-col w-9/12">
-                <h3 className="text-sm truncate text-primary-orange">
-                  {transaction?.course_code}
-                </h3>
-                <h1 className="text-xl font-semibold truncate">
-                  {transaction?.course_name}
-                </h1>
+      ) : loading ? (
+        <p role="status" className="py-12 text-center text-sm text-slate-500">Loading your courses...</p>
+      ) : currentCourses?.items.length ? (
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {currentCourses.items.map((course: any) => (
+            <Link
+              key={`${course.course_code}-${course.class}`}
+              href={{ pathname: "/course", query: {
+                course_code: course.course_code, course_name: course.course_name ?? course.course_code,
+                semester_id: semesterId, class_id: course.class,
+              } }}
+              className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-primary-binus focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm text-slate-500">{course.course_code}</p>
+                <span className="shrink-0 rounded-md bg-secondary-binus/50 px-2 py-1 text-xs text-primary-binus">{course.class}</span>
               </div>
-              <h1 className="text-lg font-semibold truncate max-w-2/12 w-auto min-w-14 text-center bg-secondary-binus rounded-lg h-fit px-2">
-                {transaction?.class}
-              </h1>
-            </div>
-            <div className="text-primary-binus text-sm my-3">
-              Location:{" "}
-              <span className="relative after:absolute after:w-full after:h-px after:bg-primary-orange after:bottom-0 after:left-0">
-                {transaction?.location}
-              </span>
-            </div>
-            <div className="flex justify-start items-start">
-              <span className="text-md">Lecturer:</span>{" "}
-              <span className="text-sm bg-secondary-binus text-primary-binus rounded-md px-1 mx-0.5">
-                {transaction?.lecturer_code}
-              </span>
-              <span className="truncate w-auto">
-                - {transaction?.lecturer_name}
-              </span>
-            </div>
-          </Link>
-        ))} 
-      </div>
-
-      {loading && <Loading />}
-    </motion.div>
+              <h2 className="mt-3 break-words text-lg font-semibold text-slate-900">{course.course_name ?? course.course_code}</h2>
+              <p className="mt-5 text-sm text-slate-600">{course.lecturer_name ?? "Lecturer not assigned"}</p>
+              {course.location && <p className="mt-1 text-xs text-slate-500">{course.location}</p>}
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+          <h2 className="font-medium text-slate-900">{semesterId ? "No courses in this semester" : "No semesters available yet"}</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{semesterId ? "Choose another semester, or contact your administrator if a course is missing." : "Your courses will appear when your class roster is available."}</p>
+        </div>
+      )}
+    </div>
   );
 };
-
 export default Page;

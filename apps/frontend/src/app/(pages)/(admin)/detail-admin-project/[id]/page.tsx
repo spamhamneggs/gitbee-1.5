@@ -24,8 +24,12 @@ import Image from "next/image";
 import { SiGithub } from "react-icons/si";
 import { IoIosArrowRoundBack, IoIosVideocam } from "react-icons/io";
 import Loading from "@/app/components/Loading";
+import { useParams } from "next/navigation";
 
-const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
+const Page = () => {
+  const { id } = useParams<{ id: string }>();
+  const projectRequestRef = useRef(0);
+  const [error, setError] = useState<string | null>(null);
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
@@ -33,7 +37,9 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
   const [categories, setCategories] = useState<{ id: number; name: string }[]>(
     []
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [updatingVisibility, setUpdatingVisibility] = useState(false);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [toggleStatus, setToggleStatus] = useState(-1);
   const [search, setSearch] = useState("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
@@ -48,7 +54,7 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
     visible: { opacity: 1, transition: { duration: 1 } },
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultCategory = await getAllCategory();
@@ -62,15 +68,29 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const fetchProjectData = useCallback(async () => {
+    const requestId = ++projectRequestRef.current;
     setLoading(true);
-    const resultProject = await getProjectDetail(id);
-    if (resultProject?.success) setProject(resultProject.data[0]);
-    setToggleStatus(resultProject?.data[0]?.is_disable);
-    setLoading(false);
-  }, [id]);
+    setError(null);
+    try {
+      const result = await getProjectDetail(id);
+      if (requestId !== projectRequestRef.current) return;
+      const saved = result?.success && Array.isArray(result.data) ? result.data[0] : null;
+      if (!saved || typeof saved !== "object" || !saved.projectDetail) {
+        setProject(undefined);
+        setError("Project not found or could not be loaded. Please try again.");
+        return;
+      }
+      setProject(saved);
+      setToggleStatus(saved.is_disable);
+    } catch {
+      if (requestId === projectRequestRef.current) setError("Could not load this project. Please try again.");
+    } finally {
+      if (requestId === projectRequestRef.current) setLoading(false);
+    }
+  }, [id, setLoading, setError, setProject, setToggleStatus]);
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -108,7 +128,8 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
   }, [scrollYProgress]);
 
   useEffect(() => {
-    fetchProjectData();
+    void fetchProjectData();
+    return () => { projectRequestRef.current += 1; };
   }, [fetchProjectData]);
 
 
@@ -121,9 +142,22 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
   };
 
   const handleToggleIsDisabled = async () => {
-    const resultToggleIsDisable = await toggleIsDisable(id);
-    if (resultToggleIsDisable?.success) fetchProjectData();
+    if (loading || updatingVisibility) return;
+    setUpdatingVisibility(true);
+    setVisibilityError(null);
+    try {
+      const result = await toggleIsDisable(id);
+      if (result?.success) await fetchProjectData();
+      else setVisibilityError("Project visibility could not be updated. Please try again.");
+    } catch {
+      setVisibilityError("Project visibility could not be updated. Please try again.");
+    } finally {
+      setUpdatingVisibility(false);
+    }
   };
+
+  if (error) return <div className="px-6 pb-12 pt-28 text-center"><p role="alert">{error}</p><button type="button" className="mt-4 text-primary-binus underline" onClick={fetchProjectData}>Retry</button><Link href="/dashboard-admin" className="ml-4 text-primary-binus underline">Back to dashboard</Link></div>;
+  if (loading && !project) return <p role="status" className="p-6 pt-28 text-center">Loading project...</p>;
 
   return (
     <motion.div className="relative min-h-screen flex flex-col pt-28 2xl:px-16 bg-gray-50">
@@ -242,18 +276,18 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
                   )}
               </div>
               <div className="px-2 md:w-1/3">
-                <Image
+                {project?.projectDetail?.thumbnail?.trim() && <Image
                   src={project?.projectDetail?.thumbnail}
                   width={800}
                   height={500}
                   alt="Project thumbnail"
                   unoptimized
                   className="w-full h-auto rounded-md border object-cover"
-                />
+                />}
               </div>
             </div>
             <div className="w-full h-96 my-3 flex overflow-auto gap-3">
-              {project?.galleries?.map((file: any) => (
+              {project?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((file: any) => (
                 <Image
                   key={file?.image}
                   src={file?.image}
@@ -265,41 +299,39 @@ const Page: React.FC<{ params: { id: string } }> = ({ params: { id } }) => {
                 />
               ))}
             </div>
-            <iframe
-              src={project?.projectDetail?.documentation}
-              className="w-full h-96"
-            />
+            {project?.projectDetail?.documentation?.trim() && <iframe title="Project documentation" src={project.projectDetail.documentation} className="w-full h-96" />}
           </div>
+          {visibilityError && <p role="alert" className="mt-4 text-sm text-red-700">{visibilityError}</p>}
           <div className="w-full h-auto flex justify-end items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">
-              <div
+              <button type="button" aria-pressed={toggleStatus === 0} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
                 onClick={() => {
                   if (toggleStatus === 1) {
                     handleToggleIsDisabled();
                   }
                 }}
-                className={`px-5 py-1 ${
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 0
                     ? "bg-green-500 text-white"
                     : "bg-gray-100 text-green-500"
                 } cursor-pointer rounded-sm sm:text-lg`}
               >
                 Show Project
-              </div>
-              <div
+              </button>
+              <button type="button" aria-pressed={toggleStatus === 1} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
                 onClick={() => {
                   if (toggleStatus === 0) {
                     handleToggleIsDisabled();
                   }
                 }}
-                className={`px-5 py-1 ${
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 1
                     ? "bg-red-500 text-white"
                     : "bg-gray-100 text-red-500"
                 } cursor-pointer rounded-sm sm:text-lg`}
               >
                 Hide Project
-              </div>
+              </button>
             </div>
           </div>
         </motion.div>

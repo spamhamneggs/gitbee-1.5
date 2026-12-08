@@ -215,7 +215,7 @@ describe("semester lookups", () => {
         assert.equal(hits[LIST], 4, "fill, 503 and retry, the recovery; then cached");
     });
 
-    it("pass on what Bluejack answers after the hour, and not bring the old answer back later", async (t) => {
+    it("reject unusable Bluejack answers after the hour without bringing the old answer back later", async (t) => {
         t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
         for (const [path, answer] of [
             ["/api/semester/current", '{"message":"no active semester"}'],
@@ -229,8 +229,9 @@ describe("semester lookups", () => {
             // Between semesters, say: Bluejack answered, so the old answer doesn't replace it.
             rawAnswer = { status: 200, body: answer };
             const answered = await request(app).get(path);
-            assert.equal(answered.status, 200, path);
-            assert.deepEqual(answered.body.data, JSON.parse(answer), path);
+            assert.equal(answered.status, 400, path);
+            assert.equal(answered.body.status, false, path);
+            assert.equal(answered.body.data, null, path);
 
             // Bluejack has moved on from the old answer, so an outage doesn't bring it back.
             rawAnswer = null;
@@ -241,7 +242,7 @@ describe("semester lookups", () => {
         }
     });
 
-    it("pass odd answers on as before, without caching them", async () => {
+    it("reject odd answers without caching them", async () => {
         for (const answer of [
             { status: 200, body: "<html>Please sign in to the proxy</html>", type: "text/html" },
             { status: 200, body: "[]" },
@@ -260,7 +261,8 @@ describe("semester lookups", () => {
             const first = await request(app).get("/api/semester/all");
             await request(app).get("/api/semester/all");
 
-            assert.equal(first.status, 200, answer.body);
+            assert.equal(first.status, 400, answer.body);
+            assert.equal(first.body.status, false, answer.body);
             assert.equal(hits[LIST], 2, `not cached: ${answer.body}`);
         }
     });
@@ -274,13 +276,16 @@ describe("semester lookups", () => {
             ['{"SemesterId":"SEM-2610"}', false],
             ['{"message":"no active semester"}', false],
             ["[]", false],
+            ["null", false],
         ] as const) {
             SemesterService.clearCache();
             hits = {};
             rawAnswer = { status: 200, body };
-            await request(app).get("/api/semester/current");
+            const first = await request(app).get("/api/semester/current");
             await request(app).get("/api/semester/current");
 
+            assert.equal(first.status, cached ? 200 : 400, body);
+            assert.equal(first.body.status, cached, body);
             assert.equal(hits[ACTIVE], cached ? 1 : 2, body);
         }
     });

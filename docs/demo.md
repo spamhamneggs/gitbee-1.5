@@ -24,7 +24,7 @@ Open **http://localhost:8000/demo-login** and sign in:
 | HoP | hop@example.test | GitbeeDummy#2026 |
 | Student | student@example.test | GitbeeDummy#2026 |
 
-The data workspace requires Admin membership. The other accounts demonstrate local role sign-in, but the role dashboards show empty data without the external BLUEJACK semester service. The launcher does not mock that service. Seeded projects are visible in Explore and the database workspace. All names, addresses, projects, and IDs are synthetic. The email domain `example.test` does not send email.
+The data workspace requires Admin membership. When BLUEJACK_API is unset, semester choices come from the saved local class and student roster records, sorted by natural identifier order with the last ID selected by default. This fallback does not identify the newest term or the most recently saved records: roster records contain only semester IDs, so local labels use `Semester <id>`. Choose the desired semester explicitly when IDs are GUIDs or mix different formats. A configured BLUEJACK service continues to supply semester metadata; failures are reported rather than silently replaced with local data. Seeded projects are visible in Explore and the database workspace. All names, addresses, projects, and IDs are synthetic. The email domain `example.test` does not send email.
 
 Demo tools are disabled by default. The launcher alone sets `DEMO_TOOLS=true` for `/api/user/admin/data-tools` and `NEXT_PUBLIC_DEMO=true` for `/demo-login` and `/data-demo`. Normal starts and production builds without these flags return 404 for the demo tools; Manage Users and the account APIs remain available. `NEXT_PUBLIC_DEMO` is fixed at frontend build time, so changing it at deployment does not enable an already-built image.
 
@@ -80,7 +80,7 @@ lecturer_code,name,email,binusian_id,role,major_codes,password
 - Preview validates row structure and field values. Import revalidates the file, rejects unsupported HoP rows, checks duplicates against the actual database collation, hashes passwords, and inserts valid accounts.
 - The report separates created, skipped, and failed rows. Imports are partial: valid, nonduplicate rows are inserted even when other rows fail.
 - Staff roles supported by this import are Lecturer, Admin, and SCC. HoP accounts are seeded with a `hop_major` relation for the demo, but bulk HoP import remains unsupported because the schema has no major-code lookup.
-- `major_code` / `major_codes` are stored in nullable text columns on `user`. They preserve the imported source values without creating major assignments. Account import does not create class roster entries or projects.
+- `major_code` / `major_codes` are stored in nullable text columns on `user`. They preserve the imported source values without creating major assignments. Account import does not create class roster entries or projects. Students choose from the configured project majors when uploading; imported source codes do not automatically select a project major.
 - The existing legacy Excel endpoints remain unchanged. This workspace uses the new protected `/api/user/admin/data-tools` endpoints for both formats.
 
 ## JSON API contract and code map

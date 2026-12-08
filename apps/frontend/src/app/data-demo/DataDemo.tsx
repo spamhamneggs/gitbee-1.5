@@ -65,7 +65,7 @@ export default function DataDemo() {
   }, [selected, page, revision, rowKey]);
 
   return (
-    <main className={styles.root}>
+    <div className={styles.root}>
       <div className={styles.topline}>
         <span className={styles.eyebrow}>GITBEE / DATA WORKSPACE</span>
         <Link href="/dashboard-admin">Back to dashboard ↗</Link>
@@ -278,6 +278,6 @@ export default function DataDemo() {
         <span>GitBee data workspace</span>
         <span>CSV / XLSX → validation → account import → MySQL</span>
       </footer>
-    </main>
+    </div>
   );
 }

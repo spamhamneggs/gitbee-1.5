@@ -34,6 +34,7 @@ const Page = () => {
   const pageSize = 20;
   const importCsvRef = useRef<HTMLButtonElement>(null);
   const [openImportCsv, setOpenImportCsv] = useState(false);
+  const updateUserRef = useRef<HTMLButtonElement | null>(null);
   const [openPopUpUsers, setOpenPopUpUsers] = useState(false);
   const [selectedUserToUpdate, setSelectedUserToUpdate] = useState<Account>();
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
@@ -137,19 +138,21 @@ const Page = () => {
   }, [fetchData, revision]);
 
   return (
-    <motion.div className="relative min-h-screen flex flex-col pt-20 sm:pt-28 2xl:px-16 pb-10 bg-gray-50">
-      <Link
-        href="/data-demo"
-        className="mx-5 sm:mx-9 mb-5 text-sm text-primary-binus underline w-fit"
-      >
-        Import CSV / Excel & browse database →
-      </Link>
+    <motion.div className="relative flex flex-col pt-24 sm:pt-28 2xl:px-16 pb-10 bg-gray-50">
+      <div className="mx-5 mb-6 flex flex-wrap items-center justify-between gap-3 sm:mx-9">
+        <h1 className="font-montserrat text-2xl font-semibold text-slate-900">Manage accounts</h1>
+        {process.env.NEXT_PUBLIC_DEMO === "true" && (
+          <Link href="/data-demo" className="rounded text-sm text-primary-binus underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">
+            Open data workspace
+          </Link>
+        )}
+      </div>
       <div
         className={`sticky ${
           expand ? "top-20 sm:top-28" : "top-7"
-        } z-10 w-full flex flex-wrap lg:flex-nowrap justify-between items-center gap-3 md:gap-5 px-5 sm:px-9 h-full lg:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-7`}
+        } z-10 grid w-full items-start gap-3 bg-gray-50 px-5 pb-5 sm:px-9 lg:grid-cols-[minmax(14rem,1fr)_auto_auto]`}
       >
-        <div className="relative w-full flex justify-start items-center h-full">
+        <div className="relative flex min-h-11 w-full min-w-0 items-center">
           <CiSearch
             className="absolute ml-3 w-5 h-5 sm:w-7 sm:h-7 pr-2 border-r"
             fill="#6B7280"
@@ -164,17 +167,15 @@ const Page = () => {
               setSearch(e.target.value);
               setPage(1);
             }}
-            className={`border ${
-              expand ? "w-full" : "w-[35.5rem]"
-            } h-full p-2 sm:p-3 px-12 sm:px-12 rounded-md text-sm sm:text-base`}
+            className="min-h-11 w-full rounded-lg border border-slate-200 bg-white py-2 pl-12 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
           />
         </div>
-        <div className="relative min-w-0 w-full sm:w-auto flex flex-wrap justify-start items-center h-full bg-white border rounded-md py-2 px-2 gap-2">
+        <div role="group" aria-label="Account roles" className="flex min-h-11 min-w-0 flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
           {[...staffRoles, "Students", "All staff"].map((label, index) => (
             <button
               key={label}
               aria-pressed={selectedRole === index}
-              className={`whitespace-nowrap text-xs sm:text-base py-1 px-2 rounded-sm ${selectedRole === index ? "bg-primary-binus text-white" : "text-primary-binus hover:bg-gray-50"}`}
+              className={`min-h-9 whitespace-nowrap rounded-md px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus sm:text-sm ${selectedRole === index ? "bg-primary-binus text-white" : "text-primary-binus hover:bg-gray-50"}`}
               onClick={() => {
                 setSelectedRole(index);
                 setPage(1);
@@ -184,10 +185,10 @@ const Page = () => {
             </button>
           ))}
         </div>
-        <div className="relative min-w-fit flex justify-end items-center h-full bg-white border rounded-md py-2 px-2 gap-2">
+        <div className="flex min-w-0 items-start">
           <button
             ref={importCsvRef}
-            className="w-full whitespace-nowrap cursor-pointer text-xs sm:text-base py-1 px-2 md:py-2 md:px-3 relative text-primary-binus rounded-sm"
+            className="min-h-11 whitespace-nowrap rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2"
             onClick={() => setOpenImportCsv(true)}
           >
             Import CSV
@@ -213,7 +214,7 @@ const Page = () => {
           </button>
         </p>
       )}
-      <div className="w-auto bg-white shadow-md rounded-md mx-5 sm:mx-9 ">
+      <div className="w-auto overflow-hidden rounded-xl border border-slate-200 bg-white mx-5 sm:mx-9 ">
         <Table>
           <TableHeader>
             <TableRow>
@@ -264,7 +265,8 @@ const Page = () => {
                   <TableCell className="text-center">
                     <button
                       className="bg-primary-binus px-2 py-1 text-white rounded-md"
-                      onClick={() => {
+                      onClick={(event) => {
+                        updateUserRef.current = event.currentTarget;
                         (setOpenPopUpUsers(true),
                           setSelectedUserToUpdate(user));
                       }}
@@ -317,6 +319,7 @@ const Page = () => {
         <PopUpUsers
           fetchData={fetchData}
           setOpenPopUpUsers={setOpenPopUpUsers}
+          restoreFocusRef={updateUserRef}
           selectedUserToUpdate={selectedUserToUpdate}
         />
       )}
