@@ -55,7 +55,7 @@ before(async () => {
   await prisma.user.createMany({ data: [
     { email: `ayu@${emailDomain}`, name: "Ayu User", role: "Student", user_type: "student", student_id: nim("A"), binusian_id: `BN-${suffix}` },
     { email: `budi@${emailDomain}`, name: "Budi User", role: "Student", user_type: "student", student_id: nim("B"), binusian_id: null },
-    ...["CALLER", "C", "DELETE-A", "DELETE-B"].map((tag) => ({
+    ...["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"].map((tag) => ({
       email: studentEmail(tag),
       name: "Group Test Student",
       role: "Student",
@@ -65,7 +65,7 @@ before(async () => {
       microsoft_subject: `test-microsoft-subject-${tag}`,
     })),
   ] });
-  for (const tag of ["CALLER", "C", "DELETE-A", "DELETE-B"]) {
+  for (const tag of ["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"]) {
     const user = await prisma.user.findUnique({ where: { email: studentEmail(tag) }, select: { id: true, email: true } });
     if (!user) throw new Error(`Failed to seed test student ${tag}`);
     studentUsers.set(tag, user);
@@ -163,7 +163,7 @@ describe("group members and names from the local database", {
     const group = created.body.data[0].group as number;
     const where = { semester_id: semesterId, course_id: courseId, class: className, group };
 
-    const outsider = tokenFor("C");
+    const outsider = tokenFor("OUTSIDER");
     const rejected = await request(app).patch("/api/group/lecturer/remove")
       .set("Authorization", `Bearer ${outsider}`)
       .send({ semester_id: semesterId, course_id: courseId, class: className, group });

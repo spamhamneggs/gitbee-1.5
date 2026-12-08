@@ -266,18 +266,31 @@ describe("project insert concurrency against MySQL", {
   it("keeps member names across a resubmit after the roster is cleared", async () => {
     const group = 2;
     const memberId = `P-${suffix}`;
-    const resubmit = () => submit({ ...payload(), group, student_leader_id: memberId, group_members: [memberId] });
+    const resubmit = () => submit({
+      ...payload(), group, student_leader_id: leaderId, group_members: [leaderId, memberId],
+    });
 
-    await prisma.temporaryGroup.create({
-      data: {
-        semester_id: semesterId,
-        course_id: courseId,
-        class: className,
-        group,
-        student_id: memberId,
-        student_name: "Persisted Student",
-        student_binusian_id: "BN-PERSIST"
-      }
+    await prisma.temporaryGroup.createMany({
+      data: [
+        {
+          semester_id: semesterId,
+          course_id: courseId,
+          class: className,
+          group,
+          student_id: memberId,
+          student_name: "Persisted Student",
+          student_binusian_id: "BN-PERSIST",
+        },
+        {
+          semester_id: semesterId,
+          course_id: courseId,
+          class: className,
+          group,
+          student_id: leaderId,
+          student_name: "Authenticated Leader",
+          student_binusian_id: "BN-LEADER",
+        },
+      ],
     });
 
     const first = await resubmit();

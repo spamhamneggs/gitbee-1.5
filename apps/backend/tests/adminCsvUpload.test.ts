@@ -22,18 +22,26 @@ const sessionUsers = new Map([
   [101, {
     id: 101, email: "test@example.com", role: "Admin", user_type: "staff",
     student_id: null, lecturer_code: "test-user", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [102, {
     id: 102, email: "lecturer@example.com", role: "Lecturer", user_type: "staff",
     student_id: null, lecturer_code: "lecturer-user", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [103, {
     id: 103, email: "student@example.com", role: "Student", user_type: "student",
     student_id: "student-user", lecturer_code: null, credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [104, {
     id: 104, email: "claims@example.com", role: "Admin", user_type: "staff",
     student_id: null, lecturer_code: "claims-admin", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
 ]);
 
@@ -994,6 +1002,8 @@ describe("Admin CSV uploads", () => {
       student_id: null,
       lecturer_code: "lecturer-user",
       credential_version: 0,
+      microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+      microsoft_subject: "test-microsoft-subject",
     });
 
     const response = await request(app)

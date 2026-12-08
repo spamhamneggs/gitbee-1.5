@@ -70,6 +70,8 @@ const sessionAdmin = {
     student_id: null,
     lecturer_code: "D5001",
     credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
 };
 const originalFindUnique = prisma.user.findUnique;
 const sessionToken = createToken(

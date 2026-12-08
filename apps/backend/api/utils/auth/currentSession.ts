@@ -96,11 +96,9 @@ export async function resolveCurrentSession(payload: unknown): Promise<CurrentSe
       payload.microsoftSubject.trim() === "") {
       return { status: "invalid" };
     }
-    if (user.microsoft_tenant_id != null || user.microsoft_subject != null) {
-      if (payload.microsoftTenantId !== user.microsoft_tenant_id ||
-        payload.microsoftSubject !== user.microsoft_subject) {
-        return { status: "invalid" };
-      }
+    if (payload.microsoftTenantId !== user.microsoft_tenant_id ||
+      payload.microsoftSubject !== user.microsoft_subject) {
+      return { status: "invalid" };
     }
   }
   // Only SSO bound to this database ID can keep an upstream email alias.

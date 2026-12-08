@@ -291,6 +291,26 @@ describe("backend session identity", () => {
     }
   });
 
+  it("invalidates an existing SSO cookie when its stored binding is cleared", async () => {
+    const cookie = cookieFor(createToken(
+      "D5001", "BN1", "Staff", "staff-principal@example.com",
+      ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id,
+      0, microsoftTenantId, "session-route-subject",
+    ).token);
+    user = { ...account, microsoft_tenant_id: null, microsoft_subject: null };
+
+    const responses = await Promise.all([
+      request(app).get("/auth/session").set("Cookie", cookie),
+      request(app).get("/protected/auth").set("Cookie", cookie),
+      request(app).get("/protected/role").set("Cookie", cookie),
+      request(app).get("/protected/admin").set("Cookie", cookie),
+      request(app).post("/auth/session/role").set("Cookie", cookie).send({ role: "Lecturer" }),
+      request(app).post("/auth/login-local/role").set("Cookie", cookie).send({ role: "Lecturer" }),
+    ]);
+
+    assert.deepEqual(responses.map(({ status }) => status), [401, 401, 401, 401, 401, 401]);
+  });
+
   it("rejects unbound SSO users and legacy sessions without a user ID", async () => {
     user = null;
 
