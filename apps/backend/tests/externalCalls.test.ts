@@ -1,9 +1,8 @@
-// Bluejack (semesters) and Atlantis (Microsoft sign-in) through the shared
-// client, against a local stand-in server: semester lookups are cached
-// (AR-14) and kept while a refresh runs or fails, failures and unusable
-// answers aren't cached, a passing failure is retried within the call, both
-// Excel upload endpoints pick up a newly added semester and report an outage
-// as one; Microsoft SSO resolves provisioned identities without Atlantis.
+// Bluejack (semesters) through the shared client, against a local stand-in
+// server: lookups are cached (AR-14) and kept while a refresh runs or fails,
+// failures and unusable answers aren't cached, a passing failure is retried
+// within the call, and Excel upload endpoints pick up new semesters and report
+// outages consistently.
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,12 +30,6 @@ let hits: Record<string, number> = {};
 let failNext = 0;
 let delayMs = 0;
 
-const atlantisAccount = (email: string, extra: Record<string, unknown> = {}) => ({
-    Name: "EKA", BinusianID: "BN200000001", KodeDosen: "D5001",
-    email: [{ Email: email, isPrefEmail: "1" }],
-    ...extra,
-});
-
 const upstream = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://stub");
     hits[url.pathname] = (hits[url.pathname] ?? 0) + 1;
@@ -54,33 +47,14 @@ const upstream = http.createServer((req, res) => {
     }
     if (url.pathname === LIST) return reply(200, semesters);
     if (url.pathname === ACTIVE) return reply(200, activeSemester);
-    if (url.pathname === "/atlantis") {
-        const input = url.searchParams.get("input") ?? "";
-        // Staff: Atlantis answers with an empty NIM, a null one, or none at all.
-        if (input === "eka@binus.edu") return reply(200, atlantisAccount(input, { NIM: "" }));
-        if (input === "null.nim@binus.edu") return reply(200, atlantisAccount(input, { NIM: null }));
-        if (input === "no.nim@binus.edu") return reply(200, atlantisAccount(input));
-        if (input === "down@binus.edu") return reply(503, { message: "Atlantis is down" });
-        // 404s that don't come from Atlantis itself: a proxy's page, or nothing at all.
-        if (input === "proxy.404@binus.edu") {
-            res.writeHead(404, { "Content-Type": "text/html" });
-            return res.end("<html><body>404 Not Found</body></html>");
-        }
-        if (input === "empty.404@binus.edu") {
-            res.writeHead(404);
-            return res.end();
-        }
-    }
     return reply(404, { message: "not found" });
 });
 
 await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
 const { port } = upstream.address() as AddressInfo;
 process.env.BLUEJACK_API = `http://127.0.0.1:${port}/bluejack/`;
-process.env.ATLANTIS_API = `http://127.0.0.1:${port}/atlantis`;
 
 const { default: SemesterService, SEMESTER_CACHE_TTL_MS } = await import("../api/services/semester/semesterService.js");
-const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
 const { default: AuthService } = await import("../api/services/auth/authService.js");
 const { default: semesterRoutes } = await import("../api/routes/semester/semesterRoutes.js");
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
@@ -100,7 +74,7 @@ const sessionAdmin = {
 const originalFindUnique = prisma.user.findUnique;
 const sessionToken = createToken(
     "D5001", "BN9001", "External Calls Admin", sessionAdmin.email,
-    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id, 0, false,
+    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id, 0,
     "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
 ).token;
 
@@ -470,63 +444,8 @@ describe("Excel upload endpoints", () => {
     }
 });
 
-describe("Atlantis lookup for Microsoft sign-in", () => {
-    it("returns the account through the shared client", async () => {
-        const result = await AtlantisService.getAtlantisData("eka@binus.edu");
-
-        assert.equal(result.status, true);
-        assert.equal((result.data as { KodeDosen: string }).KodeDosen, "D5001");
-        assert.equal(hits["/atlantis"], 1);
-    });
-
-    it("reports a missing account as a definite miss", async () => {
-        const result = await AtlantisService.getAtlantisData("nobody@binus.edu");
-
-        assert.equal(result.status, false);
-        assert.equal(result.data, null);
-        assert.equal(result.notFound, true);
-        assert.equal(hits["/atlantis"], 1, "a 404 isn't retried");
-    });
-
-    it("doesn't take a 404 from something in front of Atlantis for a miss", async () => {
-        for (const email of ["proxy.404@binus.edu", "empty.404@binus.edu"]) {
-            const result = await AtlantisService.getAtlantisData(email);
-
-            assert.equal(result.status, false, email);
-            assert.equal(result.notFound, false, email);
-        }
-    });
-
-    it("accepts an answer with a missing or null NIM", async () => {
-        for (const [email, nim] of [["no.nim@binus.edu", undefined], ["null.nim@binus.edu", null]] as const) {
-            const result = await AtlantisService.getAtlantisData(email);
-
-            assert.equal(result.status, true, email);
-            assert.equal((result.data as { NIM?: string | null }).NIM, nim, email);
-        }
-    });
-
-    it("reports an outage as a failure, not a miss", async () => {
-        const result = await AtlantisService.getAtlantisData("down@binus.edu");
-
-        assert.equal(result.status, false);
-        assert.equal(result.notFound, false);
-        assert.equal(hits["/atlantis"], 2, "retried once");
-    });
-
-    it("makes no call when ATLANTIS_API isn't set", async (t) => {
-        const configured = process.env.ATLANTIS_API;
-        delete process.env.ATLANTIS_API;
-        t.after(() => { process.env.ATLANTIS_API = configured; });
-
-        const result = await AtlantisService.getAtlantisData("eka@binus.edu");
-
-        assert.equal(result.status, false);
-        assert.equal(result.notFound, false);
-        assert.equal(hits["/atlantis"], undefined);
-    });
-
-    it("refuses an unbound SSO identity without consulting mutable identifiers or Atlantis", async (t) => {
+describe("SSO account resolution", () => {
+    it("refuses an unbound identity without querying mutable identifiers", async (t) => {
         const original = prisma.user.findFirst;
         const originalUnique = prisma.user.findUnique;
         prisma.user.findFirst = (async () => {
@@ -537,16 +456,9 @@ describe("Atlantis lookup for Microsoft sign-in", () => {
             prisma.user.findFirst = original;
             prisma.user.findUnique = originalUnique;
         });
-        let atlantisLookups = 0;
-        t.mock.method(AtlantisService, "getAtlantisData", async () => {
-            atlantisLookups += 1;
-            return { status: true, data: { NIM: "2702000001" } };
-        });
-
         await assert.rejects(
             AuthService.resolveSsoAccount("11111111-2222-4333-8444-555555555555", "test-subject"),
             (error: { status?: number }) => error.status === 403,
         );
-        assert.equal(atlantisLookups, 0);
     });
 });

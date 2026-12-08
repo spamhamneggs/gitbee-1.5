@@ -25,7 +25,6 @@ export const createToken = (
     activeRole?: string,
     userId?: number,
     credentialVersion = 0,
-    unprovisionedStudent = false,
     microsoftTenantId = "",
     microsoftSubject = "",
     ) => {
@@ -41,7 +40,6 @@ export const createToken = (
         activeRole: activeRole,
         authMethod: "sso",
         ...(userId !== undefined ? { userId, credentialVersion } : {}),
-        ...(unprovisionedStudent ? { unprovisionedStudent: true } : {}),
         microsoftToken: microsoftToken,
         ...(microsoftTenantId.trim() && microsoftSubject.trim() ? {
             ssoVerificationVersion: 3,
@@ -147,7 +145,6 @@ export interface AuthClaims extends jwt.JwtPayload {
     userId?: number;
     nim?: string;
     authMethod?: "sso" | "local";
-    unprovisionedStudent?: boolean;
 }
 
 export const normalizeRoles = (value: unknown): string[] | null => {

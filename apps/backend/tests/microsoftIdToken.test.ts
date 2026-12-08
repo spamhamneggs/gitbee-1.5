@@ -9,7 +9,6 @@ process.env.DATABASE_URL = "mysql://test:test@127.0.0.1:3306/test";
 process.env.COOKIE_NAME = "gitbee_token";
 
 const { default: AuthService } = await import("../api/services/auth/authService.js");
-const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
 const { prisma } = await import("../api/prisma/client.js");
 const { createMicrosoftLoginHandler } = await import("../api/handlers/auth/authHandler.js");
 const { verifyMicrosoftIdToken } = await import("../api/utils/auth/auth.js");
@@ -420,7 +419,7 @@ describe("Microsoft ID token verification", () => {
         );
     });
 
-    it("rejects identities without a binding without mutable or Atlantis lookups", async (t) => {
+    it("rejects identities without a binding without mutable identity lookups", async (t) => {
         const findUnique = prisma.user.findUnique;
         const findFirst = prisma.user.findFirst;
         let bindingLookups = 0;
@@ -431,9 +430,6 @@ describe("Microsoft ID token verification", () => {
         prisma.user.findFirst = (async () => {
             throw new Error("SSO account resolution must not query mutable identity claims");
         }) as typeof prisma.user.findFirst;
-        const atlantisMethod = t.mock.method(AtlantisService, "getAtlantisData", async () => {
-            throw new Error("Unbound accounts must not trigger Atlantis lookup");
-        });
         t.after(() => {
             prisma.user.findFirst = findFirst;
             prisma.user.findUnique = findUnique;
@@ -455,15 +451,9 @@ describe("Microsoft ID token verification", () => {
             "Microsoft account is not linked to a GitBee account. Please contact an administrator.",
         );
         assert.equal(bindingLookups, 1);
-        assert.equal(atlantisMethod.mock.callCount(), 0);
     });
 
-    it("rejects any unbound student before Atlantis lookup", async (t) => {
-        let atlantisLookups = 0;
-        t.mock.method(AtlantisService, "getAtlantisData", async () => {
-            atlantisLookups += 1;
-            return { status: true, data: { NIM: "2702000001" } };
-        });
+    it("rejects any unbound student", async (t) => {
         const findUnique = prisma.user.findUnique;
         const findFirst = prisma.user.findFirst;
         prisma.user.findUnique = (async () => null) as typeof prisma.user.findUnique;
@@ -496,7 +486,6 @@ describe("Microsoft ID token verification", () => {
             assert.equal(response.status, 403);
             assert.equal(response.headers["set-cookie"], undefined);
         }
-        assert.equal(atlantisLookups, 0);
     });
 
     it("reuses the cached remote JWKS resolver across logins", async (t) => {

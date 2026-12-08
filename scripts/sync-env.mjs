@@ -55,7 +55,6 @@ const backendLines = [
   `MICROSOFT_CLIENT_ID=${microsoftClientId}`,
   `MICROSOFT_ALLOWED_TENANT_IDS=${microsoftAllowedTenantIds}`,
   `BLUEJACK_API=${values.BLUEJACK_API || ""}`,
-  `ATLANTIS_API=${values.ATLANTIS_API || ""}`,
   `EXTERNAL_API_CA_FILE=${values.EXTERNAL_API_CA_FILE || ""}`,
   `SEED_DUMMY_STUDENTS=${values.SEED_DUMMY_STUDENTS || "0"}`,
   `SEED_DUMMY_STAFF=${values.SEED_DUMMY_STAFF || "0"}`,

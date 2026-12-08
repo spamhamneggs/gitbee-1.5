@@ -286,9 +286,8 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 "",
                 "",
                 activeRole,
-                user?.id,
-                user?.credential_version ?? 0,
-                user === null,
+                user.id,
+                user.credential_version,
                 microsoftTenantId,
                 microsoftSubject,
             );

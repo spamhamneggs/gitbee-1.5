@@ -16,20 +16,6 @@ export type CurrentSessionResult =
   | { status: "invalid" }
   | { status: "untracked" };
 
-export function isUnprovisionedSsoStudent(payload: unknown): boolean {
-  return typeof payload === "object" && payload !== null && !Array.isArray(payload) &&
-    !("userId" in payload) &&
-    "authMethod" in payload && payload.authMethod === "sso" &&
-    "ssoVerificationVersion" in payload && payload.ssoVerificationVersion === 3 &&
-    "microsoftTenantId" in payload && typeof payload.microsoftTenantId === "string" &&
-    "microsoftSubject" in payload && typeof payload.microsoftSubject === "string" &&
-    "unprovisionedStudent" in payload && payload.unprovisionedStudent === true &&
-    "nim" in payload && typeof payload.nim === "string" && payload.nim.trim() !== "" &&
-    "role" in payload && Array.isArray(payload.role) &&
-    payload.role.length === 1 && payload.role[0] === "Student" &&
-    (!("activeRole" in payload) || payload.activeRole === undefined || payload.activeRole === "Student");
-}
-
 export async function resolveCurrentSession(payload: unknown): Promise<CurrentSessionResult> {
   if (typeof payload !== "object" || payload === null) {
     return { status: "untracked" };
@@ -41,6 +27,12 @@ export async function resolveCurrentSession(payload: unknown): Promise<CurrentSe
     !Number.isSafeInteger(payload.userId) ||
     payload.userId <= 0
   )) {
+    return { status: "invalid" };
+  }
+  const authMethod = "authMethod" in payload ? payload.authMethod : undefined;
+  const isSso = authMethod === "sso" ||
+    (authMethod === undefined && "microsoftToken" in payload && Boolean(payload.microsoftToken));
+  if (isSso && !hasUserId) {
     return { status: "invalid" };
   }
 
@@ -91,28 +83,23 @@ export async function resolveCurrentSession(payload: unknown): Promise<CurrentSe
 
   const roles = getLocalRoles(user);
   const tokenRoles = "role" in payload ? payload.role : undefined;
-  const authMethod = "authMethod" in payload ? payload.authMethod : undefined;
-  const isSso = authMethod === "sso" ||
-    (authMethod === undefined && "microsoftToken" in payload && Boolean(payload.microsoftToken));
   if (isSso) {
     if (!("ssoVerificationVersion" in payload) ||
       payload.ssoVerificationVersion !== 3) {
       return { status: "invalid" };
     }
-    if (hasUserId) {
-      if (!("microsoftTenantId" in payload) ||
-        !("microsoftSubject" in payload) ||
-        typeof payload.microsoftTenantId !== "string" ||
-        payload.microsoftTenantId.trim() === "" ||
-        typeof payload.microsoftSubject !== "string" ||
-        payload.microsoftSubject.trim() === "") {
+    if (!("microsoftTenantId" in payload) ||
+      !("microsoftSubject" in payload) ||
+      typeof payload.microsoftTenantId !== "string" ||
+      payload.microsoftTenantId.trim() === "" ||
+      typeof payload.microsoftSubject !== "string" ||
+      payload.microsoftSubject.trim() === "") {
+      return { status: "invalid" };
+    }
+    if (user.microsoft_tenant_id != null || user.microsoft_subject != null) {
+      if (payload.microsoftTenantId !== user.microsoft_tenant_id ||
+        payload.microsoftSubject !== user.microsoft_subject) {
         return { status: "invalid" };
-      }
-      if (user.microsoft_tenant_id != null || user.microsoft_subject != null) {
-        if (payload.microsoftTenantId !== user.microsoft_tenant_id ||
-          payload.microsoftSubject !== user.microsoft_subject) {
-          return { status: "invalid" };
-        }
       }
     }
   }

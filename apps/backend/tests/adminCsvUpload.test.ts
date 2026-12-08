@@ -65,7 +65,6 @@ const authToken = createToken(
   "Admin",
   101,
   0,
-  false,
   "11111111-2222-4333-8444-555555555555",
   "test-microsoft-subject"
 ).token;
@@ -80,7 +79,6 @@ const lecturerToken = createToken(
   "Lecturer",
   102,
   0,
-  false,
   "11111111-2222-4333-8444-555555555555",
   "test-microsoft-subject"
 ).token;
@@ -111,7 +109,6 @@ const studentToken = createToken(
   "Student",
   103,
   0,
-  false,
   "11111111-2222-4333-8444-555555555555",
   "test-microsoft-subject"
 ).token;

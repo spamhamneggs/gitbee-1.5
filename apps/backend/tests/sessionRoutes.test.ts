@@ -69,14 +69,9 @@ const assertExpiredCookie = (response: request.Response) => {
 describe("backend session identity", () => {
 
   it("round-trips every issued SSO session across role and user-type variants", async (t) => {
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
     const originalFirst = prisma.user.findFirst;
     prisma.user.findFirst = (async () => user) as typeof originalFirst;
     t.after(() => { prisma.user.findFirst = originalFirst; });
-    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
-      status: true,
-      data: { NIM: "2702000001" },
-    }));
     const microsoft_token = await signMicrosoftToken({ preferred_username: account.email, name: "Staff" });
     for (const [role, user_type, expectedRoles] of [
       ["Lecturer", "lecturer", []], ["Lecturer", "Student", ["Student"]],
@@ -114,20 +109,14 @@ describe("backend session identity", () => {
     const login = await request(app).post("/auth/login").send({ microsoft_token });
     assert.equal(login.status, 403);
     assert.equal(login.headers["set-cookie"], undefined);
-    assert.equal(atlantisLookup.mock.callCount(), 0);
   });
 
-  it("refuses SSO sign-in without a pre-provisioned binding before Atlantis lookup", async (t) => {
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
+  it("refuses SSO sign-in without a pre-provisioned binding", async (t) => {
     const originalUnique = prisma.user.findUnique;
     prisma.user.findUnique = (async () => null) as unknown as typeof originalUnique;
     t.after(() => {
       prisma.user.findUnique = originalUnique;
     });
-    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
-      status: true,
-      data: { NIM: "2702000001" },
-    }));
     const microsoft_token = await signMicrosoftToken({
       preferred_username: "new.student@example.com",
       name: "New Student",
@@ -135,7 +124,6 @@ describe("backend session identity", () => {
     const login = await request(app).post("/auth/login").send({ microsoft_token });
     assert.equal(login.status, 403);
     assert.equal(login.headers["set-cookie"], undefined);
-    assert.equal(atlantisLookup.mock.callCount(), 0);
   });
 
   it("rejects stale identity and membership consistently in every session guard", async () => {
@@ -195,7 +183,7 @@ describe("backend session identity", () => {
     const tokens = [
       [createLocalToken(account).token, "local"],
       [createToken("D5001", "BN1", "Staff", account.email, ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id,
-        0, false, microsoftTenantId, "session-route-subject").token, "sso"],
+        0, microsoftTenantId, "session-route-subject").token, "sso"],
     ];
     for (const [token, authMethod] of tokens) {
       const response = await request(app).get("/auth/session").set("Cookie", cookieFor(token!));
@@ -213,7 +201,6 @@ describe("backend session identity", () => {
   it("restores and switches SSO accounts by identity binding when the local email is an alias", async (t) => {
     const principal = "staff-principal@example.com";
     user = { ...account, email: "staff-alias@example.com" };
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
     const originalFirst = prisma.user.findFirst;
     const originalUnique = prisma.user.findUnique;
     let fallbackLookups = 0;
@@ -239,9 +226,6 @@ describe("backend session identity", () => {
     t.after(() => {
       prisma.user.findFirst = originalFirst;
       prisma.user.findUnique = originalUnique;
-    });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => {
-      throw new Error("Identity-bound lookup must not depend on Atlantis");
     });
     const login = await request(app).post("/auth/login").send({
       microsoft_token: await signMicrosoftToken({ preferred_username: principal, name: "Staff" }),
@@ -279,7 +263,7 @@ describe("backend session identity", () => {
     const local = claims(createLocalToken(account).token);
     const unboundSso = claims(createToken("D5001", "BN1", "Staff", "other@example.com",
       ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", undefined,
-      0, false, microsoftTenantId, "session-route-subject").token);
+      0, microsoftTenantId, "session-route-subject").token);
     for (const payload of [{ ...local, email: "other@example.com" }, unboundSso]) {
       const cookie = cookieFor(sign(payload));
       assert.equal((await request(app).get("/auth/session").set("Cookie", cookie)).status, 401);
@@ -292,7 +276,7 @@ describe("backend session identity", () => {
   it("still rejects changed identity, membership, revoked credentials and deleted users for SSO aliases", async () => {
     const cookie = cookieFor(createToken("D5001", "BN1", "Staff", "staff-principal@example.com",
       ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", account.id,
-      0, false, microsoftTenantId, "session-route-subject").token);
+      0, microsoftTenantId, "session-route-subject").token);
     for (const changed of [
       { ...account, lecturer_code: "D5002" },
       { ...account, role: "Lecturer" },
@@ -307,13 +291,8 @@ describe("backend session identity", () => {
     }
   });
 
-  it("rejects unbound SSO users even when Atlantis returns a NIM", async (t) => {
+  it("rejects unbound SSO users and legacy sessions without a user ID", async () => {
     user = null;
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
-    const atlantisLookup = t.mock.method(AtlantisService, "getAtlantisData", async () => ({
-      status: true,
-      data: { NIM: "2702000001" },
-    }));
 
     const microsoftToken = await signMicrosoftToken({
       preferred_username: "student@example.com",
@@ -322,7 +301,6 @@ describe("backend session identity", () => {
     const login = await request(app).post("/auth/login").send({ microsoft_token: microsoftToken });
     assert.equal(login.status, 403);
     assert.equal(login.headers["set-cookie"], undefined);
-    assert.equal(atlantisLookup.mock.callCount(), 0);
 
     const legacyToken = createToken(
       "2702000001",
@@ -335,7 +313,6 @@ describe("backend session identity", () => {
       "Student",
       undefined,
       0,
-      false,
       microsoftTenantId,
       "session-route-subject",
     ).token;
@@ -368,7 +345,7 @@ describe("backend session identity", () => {
   it("switches restored SSO sessions using only their cookie and preserves their method and expiry", async () => {
     const payload = claims(createToken("D5001", "BN1", "Staff", account.email,
       ["Admin", "Lecturer"], "", "", "Lecturer", account.id,
-      0, false, microsoftTenantId, "session-route-subject").token);
+      0, microsoftTenantId, "session-route-subject").token);
     delete payload.microsoftToken;
     for (const legacy of [false, true]) {
       if (legacy) {
@@ -423,7 +400,6 @@ describe("backend session identity", () => {
   });
 
   it("includes the cookie's canonical session in each login response while keeping legacy fields", async (t) => {
-    const { default: AtlantisService } = await import("../api/services/atlantis/atlantisService.js");
     const { hashPassword } = await import("../api/utils/auth/password.js");
     const originalRaw = prisma.$queryRaw;
     const originalFirst = prisma.user.findFirst;
@@ -436,7 +412,6 @@ describe("backend session identity", () => {
       prisma.user.findFirst = originalFirst;
       prisma.user.upsert = originalUpsert;
     });
-    t.mock.method(AtlantisService, "getAtlantisData", async () => ({ status: true, data: { KodeDosen: "D5001" } }));
     const bypass = process.env.BYPASS_SSO;
     const nodeEnv = process.env.NODE_ENV;
     process.env.BYPASS_SSO = "true";
