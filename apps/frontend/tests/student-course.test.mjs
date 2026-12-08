@@ -368,3 +368,26 @@ test("a majors retry returning a graded submission moves focus to the submission
   assert.equal(button(graded, "Upload project"), undefined);
   assert.equal(text(course.document.activeElement), "Project submission");
 });
+
+test("each failed majors retry announces progress and the repeated error without removing Retry", async () => {
+  let finish, calls = 0;
+  const course = courseHarness(undefined, { getMajors: () => ++calls === 1
+    ? Promise.resolve({ success: false }) : new Promise((resolve) => { finish = resolve; }) });
+  let tree = await course.load();
+  const alertText = (view) => text(elements(view).find((node) => node.props.role === "alert"));
+  const failure = alertText(tree);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    button(tree, "Retry majors").props.onClick();
+    await settle();
+    tree = course.render();
+    assert.ok(button(tree, "Retry majors"));
+    assert.equal(alertText(tree), "");
+    assert.match(text(elements(tree).filter((node) => node.props.role === "status")), /Checking project majors/);
+    finish({ success: false });
+    await settle();
+    tree = course.render();
+    assert.equal(alertText(tree), failure);
+    assert.doesNotMatch(text(tree), /Checking project majors/);
+    assert.equal(button(tree, "Retry majors").props["aria-disabled"], false);
+  }
+});

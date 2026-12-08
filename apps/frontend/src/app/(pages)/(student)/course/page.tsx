@@ -228,7 +228,8 @@ const Page = () => {
         </div>
         {majorError && canUpload && (
           <div className="border-b border-slate-100 px-6 py-4 text-sm">
-            <p role="alert" className="text-amber-800">{majorError}</p>
+            <p role="alert" className="text-amber-800">{isLoading ? "" : majorError}</p>
+            {isLoading && <p role="status" className="text-slate-600">Checking project majors...</p>}
             <button type="button" aria-disabled={isLoading} aria-busy={isLoading}
               onClick={() => {
                 if (isLoading || majorRetryPendingRef.current) return;
