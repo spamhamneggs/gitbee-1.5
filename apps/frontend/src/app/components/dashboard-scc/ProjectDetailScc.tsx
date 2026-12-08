@@ -331,8 +331,8 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
               onClick={() => setShowConfirmFinalize(false)}>
               Cancel
             </button>
-            <button type="button" disabled={saving}
-              className="rounded-md bg-primary-binus px-5 py-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2 disabled:opacity-50"
+            <button type="button" aria-disabled={saving} aria-busy={saving}
+              className="rounded-md bg-primary-binus px-5 py-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2 aria-disabled:opacity-50"
               onClick={confirmStatus}>
               {saving ? "Finalizing..." : "Finalize"}
             </button>

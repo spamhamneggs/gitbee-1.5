@@ -53,6 +53,8 @@ const Page = () => {
   const { session } = useAuth();
   const studentId = session?.nim ?? "";
   const uploadRef = useRef<HTMLButtonElement>(null);
+  const submissionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const majorRetryPendingRef = useRef(false);
   const requestRef = useRef(0);
   const { toast } = useToast();
   const [showInsertForm, setShowInsertForm] = useState(false);
@@ -157,6 +159,14 @@ const Page = () => {
     return () => { requestRef.current += 1; };
   }, [fetchData]);
 
+  const restoreMajorRetryFocus = useCallback((node: HTMLElement | null) => {
+    if (!node || isLoading || !majorRetryPendingRef.current) return;
+    majorRetryPendingRef.current = false;
+    if (document.activeElement !== document.body) return;
+    if (!majorError && canUpload) uploadRef.current?.focus();
+    else if (error || !canUpload) submissionHeadingRef.current?.focus();
+  }, [isLoading, majorError, canUpload, error]);
+
   if (courseNotFound) {
     return (
       <div className="mx-auto w-full max-w-7xl px-4 pb-12 pt-24 sm:px-8 sm:pt-28 lg:px-12">
@@ -201,9 +211,9 @@ const Page = () => {
         </p>
       </header>
 
-      <section aria-labelledby="submission-heading" className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <section ref={restoreMajorRetryFocus} aria-labelledby="submission-heading" className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 px-5 py-5 sm:px-6">
-          <h2 id="submission-heading" className="text-lg font-semibold text-slate-900">Project submission</h2>
+          <h2 ref={submissionHeadingRef} tabIndex={-1} id="submission-heading" className="text-lg font-semibold text-slate-900">Project submission</h2>
           {canUpload && !isLoading && (
             <button
               ref={uploadRef}
@@ -216,10 +226,15 @@ const Page = () => {
             </button>
           )}
         </div>
-        {majorError && !isLoading && !error && (
+        {majorError && canUpload && (
           <div className="border-b border-slate-100 px-6 py-4 text-sm">
             <p role="alert" className="text-amber-800">{majorError}</p>
-            <button type="button" onClick={fetchData} className="mt-2 rounded px-3 py-2 text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus">Retry majors</button>
+            <button type="button" aria-disabled={isLoading} aria-busy={isLoading}
+              onClick={() => {
+                if (isLoading || majorRetryPendingRef.current) return;
+                majorRetryPendingRef.current = true;
+                return fetchData();
+              }} className="mt-2 rounded px-3 py-2 text-primary-binus underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50">Retry majors</button>
           </div>
         )}
         {isLoading ? (

@@ -34,22 +34,46 @@ const button = (tree, label) => elements(tree).find((node) => node.type === "but
 // Execute the page's fetch and controls with stable hook state and controlled API responses.
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
 function courseHarness(getProjects = async () => response([]), options = {}) {
-  const state = [];
+  const state = [], setters = [], refs = [], callbacks = [], callbackDeps = [], effectDeps = [];
   const effects = [];
   const requests = [];
-  let cursor = 0;
-  let mounted = false;
-  const jsx = (type, props) => ({ type, props });
+  let cursor = 0, refCursor = 0, callbackCursor = 0, effectCursor = 0;
+  const body = {};
+  const document = { body, activeElement: body };
+  const attachedRefs = new Set();
+  const jsx = (type, props) => {
+    if (props.ref && typeof props.ref === "object") props.ref.current = {
+      focus() { if (!props.disabled) document.activeElement = { type, props }; },
+    };
+    if (typeof props.ref === "function" && !attachedRefs.has(props.ref)) {
+      attachedRefs.add(props.ref);
+      props.ref({});
+    }
+    return { type, props };
+  };
   const modules = {
     react: {
       useState(initial) {
         const index = cursor++;
         if (!(index in state)) state[index] = initial;
-        return [state[index], (next) => { state[index] = typeof next === "function" ? next(state[index]) : next; }];
+        setters[index] ??= (next) => { state[index] = typeof next === "function" ? next(state[index]) : next; };
+        return [state[index], setters[index]];
       },
-      useRef: (initial) => ({ current: initial }),
-      useCallback: (callback) => callback,
-      useEffect(effect) { if (!mounted) effects.push(effect); },
+      useRef(initial) { const index = refCursor++; refs[index] ??= { current: initial }; return refs[index]; },
+      useCallback(callback, next) {
+        const index = callbackCursor++;
+        if (!callbackDeps[index] || next.some((value, i) => !Object.is(value, callbackDeps[index][i]))) {
+          callbacks[index] = callback; callbackDeps[index] = next;
+        }
+        return callbacks[index];
+      },
+      useEffect(effect, next) {
+        const index = effectCursor++;
+        if (!effectDeps[index] || next.some((value, i) => !Object.is(value, effectDeps[index][i]))) {
+          effectDeps[index] = next;
+          effects.push(effect);
+        }
+      },
     },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "framer-motion": { motion: { div: "div" }, useScroll: () => ({ scrollYProgress: {} }) },
@@ -85,7 +109,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
   };
   const exports = {};
   runInNewContext(outputText, {
-    exports, console,
+    exports, console, document,
     window: { matchMedia: () => ({ matches: true }), addEventListener() {} },
     require(name) {
       if (!(name in modules)) throw new Error(`Unexpected import: ${name}`);
@@ -93,13 +117,13 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
     },
   });
   const render = () => {
-    cursor = 0;
+    cursor = 0; refCursor = 0; callbackCursor = 0; effectCursor = 0;
     const tree = exports.default();
-    mounted = true;
+    for (const effect of effects.splice(0)) effect();
     return tree;
   };
   return {
-    render, requests,
+    render, requests, document,
     async load() {
       render();
       for (const effect of effects.splice(0)) effect();
@@ -252,14 +276,18 @@ test("documentation is embedded only after the student requests a preview", asyn
 
 test("a failed or empty majors list disables Upload without hiding saved submissions", async () => {
   for (const result of [undefined, { success: false }, { success: true, data: [] }]) {
-    for (const status of [1, 2]) {
+    for (const status of [1, 2, 3, 4]) {
       const course = courseHarness(async () => response([project(status)]), { getMajors: async () => result });
       const tree = await course.load();
       assert.match(text(tree), /Student Gallery/);
-      assert.match(text(tree), status === 1 ? /Submitted/ : /Graded/);
+      assert.match(text(tree), new RegExp({ 1: "Submitted", 2: "Graded", 3: "Reviewed", 4: "Finalized" }[status]));
       assert.ok(elements(tree).some((node) => node.type === "article"));
       if (status === 1) assert.equal(button(tree, "Upload project").props.disabled, true);
-      else assert.equal(button(tree, "Upload project"), undefined);
+      else {
+        assert.equal(button(tree, "Upload project"), undefined);
+        assert.doesNotMatch(text(tree), /Project majors are unavailable/);
+        assert.equal(button(tree, "Retry majors"), undefined);
+      }
     }
   }
 });
@@ -275,4 +303,68 @@ test("majors Retry restores Upload while an empty course stays readable", async 
   await button(tree, "Retry majors").props.onClick();
   tree = course.render();
   assert.equal(button(tree, "Upload project").props.disabled, false);
+});
+
+test("Retry majors stays focusable while busy, blocks duplicate retries and restores focus after recovery", async () => {
+  let finish, calls = 0;
+  const course = courseHarness(undefined, {
+    getMajors: () => ++calls === 1 ? Promise.resolve({ success: false }) : new Promise((resolve) => { finish = resolve; }),
+  });
+  let tree = await course.load();
+  button(tree, "Retry majors").props.onClick();
+  await settle();
+  tree = course.render();
+  const retry = button(tree, "Retry majors");
+  assert.ok(retry, "the pressed Retry button remains mounted");
+  assert.notEqual(retry.props.disabled, true);
+  assert.equal(retry.props["aria-disabled"], true);
+  retry.props.onClick();
+  await settle();
+  assert.equal(calls, 2);
+  finish({ success: false });
+  await settle();
+  tree = course.render();
+  assert.equal(button(tree, "Retry majors").props["aria-disabled"], false);
+  button(tree, "Retry majors").props.onClick();
+  await settle();
+  course.render();
+  finish({ success: true, data: [{ id: 1, name: "Major" }] });
+  await settle();
+  tree = course.render();
+  assert.equal(button(tree, "Retry majors"), undefined);
+  assert.equal(button(tree, "Upload project").props.disabled, false);
+  assert.equal(text(course.document.activeElement), "Upload project");
+});
+
+test("majors recovery preserves focus when the user has moved to another control", async () => {
+  let finish, calls = 0;
+  const course = courseHarness(undefined, { getMajors: () => ++calls === 1
+    ? Promise.resolve({ success: false }) : new Promise((resolve) => { finish = resolve; }) });
+  const tree = await course.load();
+  button(tree, "Retry majors").props.onClick();
+  await settle();
+  course.render();
+  const otherControl = {};
+  course.document.activeElement = otherControl;
+  finish({ success: true, data: [{ id: 1, name: "Major" }] });
+  await settle();
+  course.render();
+  assert.equal(course.document.activeElement, otherControl);
+});
+
+test("a majors retry returning a graded submission moves focus to the submission heading", async () => {
+  let finish, calls = 0, status = 1;
+  const course = courseHarness(async () => response([project(status)]), { getMajors: () => ++calls === 1
+    ? Promise.resolve({ success: false }) : new Promise((resolve) => { finish = resolve; }) });
+  const tree = await course.load();
+  status = 2;
+  button(tree, "Retry majors").props.onClick();
+  await settle();
+  course.render();
+  finish({ success: true, data: [{ id: 1, name: "Major" }] });
+  await settle();
+  const graded = course.render();
+  assert.equal(button(graded, "Retry majors"), undefined);
+  assert.equal(button(graded, "Upload project"), undefined);
+  assert.equal(text(course.document.activeElement), "Project submission");
 });

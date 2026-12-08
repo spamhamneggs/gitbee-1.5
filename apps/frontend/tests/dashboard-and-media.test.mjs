@@ -431,6 +431,8 @@ for (const role of ["Scc", "Hop"]) {
       respond = fail;
       await confirm().props.onClick();
       assert.equal(dialog().props.open, true);
+      assert.notEqual(confirm().props.disabled, true);
+      assert.equal(confirm().props["aria-disabled"], false);
       assert.match(text(elements(content()).find((node) => node.props.role === "alert")), /could not be finalized/);
       assert.deepEqual(events, []);
     }
@@ -440,7 +442,8 @@ for (const role of ["Scc", "Hop"]) {
     const pending = submit();
     await submit();
     assert.equal(decisions.length, 3);
-    assert.equal(confirm().props.disabled, true);
+    assert.notEqual(confirm().props.disabled, true);
+    assert.equal(confirm().props["aria-disabled"], true);
     dialog().props.onOpenChange(false);
     assert.equal(dialog().props.open, true);
     finish({ success: true });
@@ -484,7 +487,7 @@ test("user editor uses the shared modal, restores focus and preserves failed sav
 });
 
 test("Admin visibility buttons expose selection, block pending updates and retain failed updates", async () => {
-  let finish, hidden = 0;
+  let finish, hidden = 0, updates = 0;
   const routeParams = () => ({ id: "42" });
   const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
     "next/navigation": { useParams: routeParams },
@@ -493,7 +496,7 @@ test("Admin visibility buttons expose selection, block pending updates and retai
       getAllMajor: async () => ({ success: true, data: [] }),
       getAllTech: async () => ({ success: true, data: [] }),
       getProjectDetail: async () => ({ success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] }),
-      toggleIsDisable: () => new Promise((resolve) => { finish = resolve; }),
+      toggleIsDisable: () => { updates++; return new Promise((resolve) => { finish = resolve; }); },
     },
   });
   await page.settle();
@@ -501,16 +504,20 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   assert.equal(buttons().length, 2);
   assert.equal(buttons()[0].props["aria-pressed"], true);
   buttons()[1].props.onClick();
-  assert.ok(buttons().every((node) => node.props.disabled));
+  assert.ok(buttons().every((node) => !node.props.disabled && node.props["aria-disabled"]));
+  buttons()[1].props.onClick();
+  assert.equal(updates, 1);
   finish({ success: false });
   await page.settle();
   assert.match(text(page.render()), /visibility could not be updated/);
+  assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
   assert.equal(buttons()[0].props["aria-pressed"], true);
   buttons()[1].props.onClick();
   hidden = 1;
   finish({ success: true });
   await page.settle();
   assert.equal(buttons()[1].props["aria-pressed"], true);
+  assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
   assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
   page.unmount();
 });
