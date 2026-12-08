@@ -24,7 +24,7 @@ Access is based on assigned membership, not only `activeRole`. Switching roles c
 
 ## Repeatable checks
 
-Run `pnpm test` from the root for the frontend guard/action tests and database-free backend tests. No Microsoft, Bluejack or Atlantis credentials are needed.
+Run `pnpm test` from the root for the frontend guard/action tests and database-free backend tests. No Microsoft or Bluejack credentials are needed.
 
 For real database verification, migrate a dedicated test database as described in the README, set `TEST_DATABASE_URL` to it, then run:
 
@@ -50,4 +50,4 @@ The frontend proxy decodes the JWT for navigation; it does not verify its signat
 
 The middleware matrix mounts the real `AuthMiddleware` and `RoleMiddleware` with side-effect-free probe handlers. It verifies their decisions, not that every existing API endpoint installs them. Several older backend namespaces still lack guards, including `project/admin` and `project/lecturer`, and some older `user/admin` handlers. This pre-existing API coverage gap remains open and needs a separate router authorization change; frontend guards do not secure those endpoints. The current-admin credential routes and Admin CSV upload routes already install authorization checks.
 
-Dashboard rendering and session navigation were checked with an empty local database. Bluejack/Atlantis-backed course data and a real Microsoft sign-in were not exercised; the Microsoft role-switch request contract is covered by the frontend action test.
+Dashboard rendering and session navigation were checked with an empty local database. Bluejack-backed course data and a real Microsoft sign-in were not exercised; the Microsoft role-switch request contract is covered by the frontend action test.

@@ -26,6 +26,7 @@ const account = {
   id: 1, email: "local@example.com", name: "Local User", role: "Admin",
   user_type: "staff", student_id: null, lecturer_code: "LOCAL1",
   binusian_id: null, credential_version: 0,
+  microsoft_tenant_id: null as string | null, microsoft_subject: null as string | null,
 };
 let user: typeof account | null;
 const app = express();
@@ -216,7 +217,7 @@ describe("local RoleMiddleware access", () => {
     assert.equal((await request(app).get("/wrong-multiword").set("Cookie", cookieFor(token))).status, 401);
   });
 
-  it("rejects untracked legacy staff tokens but allows explicitly unprovisioned SSO students", async () => {
+  it("rejects untracked and unprovisioned SSO sessions", async () => {
     user = null;
     const staleStaffToken = jwt.sign({
       exp: Math.floor(Date.now() / 1000) + 3600,
@@ -238,31 +239,22 @@ describe("local RoleMiddleware access", () => {
       activeRole: "Student",
       authMethod: "sso",
       unprovisionedStudent: true,
+      ssoVerificationVersion: 3,
+      microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+      microsoftSubject: "test-microsoft-subject",
     }, process.env.JWT_SECRET!);
-    assert.equal((await request(app).get("/session").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
-    assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 200);
-    assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 403);
+    for (const path of ["/session", "/Student", "/Admin"]) {
+      assert.equal((await request(app).get(path).set("Cookie", cookieFor(unprovisionedStudentToken))).status, 401);
+    }
 
-    const switchedMarkerToken = jwt.sign({
-      exp: Math.floor(Date.now() / 1000) + 3600,
-      nim: "STUDENT1",
+    user = {
+      ...account,
       email: "unprovisioned@example.com",
-      role: ["Student"],
-      activeRole: "Admin",
-      authMethod: "sso",
-      unprovisionedStudent: true,
-    }, process.env.JWT_SECRET!);
-    assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(switchedMarkerToken))).status, 401);
-
-    const escalatedMarkerToken = jwt.sign({
-      exp: Math.floor(Date.now() / 1000) + 3600,
-      nim: "STAFF1",
-      email: "deleted-staff@example.com",
-      role: ["Admin"],
-      authMethod: "sso",
-      unprovisionedStudent: true,
-    }, process.env.JWT_SECRET!);
-    assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(escalatedMarkerToken))).status, 401);
+      role: "Student",
+      user_type: "student",
+      student_id: "STUDENT1",
+    };
+    assert.equal((await request(app).get("/Student").set("Cookie", cookieFor(unprovisionedStudentToken))).status, 401);
   });
 
   it("enforces role checks on the actual assessment route", async () => {
@@ -275,10 +267,20 @@ describe("local RoleMiddleware access", () => {
   });
 
   it("passes the authenticated student's NIM into group deletion authorization", async (t) => {
-    user = null;
+    user = {
+      ...account,
+      email: "student-owner@example.com",
+      role: "Student",
+      user_type: "student",
+      student_id: "STUDENT-OWN",
+      lecturer_code: null,
+      microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+      microsoft_subject: "test-microsoft-subject",
+    };
     const token = createToken(
       "STUDENT-OWN", "BN1", "Student", "student-owner@example.com",
-      ["Student"], "", "", "Student", undefined, 0, true,
+      ["Student"], "", "", "Student", user.id, 0,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(GroupService, "deleteGroup", async (_classRef, _group, studentId) => {
       assert.equal(studentId, "STUDENT-OWN");
@@ -307,11 +309,21 @@ describe("local RoleMiddleware access", () => {
   });
 
   it("binds student class, group and project reads to the authenticated NIM", async (t) => {
-    user = null;
     const studentId = "STUDENT-OWN";
+    user = {
+      ...account,
+      email: "student-owner@example.com",
+      role: "Student",
+      user_type: "student",
+      student_id: studentId,
+      lecturer_code: null,
+      microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+      microsoft_subject: "test-microsoft-subject",
+    };
     const token = createToken(
       studentId, "BN1", "Student", "student-owner@example.com",
-      ["Student"], "", "", "Student", undefined, 0, true,
+      ["Student"], "", "", "Student", user.id, 0,
+      "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(ClassService, "listStudentClasses", async (params) => {
       assert.equal(params.student_id, studentId);

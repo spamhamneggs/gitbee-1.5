@@ -1,5 +1,4 @@
-// Group creation reads students from the local database
-// (user + student_list_transaction) instead of Atlantis.
+// Group creation reads students from the user table and roster.
 // Skipped unless TEST_DATABASE_URL points at a migrated test database.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -11,7 +10,6 @@ import { errorHandler } from "../api/middlewares/errorMiddleware.js";
 const databaseUrl = process.env.TEST_DATABASE_URL;
 process.env.DATABASE_URL = databaseUrl ?? "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET ??= "group-member-lookup-test-secret";
-delete process.env.ATLANTIS_API; // any remaining Atlantis call would fail loudly
 const { prisma } = await import("../api/prisma/client.js");
 const { default: groupRoutes } = await import("../api/routes/group/groupRoutes.js");
 const { default: classRoutes } = await import("../api/routes/class/classRoutes.js");
@@ -29,10 +27,19 @@ const courseId = `COMP-${suffix}`;
 const className = "LA01";
 const nim = (tag: string) => `${tag}-${suffix}`;
 const emailDomain = `group-lookup-${suffix}.example.test`;
-const sessionToken = createToken(
-  nim("CALLER"), "BN-TEST", "Group Test Student", `caller-${suffix}@${emailDomain}`,
-  ["Student"], "", "", "Student", undefined, 0, true,
-).token;
+const microsoftTenantId = "11111111-2222-4333-8444-555555555555";
+const studentUsers = new Map<string, { id: number; email: string }>();
+const studentEmail = (tag: string) => `${tag.toLowerCase()}-${suffix}@${emailDomain}`;
+const tokenFor = (tag: string) => {
+  const student = studentUsers.get(tag);
+  if (!student) throw new Error(`Missing seeded test student ${tag}`);
+  return createToken(
+    nim(tag), "BN-TEST", "Group Test Student", student.email,
+    ["Student"], "", "", "Student", student.id, 0,
+    microsoftTenantId, `test-microsoft-subject-${tag}`,
+  ).token;
+};
+let sessionToken = "";
 
 const createGroup = (studentIds: string[]) => request(app)
   .post("/api/group/student/insert")
@@ -48,7 +55,22 @@ before(async () => {
   await prisma.user.createMany({ data: [
     { email: `ayu@${emailDomain}`, name: "Ayu User", role: "Student", user_type: "student", student_id: nim("A"), binusian_id: `BN-${suffix}` },
     { email: `budi@${emailDomain}`, name: "Budi User", role: "Student", user_type: "student", student_id: nim("B"), binusian_id: null },
+    ...["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"].map((tag) => ({
+      email: studentEmail(tag),
+      name: "Group Test Student",
+      role: "Student",
+      user_type: "student",
+      student_id: nim(tag),
+      microsoft_tenant_id: microsoftTenantId,
+      microsoft_subject: `test-microsoft-subject-${tag}`,
+    })),
   ] });
+  for (const tag of ["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"]) {
+    const user = await prisma.user.findUnique({ where: { email: studentEmail(tag) }, select: { id: true, email: true } });
+    if (!user) throw new Error(`Failed to seed test student ${tag}`);
+    studentUsers.set(tag, user);
+  }
+  sessionToken = tokenFor("CALLER");
   const roster = (student_id: string, student_name: string, classId = className) =>
     ({ semester_id: semesterId, student_id, student_name, course_code: courseId, class: classId });
   await prisma.studentListTransaction.createMany({ data: [
@@ -141,20 +163,14 @@ describe("group members and names from the local database", {
     const group = created.body.data[0].group as number;
     const where = { semester_id: semesterId, course_id: courseId, class: className, group };
 
-    const outsider = createToken(
-      nim("C"), "BN-TEST", "Group Test Student", `outsider-${suffix}@${emailDomain}`,
-      ["Student"], "", "", "Student", undefined, 0, true,
-    ).token;
+    const outsider = tokenFor("OUTSIDER");
     const rejected = await request(app).patch("/api/group/lecturer/remove")
       .set("Authorization", `Bearer ${outsider}`)
       .send({ semester_id: semesterId, course_id: courseId, class: className, group });
     assert.equal(rejected.status, 403);
     assert.equal(await prisma.temporaryGroup.count({ where }), 2);
 
-    const memberToken = createToken(
-      ids[0]!, "BN-TEST", "Group Test Student", `member-${suffix}@${emailDomain}`,
-      ["Student"], "", "", "Student", undefined, 0, true,
-    ).token;
+    const memberToken = tokenFor("DELETE-A");
     const removed = await request(app).patch("/api/group/lecturer/remove")
       .set("Authorization", `Bearer ${memberToken}`)
       .send({ semester_id: semesterId, course_id: courseId, class: className, group });

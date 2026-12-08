@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import tls from "node:tls";
 import axios, { AxiosError, type AxiosInstance } from "axios";
 
-/** How long a Bluejack or Atlantis call may take before it fails (AR-14). */
+/** How long a Bluejack call may take before it fails (AR-14). */
 export const EXTERNAL_API_TIMEOUT_MS = 5_000;
 
 // A GET that fails in a way that often clears up by itself gets one more try
@@ -57,9 +57,8 @@ function readCaCertificates(caFile: string): string[] {
 }
 
 /**
- * The HTTP client for BINUS's external APIs: Bluejack (semesters) and the
- * Atlantis lookup on Microsoft sign-in. Certificates are always verified
- * (GB-09). If one of those servers uses a certificate from a private CA, as a
+ * The HTTP client for BINUS's Bluejack API. Certificates are always verified
+ * (GB-09). If the server uses a certificate from a private CA, as a
  * dev instance might, set EXTERNAL_API_CA_FILE to that CA's certificate file:
  * this client then trusts it as well, and nothing else in the process does.
  */

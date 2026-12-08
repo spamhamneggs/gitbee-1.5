@@ -1,4 +1,4 @@
-// The shared client for Bluejack and Atlantis (AR-14, GB-09): a deadline on
+// The shared client for Bluejack (AR-14, GB-09): a deadline on
 // every call, one retry for a GET that fails in a passing way, certificate
 // verification always on, and an optional extra CA that applies to this
 // client only.

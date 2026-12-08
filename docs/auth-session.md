@@ -18,18 +18,17 @@ On mount, the provider requests `GET /api/auth/session` with credentials and
 caching disabled. The backend verifies the session signature, expiry and
 credential version, checks current role membership for known users, and returns only
 identity fields. All session guards reject stale membership, selected roles,
-NIMs and local email addresses with 401, so the user must sign in again. SSO and
-local login use the same role and NIM rules for matched database accounts;
-unrecognized account roles return 403 without issuing a cookie. An SSO login
-with no matching database account takes its NIM from Atlantis. If Atlantis has
-no such account or no NIM for it (403), or the lookup fails or times out (503),
-no cookie is issued, rather than a session with an empty NIM. The backend
-does not combine a new role with the old identity. A missing or invalid session
-also returns 401. Every rejection from `/auth/session` expires any presented
-session cookie, including httpOnly cookies. SSO sessions bound to a verified
-`userId` may keep a Microsoft email alias that differs from the local account
-email; local sessions and SSO sessions without that binding still require a
-matching email.
+NIMs, local email addresses and Microsoft identity bindings with 401, so the
+user must sign in again. SSO and local login use the same role and NIM rules for
+matched database accounts; unrecognized account roles return 403 without
+issuing a cookie. Microsoft login requires a pre-provisioned account bound to
+the token's tenant and immutable subject; a missing or mismatched binding
+returns 403 without issuing a cookie. The backend does not combine a new role
+with the old identity. A missing or invalid session also returns 401. Every
+rejection from `/auth/session` expires any presented session cookie, including
+httpOnly cookies. SSO sessions may keep a Microsoft email alias that differs
+from the local account email only while their tenant and subject match the
+stored binding.
 
 Bootstrap has a ten-second request deadline using `AbortController` and a timer,
 including browsers without `AbortSignal.any` or `AbortSignal.timeout`. Public
@@ -58,22 +57,61 @@ popover, which is already gone.
 
 ## Compatibility and rollout
 
-Deploy the backend before the frontend. Existing login and local role-switch
-response bodies remain compatible with older frontend versions. New cookies
-include `authMethod`; the session endpoint also accepts older cookies, inferring
-their method from the existing Microsoft-token claim. New SSO students without
-a local user row can use their Atlantis NIM. Their sessions are explicitly
-marked as unprovisioned students and must contain a non-empty NIM. Existing
-unprovisioned-student cookies do not have that marker and will be rejected
-after this update; those students must sign in again.
-Tracked legacy cookies remain accepted when their database identity and
-credentials still resolve. No database migration or data rewrite is needed;
-rollback consists of restoring the previous application version.
+Deploy the backend before the frontend. Existing login and local role-switch response bodies remain compatible with
+older frontend versions. New cookies include `authMethod`; the session endpoint
+also accepts older cookies, inferring their method from the existing
+Microsoft-token claim. Every Microsoft user, including students, must have a
+pre-provisioned GitBee account binding; a missing binding is rejected, and
+mutable email claims are not used to resolve or onboard SSO identities. The SSO
+session verification version is incremented to invalidate earlier SSO cookies.
+Users must sign in again; local sessions and local role switching remain
+compatible. Deploy the identity-binding database migration before enabling
+verified Microsoft login. Rollback consists of restoring the previous
+application version after checking session invalidation.
 
-Deletion revokes sessions carrying `userId`. The existing resolver still treats
-a missing user as untracked when a legacy cookie has no `userId`. Protected
-routes reject those tokens unless they carry the narrowly scoped
-unprovisioned-student marker; staff roles cannot use this fallback.
+### Microsoft SSO deployment prerequisite
+
+Before enabling verified Microsoft login, provision the backend with
+`MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, and
+`MICROSOFT_ALLOWED_TENANT_IDS`. `MICROSOFT_ALLOWED_TENANT_IDS` is a comma-
+separated allowlist of tenant GUIDs; for a GUID-based
+`MICROSOFT_TENANT_ID`, `pnpm env:sync` derives the allowlist from that GUID.
+For `common` or `organizations`, explicitly list every tenant that may sign in.
+Existing deployments that only set `NEXT_PUBLIC_TENANT_ID` and
+`NEXT_PUBLIC_CLIENT_ID` must synchronize or set the corresponding backend
+variables before the backend rollout. Before an existing GitBee account can
+sign in with Microsoft, an administrator must provision its Microsoft tenant
+GUID (`tid`) and Entra Object ID (`oid`) in `microsoft_tenant_id` and
+`microsoft_subject`, respectively. The frontend requests the OIDC `profile`
+scope so Entra includes `oid`; the verifier rejects tokens without it.
+
+All Microsoft users, including students, must have a pre-provisioned GitBee
+account binding. Automatic SSO onboarding is disabled because an email claim
+does not establish ownership of a GitBee account. This release does not
+provide self-service account linking. An administrator must verify the user's
+identity through a trusted process, obtain `tid` and `oid` from a verified
+Microsoft ID token, map them to the intended GitBee user by its immutable
+database ID, and bind them with a parameterized update such as:
+
+```sql
+UPDATE `user`
+SET microsoft_tenant_id = ?, microsoft_subject = ?
+WHERE id = ?
+  AND microsoft_tenant_id IS NULL
+  AND microsoft_subject IS NULL;
+```
+
+Confirm exactly one row was updated for each account. Never derive the binding
+from an email address or unverified, user-submitted token data.
+Apply the schema change before deploying the backend with
+`pnpm --filter ./apps/backend exec prisma migrate deploy --config ./api/prisma.config.ts`
+(use `pnpm --filter ./apps/backend exec prisma migrate dev --config ./api/prisma.config.ts`
+for local development).
+
+Deletion or removal/change of a user's Microsoft tenant/subject binding
+invalidates existing SSO sessions. Every SSO cookie must include a `userId` and
+tenant/subject pair matching the current database row; cookies without a user
+ID or with a missing or changed binding are rejected by protected routes.
 
 Task 5.9 still owns cookie hardening and removing Microsoft tokens from the
 backend's legacy login responses and JWTs (GB-04, #26). This change removes client
