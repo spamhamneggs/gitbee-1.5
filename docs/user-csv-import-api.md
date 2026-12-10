@@ -9,7 +9,7 @@ How an admin imports student and staff accounts from CSV, and the GET routes the
 | GET | `user/admin/get-student-accounts` | Lists student accounts, newest first, paged |
 | GET | `user/admin/get-staff-accounts` | Lists staff accounts, newest first, paged |
 
-All four need an admin session: the session cookie (`COOKIE_NAME`, sent with `credentials: "include"`) or an `Authorization: Bearer <token>` header. Without a valid one they answer `401`; a session without the Admin role gets `403`. The GET routes use the same guard as `get-user` (`currentAdminMiddleware`), which reads the account from the database on every request, so a demoted or deleted admin is refused straight away. Every response uses the usual envelope, `{ message, status, data, errors }`.
+All four need an admin session: the session cookie (`COOKIE_NAME`, sent with `credentials: "include"`) or an `Authorization: Bearer <token>` header. Without a valid one they answer `401`; a session without the Admin role gets `403`. The GET routes use the same guard as `get-user` (`currentAdminMiddleware`), which reads the account from the database on every request, so a demoted or deleted admin is refused straight away. The two upload routes first refuse a request whose `Origin` header isn't `WEB_URL` with `403` (`errors: "Cross-origin request refused"`), before reading the file, so a page on another site or subdomain can't submit an upload with an admin's cookie ([auth-session.md](auth-session.md#cross-site-requests-login-csrf)). Every response uses the usual envelope, `{ message, status, data, errors }`.
 
 ## POST upload-student-csv / upload-staff-csv
 

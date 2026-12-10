@@ -279,7 +279,7 @@ describe("local RoleMiddleware access", () => {
     };
     const token = createToken(
       "STUDENT-OWN", "BN1", "Student", "student-owner@example.com",
-      ["Student"], "", "", "Student", user.id, 0,
+      ["Student"], "", "Student", user.id, 0,
       "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(GroupService, "deleteGroup", async (_classRef, _group, studentId) => {
@@ -322,7 +322,7 @@ describe("local RoleMiddleware access", () => {
     };
     const token = createToken(
       studentId, "BN1", "Student", "student-owner@example.com",
-      ["Student"], "", "", "Student", user.id, 0,
+      ["Student"], "", "Student", user.id, 0,
       "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
     ).token;
     t.mock.method(ClassService, "listStudentClasses", async (params) => {

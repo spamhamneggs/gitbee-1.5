@@ -3,6 +3,11 @@ import type { NextRequest } from "next/server";
 import jwt from "jsonwebtoken";
 import { SESSION_COOKIE_NAME } from "@/lib/auth";
 
+// Convenience routing only (GB-15): it sends people without a session, or
+// without the role a page is for, to sign-in before the page loads. It decodes
+// the cookie without verifying it, so it's no security control; the backend
+// verifies the session and authorizes every API request (task 5.7). The cookie
+// is httpOnly, which hides it from page scripts but not from this server code.
 export function proxy(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const pathname = req.nextUrl.pathname;

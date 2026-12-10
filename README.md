@@ -151,6 +151,7 @@ Use the root `.env` as the shared source of truth for this monorepo.
 - Run `pnpm env:sync` after changing the root `.env`.
 - The script generates `apps/backend/.env` and `apps/frontend/.env.local`.
 - Backend CORS trusts `WEB_URL`.
+- The session cookie (`COOKIE_NAME`) is httpOnly, `SameSite=Lax` and secure, so page scripts can't read it and browsers send it only over HTTPS. Browsers make an exception for `http://localhost`, so local dev works as is. The env examples name it `__Host-gitbee_token`: with that prefix, browsers refuse a session cookie that another subdomain tries to plant. For another plain-HTTP setup, such as a LAN address or Safari, set `COOKIE_NAME=gitbee_token` and `COOKIE_SECURE=false` (`COOKIE_SECURE` is ignored in production and for a `__Host-` name). The frontend asks `GET /api/auth/session` who is signed in; only its Next proxy reads the cookie, for page redirects.
 - Calls to Bluejack (`BLUEJACK_API`) and Atlantis (`ATLANTIS_API`, Microsoft sign-in only) share one client that gives up on any call after 5 seconds. Within those 5 seconds, a GET that gets a 502, 503 or 504 or loses its connection is tried once more. Semester lookups are cached for an hour, but only answers with the semester fields GitBee reads. After the hour, Bluejack is asked again, and the old answer is still used for as long as those calls fail. An Excel import whose semester isn't in the cached list asks Bluejack once more; if Bluejack can't be reached, the import reports that rather than rejecting the file. TLS certificates are always verified; if a dev instance uses a private CA, point `EXTERNAL_API_CA_FILE` at its certificate (PEM or DER) to trust it for those calls only, alongside the CAs Node already trusts. The backend won't start if that file has no usable certificate.
 - Frontend calls `${NEXT_PUBLIC_BACKEND_API}…`; the trailing slash is required.
 - `NEXT_PUBLIC_*` values are baked in at frontend build time, so rebuild the frontend image after changing them for Docker.
@@ -160,7 +161,7 @@ Use the root `.env` as the shared source of truth for this monorepo.
 The root `.env.example` includes the shared settings for the full stack:
 
 - database: `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_PORT`
-- backend: `BACKEND_PORT`, `BACKEND_CONTAINER_PORT`, `DATABASE_URL`, `DATABASE_URL_DOCKER`, `WEB_URL`, `JWT_SECRET`, `COOKIE_NAME`, `BLUEJACK_API`, `ATLANTIS_API`, `EXTERNAL_API_CA_FILE`
+- backend: `BACKEND_PORT`, `BACKEND_CONTAINER_PORT`, `DATABASE_URL`, `DATABASE_URL_DOCKER`, `WEB_URL`, `JWT_SECRET`, `COOKIE_NAME`, `COOKIE_SECURE`, `BLUEJACK_API`, `ATLANTIS_API`, `EXTERNAL_API_CA_FILE`
 - frontend: `FRONTEND_PORT`, `NEXT_PUBLIC_BACKEND_API`, `NEXT_PUBLIC_CLIENT_ID`, `NEXT_PUBLIC_TENANT_ID`, `NEXT_PUBLIC_REDIRECT_URI`, `NEXT_PUBLIC_POST_LOGOUT_REDIRECT_URI`, `NEXT_PUBLIC_STORE_AUTH_STATE_IN_COOKIE`, `NEXT_PUBLIC_CACHE_LOCATION`
 - docker behavior: `SEED_ON_BOOT`
 - seed: `SEED_DUMMY_STUDENTS`, `SEED_DUMMY_STAFF` (extra generated users, default 0)

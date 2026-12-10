@@ -182,7 +182,7 @@ describe("backend session identity", () => {
   it("returns one token-free shape for local and SSO logins", async () => {
     const tokens = [
       [createLocalToken(account).token, "local"],
-      [createToken("D5001", "BN1", "Staff", account.email, ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id,
+      [createToken("D5001", "BN1", "Staff", account.email, ["Admin", "Lecturer"], "", "Admin", account.id,
         0, microsoftTenantId, "session-route-subject").token, "sso"],
     ];
     for (const [token, authMethod] of tokens) {
@@ -236,6 +236,9 @@ describe("backend session identity", () => {
     const payload = claims(cookie.split("=")[1]!);
     assert.equal(payload.userId, account.id);
     assert.equal(payload.email, principal);
+    // The Microsoft token stays out of the session and the response (GB-04).
+    assert.equal("microsoftToken" in payload, false);
+    assert.equal(login.body.data.MicrosoftToken, "");
     for (const target of ["Admin", "Lecturer"]) {
       const restored = await request(app).get("/auth/session").set("Cookie", cookie);
       assert.equal(restored.status, 200);
@@ -262,7 +265,7 @@ describe("backend session identity", () => {
   it("keeps email equality checks for local and unbound SSO sessions", async () => {
     const local = claims(createLocalToken(account).token);
     const unboundSso = claims(createToken("D5001", "BN1", "Staff", "other@example.com",
-      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", undefined,
+      ["Admin", "Lecturer"], "", "Lecturer", undefined,
       0, microsoftTenantId, "session-route-subject").token);
     for (const payload of [{ ...local, email: "other@example.com" }, unboundSso]) {
       const cookie = cookieFor(sign(payload));
@@ -275,7 +278,7 @@ describe("backend session identity", () => {
 
   it("still rejects changed identity, membership, revoked credentials and deleted users for SSO aliases", async () => {
     const cookie = cookieFor(createToken("D5001", "BN1", "Staff", "staff-principal@example.com",
-      ["Admin", "Lecturer"], "upstream-secret", "", "Lecturer", account.id,
+      ["Admin", "Lecturer"], "", "Lecturer", account.id,
       0, microsoftTenantId, "session-route-subject").token);
     for (const changed of [
       { ...account, lecturer_code: "D5002" },
@@ -294,7 +297,7 @@ describe("backend session identity", () => {
   it("invalidates an existing SSO cookie when its stored binding is cleared", async () => {
     const cookie = cookieFor(createToken(
       "D5001", "BN1", "Staff", "staff-principal@example.com",
-      ["Admin", "Lecturer"], "upstream-secret", "", "Admin", account.id,
+      ["Admin", "Lecturer"], "", "Admin", account.id,
       0, microsoftTenantId, "session-route-subject",
     ).token);
     user = { ...account, microsoft_tenant_id: null, microsoft_subject: null };
@@ -328,7 +331,6 @@ describe("backend session identity", () => {
       "Student",
       "student@example.com",
       ["Student"],
-      "upstream-secret",
       "",
       "Student",
       undefined,
@@ -364,9 +366,11 @@ describe("backend session identity", () => {
 
   it("switches restored SSO sessions using only their cookie and preserves their method and expiry", async () => {
     const payload = claims(createToken("D5001", "BN1", "Staff", account.email,
-      ["Admin", "Lecturer"], "", "", "Lecturer", account.id,
+      ["Admin", "Lecturer"], "", "Lecturer", account.id,
       0, microsoftTenantId, "session-route-subject").token);
-    delete payload.microsoftToken;
+    assert.equal("microsoftToken" in payload, false);
+    // Cookies issued between tasks 5.8 and 5.9 carry an empty Microsoft-token claim.
+    payload.microsoftToken = "";
     for (const legacy of [false, true]) {
       if (legacy) {
         delete payload.authMethod;
@@ -387,6 +391,8 @@ describe("backend session identity", () => {
       assert.equal(claims(token).authMethod, "sso");
       assert.equal(claims(token).activeRole, "Admin");
       assert.equal(claims(token).exp, payload.exp);
+      // Re-signing drops the old claim (GB-04).
+      assert.equal("microsoftToken" in claims(token), false);
     }
   });
 

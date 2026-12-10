@@ -7,7 +7,9 @@ export interface Session {
   authMethod: "sso" | "local";
 }
 
-// Must match the backend's COOKIE_NAME; `pnpm env:sync` copies it over.
+// Must match the backend's COOKIE_NAME; `pnpm env:sync` copies it over. Only
+// the Next proxy (server side) reads the cookie: it's httpOnly, so browser code
+// can't, and gets the session from GET /api/auth/session instead.
 export const SESSION_COOKIE_NAME =
   process.env.NEXT_PUBLIC_COOKIE_NAME || "gitbee_token";
 

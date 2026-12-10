@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { parseEnv, resolveMicrosoftSsoConfig } from "../envConfig.mjs";
+
+describe("env examples", () => {
+  const example = (path) => parseEnv(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
+
+  it("give the backend and frontend the same __Host- session cookie name", () => {
+    const name = example(".env.example").COOKIE_NAME;
+    // Browsers then refuse a session cookie planted by another subdomain (docs/auth-session.md).
+    assert.match(name, /^__Host-/);
+    assert.equal(example("apps/backend/.env.example").COOKIE_NAME, name);
+    // The frontend's proxy reads the session cookie by this name.
+    assert.equal(example("apps/frontend/.env.example").NEXT_PUBLIC_COOKIE_NAME, name);
+  });
+});
 
 describe("Microsoft SSO env synchronization", () => {
   it("uses trimmed, unquoted backend overrides before public frontend settings", () => {

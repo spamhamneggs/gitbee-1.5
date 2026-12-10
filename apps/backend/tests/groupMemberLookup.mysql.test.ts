@@ -35,7 +35,7 @@ const tokenFor = (tag: string) => {
   if (!student) throw new Error(`Missing seeded test student ${tag}`);
   return createToken(
     nim(tag), "BN-TEST", "Group Test Student", student.email,
-    ["Student"], "", "", "Student", student.id, 0,
+    ["Student"], "", "Student", student.id, 0,
     microsoftTenantId, `test-microsoft-subject-${tag}`,
   ).token;
 };
