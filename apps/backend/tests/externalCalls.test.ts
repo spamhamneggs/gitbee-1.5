@@ -76,7 +76,7 @@ const sessionAdmin = {
 const originalFindUnique = prisma.user.findUnique;
 const sessionToken = createToken(
     "D5001", "BN9001", "External Calls Admin", sessionAdmin.email,
-    ["Admin", "Lecturer"], "", "", "Admin", sessionAdmin.id, 0,
+    ["Admin", "Lecturer"], "", "Admin", sessionAdmin.id, 0,
     "11111111-2222-4333-8444-555555555555", "test-microsoft-subject",
 ).token;
 

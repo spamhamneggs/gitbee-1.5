@@ -10,6 +10,9 @@ const databaseUrl = process.env.TEST_DATABASE_URL;
 process.env.DATABASE_URL = databaseUrl ?? "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET = "local-role-mysql-test-secret";
 process.env.COOKIE_NAME = "local_role_mysql";
+// supertest's agent speaks plain HTTP and, like a browser, doesn't send a
+// Secure cookie back over it; sessionCookie.test.ts checks the Secure flag.
+process.env.COOKIE_SECURE = "false";
 const { prisma } = await import("../api/prisma/client.js");
 const { default: authRoutes } = await import("../api/routes/auth/authRoutes.js");
 const { AuthMiddleware } = await import("../api/middlewares/authMiddleware.js");
@@ -70,7 +73,7 @@ describe("local role flows against MySQL", {
         const cookie = response.headers["set-cookie"]![0]!.split(";")[0]!;
         const payload = jwt.verify(cookie.slice("local_role_mysql=".length), process.env.JWT_SECRET!) as jwt.JwtPayload;
         assert.equal(payload.activeRole, target);
-        assert.equal(payload.microsoftToken, "");
+        assert.equal("microsoftToken" in payload, false);
         assert.equal((await agent.get(`/${role}`)).status, 200);
         assert.equal((await agent.get("/Lecturer")).status, 200);
       }

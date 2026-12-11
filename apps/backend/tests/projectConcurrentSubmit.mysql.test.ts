@@ -88,7 +88,7 @@ const tokenFor = async (studentId = leaderId, role = "Student") => {
   const student = await studentPromise;
   return createToken(
     studentId, studentId, `Project Test Student ${studentId}`, student.email,
-    ["Student"], "", "", "Student", student.id, 0,
+    ["Student"], "", "Student", student.id, 0,
     microsoftTenantId, `project-concurrent-test-${studentId}`,
   ).token;
 };

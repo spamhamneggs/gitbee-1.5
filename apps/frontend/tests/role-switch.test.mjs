@@ -34,8 +34,6 @@ function headerHarness(options = {}) {
   let cursor = 0;
   const updates = [];
   const paths = [];
-  const removed = [];
-  let cookie = options.cookie;
   let microsoftLogouts = 0;
   const context = {
     session: { ...session, ...options.session }, loading: options.loading ?? false,
@@ -62,17 +60,13 @@ function headerHarness(options = {}) {
     "framer-motion": { useScroll: () => ({ scrollYProgress: {} }) },
     "next/link": { __esModule: true, default: "a" },
     "next/navigation": { usePathname: () => options.pathname ?? "/dashboard-lecturer", useRouter: () => ({ push: (path) => paths.push(path) }) },
-    "js-cookie": { __esModule: true, default: {
-      get: (name) => { assert.equal(name, "header_test_session"); return cookie; },
-      remove: (name, attributes) => { removed.push([name, attributes]); if (!options.cookieBlocked) cookie = undefined; },
-    } },
     "@/components/ui/avatar": { Avatar: "Avatar", AvatarFallback: "AvatarFallback" },
     "@/components/ui/popover": { Popover: "Popover", PopoverContent: "PopoverContent", PopoverTrigger: "PopoverTrigger" },
     "react-icons/fa": { FaUser: "FaUser" },
     "react-icons/io5": { IoLogOut: "IoLogOut" },
     "react-icons/md": { MdSupportAgent: "MdSupportAgent" },
     "@/app/(pages)/login/actions": { switchRole, logout },
-    "@/lib/auth": { SSO_BYPASS_ENABLED: false, SESSION_COOKIE_NAME: "header_test_session", dashboardPathForRole: () => "/dashboard-admin" },
+    "@/lib/auth": { SSO_BYPASS_ENABLED: false, dashboardPathForRole: () => "/dashboard-admin" },
     "../Loading": { __esModule: true, default: "Loading" },
   };
   runInNewContext(headerModule.outputText, { exports, console, require(name) {
@@ -81,7 +75,7 @@ function headerHarness(options = {}) {
   } });
   const render = () => { cursor = 0; return exports.default(); };
   return {
-    render, context, updates, paths, removed,
+    render, context, updates, paths,
     microsoftLogouts: () => microsoftLogouts,
     click(label) {
       const control = elements(render()).find((node) => typeof node.props.onClick === "function" && text(node).trim() === label);
@@ -110,30 +104,41 @@ test("Header switches a restored SSO session with an empty MSAL cache through it
   assert.ok(!elements(header.render()).some((node) => node.props.role === "alert"));
 });
 
-test("offline logout removes a readable cookie and completes local and Microsoft sign-out", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("Failed to fetch"); });
+test("logout signs out only through the backend, which expires the httpOnly cookie", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, ...options });
+    return Response.json({ status: true, data: { message: "Signed out" } });
+  });
   for (const authMethod of ["local", "sso"]) {
-    const header = headerHarness({ cookie: "readable-token", session: { authMethod } });
+    requests.length = 0;
+    const header = headerHarness({ session: { authMethod } });
     await header.click("Logout");
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].url.endsWith("auth/logout"));
+    assert.equal(requests[0].credentials, "include");
     assert.equal(header.context.session, null);
-    assert.equal(header.removed.length, 1);
-    assert.equal(header.removed[0][0], "header_test_session");
-    assert.equal(header.removed[0][1].path, "/");
     assert.equal(header.microsoftLogouts(), authMethod === "sso" ? 1 : 0);
     assert.ok(!elements(header.render()).some((node) => node.props.role === "alert"));
   }
 });
 
-test("failed server logout preserves the session when its cookie cannot be removed", async (t) => {
+test("failed or unreachable server logout keeps the session and says so", async (t) => {
   t.mock.method(console, "error", () => {});
-  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 500 }));
-  for (const options of [{}, { cookie: "readable-token", cookieBlocked: true }]) {
-    const header = headerHarness(options);
-    await header.click("Logout");
-    assert.equal(header.context.session.authMethod, "sso");
-    assert.equal(header.microsoftLogouts(), 0);
-    const alert = elements(header.render()).find((node) => node.props.role === "alert");
-    assert.match(text(alert), /Couldn't sign out/);
+  for (const failure of [
+    async () => new Response(null, { status: 500 }),
+    async () => { throw new TypeError("Failed to fetch"); },
+  ]) {
+    t.mock.method(globalThis, "fetch", failure);
+    for (const authMethod of ["local", "sso"]) {
+      const header = headerHarness({ session: { authMethod } });
+      await header.click("Logout");
+      assert.equal(header.context.session.authMethod, authMethod);
+      assert.equal(header.microsoftLogouts(), 0);
+      const alert = elements(header.render()).find((node) => node.props.role === "alert");
+      assert.match(text(alert), /Couldn't sign out/);
+    }
+    globalThis.fetch.mock.restore();
   }
 });
 

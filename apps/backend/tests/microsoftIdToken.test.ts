@@ -105,7 +105,8 @@ describe("Microsoft ID token verification", () => {
             assert.ok(!JSON.stringify(response.body).includes(microsoftIdToken));
             const cookieToken = response.headers["set-cookie"]![0]!.split(";")[0]!.split("=")[1]!;
             const sessionClaims = JSON.parse(Buffer.from(cookieToken.split(".")[1]!, "base64url").toString());
-            assert.equal(sessionClaims.microsoftToken, "");
+            // Task 5.9: the session token doesn't carry the Microsoft token at all.
+            assert.equal("microsoftToken" in sessionClaims, false);
         }
         assert.equal(lookups, 1);
     });

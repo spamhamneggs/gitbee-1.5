@@ -51,6 +51,7 @@ const backendLines = [
   `WEB_URL=${values.WEB_URL || `http://localhost:${frontendPort}`}`,
   `JWT_SECRET=${values.JWT_SECRET || "change-me"}`,
   `COOKIE_NAME=${values.COOKIE_NAME || "gitbee_token"}`,
+  `COOKIE_SECURE=${values.COOKIE_SECURE || "true"}`,
   `MICROSOFT_TENANT_ID=${microsoftTenantId}`,
   `MICROSOFT_CLIENT_ID=${microsoftClientId}`,
   `MICROSOFT_ALLOWED_TENANT_IDS=${microsoftAllowedTenantIds}`,

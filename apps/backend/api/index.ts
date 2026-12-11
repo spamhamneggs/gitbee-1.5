@@ -7,27 +7,27 @@ import qs from "qs";
 import { DEV_BYPASS_USER, isSsoBypassEnabled } from "./utils/auth/devBypass.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorMiddleware.js";
 import { externalApi } from "./utils/http/externalApi.js";
+import { corsOptions } from "./utils/http/corsOptions.js";
+import { checkSessionCookieConfig } from "./utils/auth/sessionCookie.js";
 dotenv.config();
 
 // TLS certificates are always verified (GB-09). Creating the external API
 // client now makes a bad EXTERNAL_API_CA_FILE stop startup with a clear error.
 externalApi();
+checkSessionCookieConfig();
 
 if (isSsoBypassEnabled()) {
   console.warn(`BYPASS_SSO is on: POST /api/auth/login-dev signs anyone in as ${DEV_BYPASS_USER.email}.`)
 }
 
 const app = express();
-const corsOptions = {
-  origin: process.env.WEB_URL,
-  method: ["GET", "POST", "PUT", "PATCH"],
-  credentials: true,
-  optionsSuccessStatus: 200
-}
-
-app.use(cors(corsOptions));
+app.use(cors(corsOptions()));
 app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ limit: '100mb', extended: true }));
+// JSON only, no form-body parser. A page on another subdomain of the same site
+// gets the session cookie sent with its form posts; the JSON routes are safe
+// from those only because a form body reaches them unparsed. Uploads parse
+// multipart per route, after an Origin check. tests/sameSiteForms.test.ts
+// fails if a form-body parser is added (docs/auth-session.md).
 app.use(cookieParser());
 
 const port = process.env.PORT || 5000;

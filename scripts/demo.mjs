@@ -17,6 +17,13 @@ mkdirSync(state, { recursive: true });
 const secretPath = path.join(state, "jwt-secret");
 if (!existsSync(secretPath))
   writeFileSync(secretPath, randomBytes(32).toString("hex"));
+// The __Host- prefix makes browsers refuse a session cookie that another
+// subdomain tries to plant (docs/auth-session.md). Such a cookie must be
+// secure, which older Safari refuses over plain HTTP even from localhost, so
+// --safari uses a plain cookie without Secure (docs/demo.md). Both apps use
+// this name.
+const safari = process.argv.includes("--safari");
+const cookieName = safari ? "gitbee_demo_token" : "__Host-gitbee_demo_token";
 const env = {
   ...process.env,
   NODE_ENV: "development",
@@ -24,12 +31,13 @@ const env = {
   PORT: "5001",
   WEB_URL: "http://localhost:8000",
   JWT_SECRET: readFileSync(secretPath, "utf8"),
-  COOKIE_NAME: "gitbee_demo_token",
+  COOKIE_NAME: cookieName,
+  COOKIE_SECURE: safari ? "false" : "true",
   BYPASS_SSO: "false",
   DEMO_IMPORT_LOG: "true",
   DEMO_TOOLS: "true",
   NEXT_PUBLIC_DEMO: "true",
-  NEXT_PUBLIC_COOKIE_NAME: "gitbee_demo_token",
+  NEXT_PUBLIC_COOKIE_NAME: cookieName,
   NEXT_PUBLIC_BACKEND_API: "http://localhost:5001/api/",
   NEXT_PUBLIC_BYPASS_SSO: "false",
   NEXT_PUBLIC_CACHE_LOCATION: "sessionStorage",
@@ -256,7 +264,7 @@ try {
   );
   const databaseAddress = new URL(env.DATABASE_URL);
   console.log(
-    `\nGitBee demo: http://localhost:8000/demo-login\nAdmin: admin@example.test\nPassword: GitbeeDummy#2026\nDatabase: ${databaseAddress.pathname.slice(1)} on ${databaseAddress.hostname}:${databaseAddress.port || "3306"}\nCtrl+C stops apps and gracefully shuts down launcher-owned MariaDB. External and Docker databases are left running.\n`,
+    `\nGitBee demo: http://localhost:8000/demo-login\nAdmin: admin@example.test\nPassword: GitbeeDummy#2026\nDatabase: ${databaseAddress.pathname.slice(1)} on ${databaseAddress.hostname}:${databaseAddress.port || "3306"}\n${safari ? "Session cookie: gitbee_demo_token, without Secure (--safari)." : "If Safari leaves you signed out after signing in, restart with: npm run demo -- --safari"}\nCtrl+C stops apps and gracefully shuts down launcher-owned MariaDB. External and Docker databases are left running.\n`,
   );
 } catch (error) {
   console.error(error.message);

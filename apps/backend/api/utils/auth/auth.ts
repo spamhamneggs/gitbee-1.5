@@ -3,24 +3,30 @@ import dotenv from "dotenv"
 import type { Request, Response } from "express"
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose"
 import { sendErrorResponse } from "../response/response.js"
+import { clearSessionCookie, sessionCookieName } from "./sessionCookie.js"
 dotenv.config()
 const secret = process.env.JWT_SECRET
 if (!secret) {
     throw new Error("JWT_SECRET is not configured")
 }
 
+const withoutMicrosoftToken = (payload: jwt.JwtPayload) => {
+    const { microsoftToken: _microsoftToken, ...claims } = payload;
+    return claims;
+};
+
 const addHour = (hour: number) => {
     const now = new Date();
     now.setTime(now.getTime() + (hour * 60 * 60 * 1000))
     return now;
 }
+// The Microsoft token is only read at login; it never goes into the session (GB-04).
 export const createToken = (
     nim: string,
     username: string,
     name: string,
     email: string,
     role: string[],
-    microsoftToken: string,
     messier_id?: string,
     activeRole?: string,
     userId?: number,
@@ -40,7 +46,6 @@ export const createToken = (
         activeRole: activeRole,
         authMethod: "sso",
         ...(userId !== undefined ? { userId, credentialVersion } : {}),
-        microsoftToken: microsoftToken,
         ...(microsoftTenantId.trim() && microsoftSubject.trim() ? {
             ssoVerificationVersion: 3,
             microsoftTenantId,
@@ -114,7 +119,6 @@ export const createLocalToken = (user: {
             activeRole: activeRole ?? roles[0],
             authMethod: "local",
             credentialVersion: user.credential_version ?? 0,
-            microsoftToken: "",
             user_type: user.user_type,
         }, secret),
         expires: addHour(168),
@@ -163,8 +167,7 @@ export const normalizeRoles = (value: unknown): string[] | null => {
 }
 
 export const getVerifiedAuthClaims = (req: Request): AuthClaims | null => {
-    const cookieName = process.env.COOKIE_NAME ?? "gitbee_token";
-    const cookieToken = req.cookies?.[cookieName];
+    const cookieToken = req.cookies?.[sessionCookieName()];
     const bearerToken = req.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const token = typeof cookieToken === "string" && cookieToken.length > 0
         ? cookieToken
@@ -198,20 +201,22 @@ export const getVerifiedAuthClaims = (req: Request): AuthClaims | null => {
 }
 
 export const rejectSession = (req: Request, res: Response) => {
-    const cookieName = process.env.COOKIE_NAME ?? "gitbee_token";
-    if (req.cookies?.[cookieName] !== undefined) {
-        res.clearCookie(cookieName, { path: "/" });
+    if (req.cookies?.[sessionCookieName()] !== undefined) {
+        clearSessionCookie(res);
     }
     return sendErrorResponse(res, "Unauthorized", 401);
 };
 
-// Only use claims from a verified session. Choosing a role keeps its original expiry.
+// Only use claims from a verified session. Choosing a role keeps its original
+// expiry. A cookie issued before 5.9 may still carry the Microsoft token; the
+// new one doesn't (GB-04), and its explicit authMethod replaces what the old
+// claim was used to infer.
 export const createRoleToken = (
     payload: jwt.JwtPayload & { exp: number },
     role: string,
     authMethod: "sso" | "local",
 ) => ({
-    token: jwt.sign({ ...payload, activeRole: role, authMethod }, secret),
+    token: jwt.sign({ ...withoutMicrosoftToken(payload), activeRole: role, authMethod }, secret),
     expires: new Date(payload.exp * 1000),
 });
 

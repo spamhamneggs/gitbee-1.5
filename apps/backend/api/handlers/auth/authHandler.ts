@@ -4,12 +4,11 @@ import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRo
 import { getErrorMessage, sendSuccessResponse, sendErrorResponse, ServiceError } from "../../utils/response/response.js";
 import AuthService from "../../services/auth/authService.js";
 import { isLocalLoginEnabled, isSsoBypassEnabled } from "../../utils/auth/devBypass.js";
+import { clearSessionCookie, sessionCookieName, setSessionCookie } from "../../utils/auth/sessionCookie.js";
 import { checkResolvedUserRateLimit } from "../../middlewares/loginRateLimitMiddleware.js";
 
 type LocalUser = NonNullable<Awaited<ReturnType<typeof AuthService.findLocalUser>>>;
 type MicrosoftIdTokenVerifier = typeof verifyMicrosoftIdToken;
-
-const cookieName = () => process.env.COOKIE_NAME ?? "gitbee_token";
 
 const localSession = (user: LocalUser, roles: string[], activeRole = roles[0]!) => ({
     nim: getLocalNim(user),
@@ -18,12 +17,6 @@ const localSession = (user: LocalUser, roles: string[], activeRole = roles[0]!) 
     roles,
     activeRole,
     authMethod: "local" as const,
-});
-
-const sessionCookie = (token: { token: string; expires: Date }) => ({
-    name: cookieName(),
-    value: token.token,
-    expires: token.expires,
 });
 
 const sessionSchema = z.object({
@@ -35,6 +28,7 @@ const sessionSchema = z.object({
     role: z.array(z.string()).min(1),
     activeRole: z.string().optional(),
     authMethod: z.enum(["sso", "local"]).optional(),
+    // Only cookies issued before 5.9 carry it; it marks an old SSO cookie.
     microsoftToken: z.string().optional(),
 });
 
@@ -56,29 +50,42 @@ function readSession(claims: unknown) {
     };
 }
 
+// Only a session read from the cookie is replaced; a bearer token never gets one.
+function isLegacySessionCookie(req: Request, claims: Record<string, unknown>) {
+    const cookie = req.cookies?.[sessionCookieName()];
+    return typeof cookie === "string" && cookie.length > 0 && "microsoftToken" in claims;
+}
+
 function sendSessionResponse(
     res: Response,
     session: NonNullable<ReturnType<typeof readSession>>,
     token: { token: string; expires: Date },
     legacyData: Record<string, unknown> = {},
 ) {
-    res.set("Cache-Control", "no-store");
+    setSessionCookie(res, token);
     return sendSuccessResponse(res, {
         nim: session.nim,
         Name: session.name,
         Email: session.email,
         Role: session.roles,
         ActiveRole: session.activeRole,
+        // Kept empty for older clients; the Microsoft token is never sent back.
         MicrosoftToken: "",
         ...legacyData,
         session,
-    }, sessionCookie(token));
+    });
 }
 
 export default class AuthHandler {
     static session(req: Request, res: Response) {
         const session = readSession(res.locals.authPayload);
         if (!session) return rejectSession(req, res);
+        // A cookie issued before 5.9 is still readable by page scripts and has
+        // the old Microsoft-token claim. Every page load asks for the session,
+        // so swap it once for a hardened copy with the same identity and expiry.
+        if (isLegacySessionCookie(req, res.locals.authPayload)) {
+            setSessionCookie(res, createRoleToken(res.locals.authPayload, session.activeRole, session.authMethod));
+        }
         return sendSuccessResponse(res, session);
     }
 
@@ -93,8 +100,7 @@ export default class AuthHandler {
     }
 
     static logout(_req: Request, res: Response) {
-        res.clearCookie(process.env.COOKIE_NAME ?? "gitbee_token", { path: "/" });
-        res.set("Cache-Control", "no-store");
+        clearSessionCookie(res);
         return sendSuccessResponse(res, { message: "Signed out" });
     }
 
@@ -186,7 +192,8 @@ export default class AuthHandler {
                 ? res.locals.localActiveRole
                 : roles[0];
             const token = createLocalToken(user, activeRole);
-            return sendSuccessResponse(res, { message: "Password updated successfully" }, sessionCookie(token));
+            setSessionCookie(res, token);
+            return sendSuccessResponse(res, { message: "Password updated successfully" });
         } catch (error) {
             if (error instanceof ServiceError) {
                 return sendErrorResponse(res, error.message, error.status);
@@ -284,17 +291,12 @@ export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerif
                 email.toLowerCase(),
                 roles,
                 "",
-                "",
                 activeRole,
                 user.id,
                 user.credential_version,
                 microsoftTenantId,
                 microsoftSubject,
             );
-
-            if (!process.env.COOKIE_NAME) {
-                return sendErrorResponse(res, "Cookie name is not configured", 500);
-            }
 
             return sendSessionResponse(res, {
                 nim,

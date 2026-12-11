@@ -4,7 +4,6 @@ import { useMsal } from "@azure/msal-react";
 import { useScroll } from "framer-motion";
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
-import Cookies from "js-cookie";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Popover,
@@ -15,11 +14,7 @@ import { FaUser } from "react-icons/fa";
 import { IoLogOut } from "react-icons/io5";
 import { usePathname, useRouter } from "next/navigation";
 import { logout, switchRole } from "@/app/(pages)/login/actions";
-import {
-  dashboardPathForRole,
-  SSO_BYPASS_ENABLED,
-  SESSION_COOKIE_NAME,
-} from "@/lib/auth";
+import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
 import Loading from "../Loading";
 
 const roleLinks: Record<string, { href: string; label: string }[]> = {
@@ -114,14 +109,9 @@ const Header = () => {
     setLogoutError(null);
     let appSignedOut = false;
     try {
-      try {
-        await logout();
-      } catch (error) {
-        // Until 5.9, a readable cookie can still be removed while offline.
-        if (!Cookies.get(SESSION_COOKIE_NAME)) throw error;
-        Cookies.remove(SESSION_COOKIE_NAME, { path: "/" });
-        if (Cookies.get(SESSION_COOKIE_NAME)) throw error;
-      }
+      // The session cookie is httpOnly, so only the backend can expire it. If
+      // that request fails, the user stays signed in and sees an error.
+      await logout();
       setSession(null);
       appSignedOut = true;
       if (session?.authMethod === "sso") {
