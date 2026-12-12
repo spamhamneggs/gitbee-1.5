@@ -202,6 +202,20 @@ model TemporaryGroup {
   @@map("temporary_group")
 }
 
+// The highest group number handed out in a class. Group creation locks this
+// row, so requests in one class queue instead of deadlocking, and the number
+// never goes down, so a deleted group's number is not given to a new group.
+model ClassGroupCounter {
+  id                    Int             @id @default(autoincrement())
+  semester_id           String          @db.VarChar(100)
+  course_id             String          @db.VarChar(50)
+  class                 String          @db.VarChar(20)
+  last_group            Int             @default(0)
+
+  @@unique([semester_id, course_id, class], name: "class_group_counter_class_key", map: "class_group_counter_class_key")
+  @@map("class_group_counter")
+}
+
 model Class {
   id                    Int             @id @default(autoincrement())
   semester_id           String          @db.VarChar(100)

@@ -1,7 +1,7 @@
 // Group creation rules that don't need a database: duplicate members, the next
 // group number, and retrying after a lost race (AR-06).
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 
@@ -29,9 +29,17 @@ async function withStub<T extends object>(target: T, key: keyof T, value: unknow
 const knownError = (code: string) =>
   new Prisma.PrismaClientKnownRequestError(`simulated ${code}`, { code, clientVersion: "test" });
 
-// A transaction client whose member check finds `existingMember` and whose
-// group numbers top out at `temporaryMax` / `projectMax`.
-const fakeTx = ({ existingMember = false, temporaryMax = null as number | null, projectMax = null as number | null }) => ({
+// A transaction client whose counter row holds `lastGroup`, whose member check
+// finds `existingMember` and whose group numbers top out at `temporaryMax` /
+// `projectMax`. `savedCounter` records what the counter is set to.
+const fakeTx = ({
+  lastGroup = 0, existingMember = false, temporaryMax = null as number | null, projectMax = null as number | null,
+  savedCounter = [] as number[],
+}) => ({
+  $queryRaw: async () => [{ last_group: lastGroup }],
+  classGroupCounter: {
+    update: async ({ data }: { data: { last_group: number } }) => { savedCounter.push(data.last_group); return data; },
+  },
   temporaryGroup: {
     findFirst: async () => (existingMember ? { id: 1 } : null),
     aggregate: async () => ({ _max: { group: temporaryMax } }),
@@ -53,21 +61,63 @@ describe("findRepeatedIds", () => {
 });
 
 describe("nextGroupNumber", () => {
-  it("is one past the highest number from either source", () => {
-    assert.equal(nextGroupNumber(2, 5), 6);
-    assert.equal(nextGroupNumber(7, 3), 8);
+  it("is one past the highest number from any source", () => {
+    assert.equal(nextGroupNumber(0, 2, 5), 6);
+    assert.equal(nextGroupNumber(0, 7, 3), 8);
+    assert.equal(nextGroupNumber(9, 2, 5), 10);
   });
   it("does not refill gaps, so a duplicated or missing number can't be handed out again", () => {
     // AR-06's replicas: temp [] + project [1,2,2,3] and temp [1,2] + project [1].
-    assert.equal(nextGroupNumber(null, 3), 4);
-    assert.equal(nextGroupNumber(2, 1), 3);
+    assert.equal(nextGroupNumber(0, null, 3), 4);
+    assert.equal(nextGroupNumber(0, 2, 1), 3);
   });
   it("starts at 1 in an empty class", () => {
-    assert.equal(nextGroupNumber(null, null), 1);
+    assert.equal(nextGroupNumber(0, null, null), 1);
   });
 });
 
 describe("GroupService.createGroup", () => {
+  // The counter row is inserted outside the transaction; keep it off the database.
+  const counterInserts: unknown[] = [];
+  const counterModel = prisma.classGroupCounter as unknown as Record<string, unknown>;
+  const originalCreateMany = counterModel.createMany;
+  before(() => {
+    counterModel.createMany = async (args: unknown) => { counterInserts.push(args); return { count: 1 }; };
+  });
+  after(() => {
+    counterModel.createMany = originalCreateMany;
+  });
+
+  it("creates the class's counter row if missing, ignoring an existing one", async () => {
+    counterInserts.length = 0;
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
+        await GroupService.createGroup(classRef, [member.student_id]);
+      }));
+    assert.deepEqual(counterInserts, [{ data: [classRef], skipDuplicates: true }]);
+  });
+
+  it("numbers past a deleted group's number and moves the counter to the new number", async () => {
+    const savedCounter: number[] = [];
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
+        run(fakeTx({ lastGroup: 4, temporaryMax: 2, savedCounter })), async () => {
+        const rows = await GroupService.createGroup(classRef, [member.student_id]);
+        assert.deepEqual(rows.map((row) => row.group), [5]);
+      }));
+    assert.deepEqual(savedCounter, [5]);
+  });
+
+  it("does not move the counter when a member is already taken", async () => {
+    const savedCounter: number[] = [];
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
+        run(fakeTx({ existingMember: true, savedCounter })), async () => {
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+      }));
+    assert.deepEqual(savedCounter, []);
+  });
+
   it("rejects a member listed twice before touching the database", async () => {
     let resolved = false;
     await withStub(StudentService, "resolveClassMembers", async () => { resolved = true; return enrolled(); }, async () => {

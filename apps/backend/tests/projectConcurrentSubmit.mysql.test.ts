@@ -131,6 +131,7 @@ after(async () => {
   if (databaseUrl) {
     await prisma.project.deleteMany({ where: { lecturer_id: { in: [lecturerId, altLecturerId] } } });
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId } });
+    await prisma.classGroupCounter.deleteMany({ where: { semester_id: semesterId } });
     await prisma.studentListTransaction.deleteMany({ where: { semester_id: semesterId } });
     await prisma.status.deleteMany({ where: { id: statusId } });
     await prisma.category.deleteMany({ where: { id: categoryId } });

@@ -15,7 +15,7 @@ process.env.JWT_SECRET ??= "group-create-race-test-secret";
 const { prisma } = await import("../api/prisma/client.js");
 const { Prisma } = await import("../api/prisma/generated/prisma/client.js");
 const { default: groupRoutes } = await import("../api/routes/group/groupRoutes.js");
-const { createToken } = await import("../api/utils/auth/auth.js");
+const { createLocalToken } = await import("../api/utils/auth/auth.js");
 
 const app = express();
 app.use(express.json());
@@ -27,10 +27,10 @@ const suffix = randomBytes(5).toString("hex");
 const semesterId = `sem-${suffix}`;
 const courseId = `COMP-${suffix}`;
 const nim = (tag: string) => `${tag}-${suffix}`;
-const token = createToken(
-  nim("CALLER"), "BN-TEST", "Race Test Student", `caller-${suffix}@group-race.example.test`,
-  ["Student"], "", "", "Student", undefined, 0, true,
-).token;
+const callerEmail = `caller-${suffix}@group-race.example.test`;
+// Signed in before(), since a session needs a real user row; the file still
+// loads without TEST_DATABASE_URL.
+let token = "";
 
 const createGroup = (classId: string, studentIds: string[]) => request(app)
   .post("/api/group/student/insert")
@@ -49,13 +49,19 @@ const rowsIn = (classId: string) => prisma.temporaryGroup.findMany({
 
 before(async () => {
   if (!databaseUrl) return;
+  const caller = await prisma.user.create({ data: {
+    email: callerEmail, name: "Race Test Student", role: "Student", user_type: "student", student_id: nim("CALLER"),
+  } });
+  token = createLocalToken(caller).token;
   await enrol("SHARED", [nim("S"), nim("X"), nim("Y")]);
 });
 
 after(async () => {
   if (databaseUrl) {
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId } });
+    await prisma.classGroupCounter.deleteMany({ where: { semester_id: semesterId } });
     await prisma.studentListTransaction.deleteMany({ where: { semester_id: semesterId } });
+    await prisma.user.deleteMany({ where: { email: callerEmail } });
   }
   await prisma.$disconnect();
 });
@@ -96,17 +102,60 @@ describe("concurrent group creation against MySQL", {
     }
   });
 
-  it("numbers a new group one past the highest, without refilling a deleted group's number", async () => {
-    const students = [nim("N1"), nim("N2"), nim("N3")];
+  it("creates every group in a burst of simultaneous requests in one class", async () => {
+    const BURST = 20;
+    const students = Array.from({ length: BURST }, (_, i) => nim(`B${i}`));
+    await enrol("BURST", students);
+    const responses = await Promise.all(students.map((studentId) => createGroup("BURST", [studentId])));
+    const statuses = responses.map((response) => response.status);
+    assert.deepEqual(statuses, students.map(() => 200), JSON.stringify(responses.map((response) => response.body)));
+    const numbers = (await rowsIn("BURST")).map((row) => row.group).sort((a, b) => a - b);
+    assert.deepEqual(numbers, students.map((_, i) => i + 1));
+  });
+
+  it("creates every group when several classes form groups at once", async () => {
+    const classes = Array.from({ length: 8 }, (_, i) => `M${i}`);
+    const studentsOf = (classId: string) => [0, 1, 2].map((i) => nim(`${classId}S${i}`));
+    for (const classId of classes) await enrol(classId, studentsOf(classId));
+    const responses = await Promise.all(classes.flatMap((classId) =>
+      studentsOf(classId).map((studentId) => createGroup(classId, [studentId]))));
+    assert.deepEqual(responses.map((response) => response.status), responses.map(() => 200),
+      JSON.stringify(responses.map((response) => response.body)));
+    for (const classId of classes) {
+      const numbers = (await rowsIn(classId)).map((row) => row.group).sort((a, b) => a - b);
+      assert.deepEqual(numbers, [1, 2, 3], classId);
+    }
+  });
+
+  it("never reuses a deleted group's number, even the highest", async () => {
+    const students = [nim("N1"), nim("N2"), nim("N3"), nim("N4")];
     await enrol("NUMBERS", students);
     for (const studentId of students.slice(0, 2)) {
       assert.equal((await createGroup("NUMBERS", [studentId])).status, 200);
     }
-    // Group 1 leaves, so the class has only group 2.
+    // Group 1 leaves: the next group is past the highest, not in the gap.
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId, class: "NUMBERS", group: 1 } });
-    const response = await createGroup("NUMBERS", [students[2]!]);
+    const third = await createGroup("NUMBERS", [students[2]!]);
+    assert.equal(third.status, 200, JSON.stringify(third.body));
+    assert.equal(third.body.data[0].group, 3);
+    // Group 3, now the highest, leaves. A lecturer's stale page still showing
+    // "group 3" must not match the next group.
+    await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId, class: "NUMBERS", group: 3 } });
+    const fourth = await createGroup("NUMBERS", [students[3]!]);
+    assert.equal(fourth.status, 200, JSON.stringify(fourth.body));
+    assert.equal(fourth.body.data[0].group, 4);
+  });
+
+  it("numbers past groups saved before the class had a counter", async () => {
+    const students = [nim("L1"), nim("L2")];
+    await enrol("LEGACY", students);
+    await prisma.temporaryGroup.create({ data: {
+      semester_id: semesterId, course_id: courseId, class: "LEGACY", group: 7,
+      student_id: students[0]!, student_name: "L1", student_binusian_id: "L1",
+    } });
+    const response = await createGroup("LEGACY", [students[1]!]);
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    assert.equal(response.body.data[0].group, 3);
+    assert.equal(response.body.data[0].group, 8);
   });
 
   it("refuses a second row for a student in the same class at the database level", async () => {

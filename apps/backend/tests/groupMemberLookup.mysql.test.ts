@@ -92,6 +92,7 @@ before(async () => {
 after(async () => {
   if (databaseUrl) {
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId } });
+    await prisma.classGroupCounter.deleteMany({ where: { semester_id: semesterId } });
     await prisma.studentListTransaction.deleteMany({ where: { semester_id: semesterId } });
     await prisma.user.deleteMany({ where: { email: { endsWith: `@${emailDomain}` } } });
   }
