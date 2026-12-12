@@ -125,13 +125,13 @@ before(async () => {
   lecturerToken = createLocalToken(lecturer).token;
   await reserveGroup(1, [leaderId, `M-${suffix}`]);
   await reserveGroup(3, [`A-${suffix}`]);
-  await reserveGroup(6, [leaderId, `member-${suffix}`]);
 });
 
 after(async () => {
   if (databaseUrl) {
     await prisma.project.deleteMany({ where: { lecturer_id: { in: [lecturerId, altLecturerId] } } });
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId } });
+    await prisma.classGroupCounter.deleteMany({ where: { semester_id: semesterId } });
     await prisma.studentListTransaction.deleteMany({ where: { semester_id: semesterId } });
     await prisma.status.deleteMany({ where: { id: statusId } });
     await prisma.category.deleteMany({ where: { id: categoryId } });
@@ -331,6 +331,9 @@ describe("project insert concurrency against MySQL", {
 
   it("lets another saved group member resubmit as the leader", async () => {
     const memberId = `member-${suffix}`;
+    // Reserved here, not in before(): the leader waits in group 1 until its
+    // submission above clears them, and a student waits in one group per class.
+    await reserveGroup(6, [leaderId, memberId]);
     const first = await submit({ ...payload(), group: 6, group_members: [memberId] });
     assert.equal(first.status, 200, JSON.stringify(first.body));
     const second = await submit({ ...payload(), group: 6, student_leader_id: memberId, group_members: [leaderId] });

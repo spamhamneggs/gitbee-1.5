@@ -38,6 +38,18 @@ export function normalizeStudentIds(studentIds: string[]): string[] {
     return result;
 }
 
+/** IDs (trimmed, first spelling) that appear more than once, ignoring case and blank entries. */
+export function findRepeatedIds(studentIds: string[]): string[] {
+    const counts = new Map<string, { studentId: string; count: number }>();
+    for (const raw of studentIds) {
+        const studentId = raw.trim();
+        if (!studentId) continue;
+        const entry = counts.get(idKey(studentId)) ?? { studentId, count: 0 };
+        entry.count++;
+        counts.set(idKey(studentId), entry);
+    }
+    return [...counts.values()].filter((entry) => entry.count > 1).map((entry) => entry.studentId);
+}
 /**
  * The name and Binusian ID stored for a group member: the student's user row
  * first, then the name on the class roster, then the NIM itself, so a member is
