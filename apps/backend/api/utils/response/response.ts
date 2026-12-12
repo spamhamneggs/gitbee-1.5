@@ -2,20 +2,8 @@ import { defaultResponse } from '../../models/generic/response.js';
 import axios from 'axios';
 import type { Response } from 'express';
 
-type Cookie = {
-    name: string,
-    value: string,
-    expires?: Date,
-}
-
-export function sendSuccessResponse(res: Response, data: unknown, cookie?: Cookie) {
-    if (cookie) {
-        res.cookie(cookie.name, cookie.value, {
-            httpOnly: false,
-            secure: false,
-            expires: cookie.expires,
-        })
-    }
+// The session cookie is set with utils/auth/sessionCookie.ts.
+export function sendSuccessResponse(res: Response, data: unknown) {
     res.status(200).json({
         message: "successful",
         status: true,

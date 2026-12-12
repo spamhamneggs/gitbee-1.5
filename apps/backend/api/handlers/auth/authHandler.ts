@@ -1,14 +1,14 @@
 import { z } from "zod";
 import type { NextFunction, Request, Response } from "express";
-import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, parseJwt, rejectSession } from "../../utils/auth/auth.js";
+import { createLocalToken, createRoleToken, createToken, getLocalNim, getLocalRoles, MicrosoftJwksUnavailableError, MicrosoftSsoConfigurationError, rejectSession, verifyMicrosoftIdToken } from "../../utils/auth/auth.js";
 import { getErrorMessage, sendSuccessResponse, sendErrorResponse, ServiceError } from "../../utils/response/response.js";
 import AuthService from "../../services/auth/authService.js";
 import { isLocalLoginEnabled, isSsoBypassEnabled } from "../../utils/auth/devBypass.js";
+import { clearSessionCookie, sessionCookieName, setSessionCookie } from "../../utils/auth/sessionCookie.js";
 import { checkResolvedUserRateLimit } from "../../middlewares/loginRateLimitMiddleware.js";
 
 type LocalUser = NonNullable<Awaited<ReturnType<typeof AuthService.findLocalUser>>>;
-
-const cookieName = () => process.env.COOKIE_NAME ?? "gitbee_token";
+type MicrosoftIdTokenVerifier = typeof verifyMicrosoftIdToken;
 
 const localSession = (user: LocalUser, roles: string[], activeRole = roles[0]!) => ({
     nim: getLocalNim(user),
@@ -17,12 +17,6 @@ const localSession = (user: LocalUser, roles: string[], activeRole = roles[0]!) 
     roles,
     activeRole,
     authMethod: "local" as const,
-});
-
-const sessionCookie = (token: { token: string; expires: Date }) => ({
-    name: cookieName(),
-    value: token.token,
-    expires: token.expires,
 });
 
 const sessionSchema = z.object({
@@ -34,6 +28,7 @@ const sessionSchema = z.object({
     role: z.array(z.string()).min(1),
     activeRole: z.string().optional(),
     authMethod: z.enum(["sso", "local"]).optional(),
+    // Only cookies issued before 5.9 carry it; it marks an old SSO cookie.
     microsoftToken: z.string().optional(),
 });
 
@@ -55,29 +50,42 @@ function readSession(claims: unknown) {
     };
 }
 
+// Only a session read from the cookie is replaced; a bearer token never gets one.
+function isLegacySessionCookie(req: Request, claims: Record<string, unknown>) {
+    const cookie = req.cookies?.[sessionCookieName()];
+    return typeof cookie === "string" && cookie.length > 0 && "microsoftToken" in claims;
+}
+
 function sendSessionResponse(
     res: Response,
     session: NonNullable<ReturnType<typeof readSession>>,
     token: { token: string; expires: Date },
     legacyData: Record<string, unknown> = {},
 ) {
-    res.set("Cache-Control", "no-store");
+    setSessionCookie(res, token);
     return sendSuccessResponse(res, {
         nim: session.nim,
         Name: session.name,
         Email: session.email,
         Role: session.roles,
         ActiveRole: session.activeRole,
+        // Kept empty for older clients; the Microsoft token is never sent back.
         MicrosoftToken: "",
         ...legacyData,
         session,
-    }, sessionCookie(token));
+    });
 }
 
 export default class AuthHandler {
     static session(req: Request, res: Response) {
         const session = readSession(res.locals.authPayload);
         if (!session) return rejectSession(req, res);
+        // A cookie issued before 5.9 is still readable by page scripts and has
+        // the old Microsoft-token claim. Every page load asks for the session,
+        // so swap it once for a hardened copy with the same identity and expiry.
+        if (isLegacySessionCookie(req, res.locals.authPayload)) {
+            setSessionCookie(res, createRoleToken(res.locals.authPayload, session.activeRole, session.authMethod));
+        }
         return sendSuccessResponse(res, session);
     }
 
@@ -92,8 +100,7 @@ export default class AuthHandler {
     }
 
     static logout(_req: Request, res: Response) {
-        res.clearCookie(process.env.COOKIE_NAME ?? "gitbee_token", { path: "/" });
-        res.set("Cache-Control", "no-store");
+        clearSessionCookie(res);
         return sendSuccessResponse(res, { message: "Signed out" });
     }
 
@@ -185,7 +192,8 @@ export default class AuthHandler {
                 ? res.locals.localActiveRole
                 : roles[0];
             const token = createLocalToken(user, activeRole);
-            return sendSuccessResponse(res, { message: "Password updated successfully" }, sessionCookie(token));
+            setSessionCookie(res, token);
+            return sendSuccessResponse(res, { message: "Password updated successfully" });
         } catch (error) {
             if (error instanceof ServiceError) {
                 return sendErrorResponse(res, error.message, error.status);
@@ -215,29 +223,54 @@ export default class AuthHandler {
         }
     }
 
-    static async login(req: Request, res: Response) {
+    static login = createMicrosoftLoginHandler();
+}
+
+export function createMicrosoftLoginHandler(verifyIdToken: MicrosoftIdTokenVerifier = verifyMicrosoftIdToken) {
+    return async (req: Request, res: Response, next: NextFunction) => {
         const schema = z.object({
-            microsoft_token: z.string(),
+            microsoft_token: z.string().optional(),
             role: z.string().optional()
         });
 
-        const valid = schema.safeParse(req.body);
+        const valid = schema.safeParse(req.body ?? {});
         if (valid.success != true) {
             return sendErrorResponse(res, valid?.error?.issues[0]?.message, 400);
         }
+        const microsoftToken = valid.data.microsoft_token;
+        if (!microsoftToken?.trim()) {
+            return sendErrorResponse(res, "Microsoft ID token is required", 401);
+        }
 
         try {
-            const microsoftToken = valid.data.microsoft_token;
-            const decodedToken = parseJwt(microsoftToken);
-
-            const email = decodedToken.preferred_username || decodedToken.unique_name;
-            const name = decodedToken.name;
-
-            if (!email || !name) {
-                return sendErrorResponse(res, "Invalid token: Missing email or name", 400);
+            let verifiedToken;
+            try {
+                verifiedToken = await verifyIdToken(microsoftToken);
+            } catch (error) {
+                return sendErrorResponse(
+                    res,
+                    error instanceof MicrosoftSsoConfigurationError
+                        ? "Microsoft SSO is not configured"
+                        : error instanceof MicrosoftJwksUnavailableError
+                            ? "Microsoft identity service is temporarily unavailable"
+                            : "Invalid Microsoft ID token",
+                    error instanceof MicrosoftJwksUnavailableError ? 503 : 401,
+                );
             }
 
-            const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(email);
+            const {
+                email,
+                name,
+                tenantId: microsoftTenantId,
+                subject: microsoftSubject,
+            } = verifiedToken;
+            if (!name?.trim()) {
+                return sendErrorResponse(res, "Invalid Microsoft ID token", 401);
+            }
+            const { user, isStaff, roles, nim, username } = await AuthService.resolveSsoAccount(
+                microsoftTenantId,
+                microsoftSubject,
+            );
 
             let activeRole: string | undefined;
             if (valid.data.role) {
@@ -257,17 +290,13 @@ export default class AuthHandler {
                 name.toLowerCase(),
                 email.toLowerCase(),
                 roles,
-                microsoftToken,
                 "",
                 activeRole,
-                user?.id,
-                user?.credential_version ?? 0,
-                user === null,
+                user.id,
+                user.credential_version,
+                microsoftTenantId,
+                microsoftSubject,
             );
-
-            if (!process.env.COOKIE_NAME) {
-                return sendErrorResponse(res, "Cookie name is not configured", 500);
-            }
 
             return sendSessionResponse(res, {
                 nim,
@@ -278,13 +307,12 @@ export default class AuthHandler {
                 authMethod: "sso",
             }, token, {
                 BinusianId: username,
-                MicrosoftToken: microsoftToken
             });
         } catch (error) {
             if (error instanceof ServiceError) {
                 return sendErrorResponse(res, error.message, error.status);
             }
-            return sendErrorResponse(res, getErrorMessage(error), 400);
+            return next(error);
         }
-    }
+    };
 }

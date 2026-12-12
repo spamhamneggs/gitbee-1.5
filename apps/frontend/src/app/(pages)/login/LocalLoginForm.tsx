@@ -51,7 +51,7 @@ export default function LocalLoginForm() {
         if (!idToken) {
           const tokenResponse = await instance.acquireTokenSilent({
             account: selectedAccount,
-            scopes: ["user.read"],
+            scopes: ["openid", "profile", "email", "user.read"],
           });
           idToken = tokenResponse?.idToken || selectedAccount.idToken || "";
         }
@@ -117,7 +117,7 @@ export default function LocalLoginForm() {
 
     setError(null);
     const loginRequest = {
-      scopes: ["user.read"],
+      scopes: ["openid", "profile", "email", "user.read"],
       prompt: "select_account",
     };
 
@@ -159,7 +159,7 @@ export default function LocalLoginForm() {
           </p>
         ) : (
           <>
-            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <form method="post" action="/login" onSubmit={handleSubmit} className="space-y-4" noValidate>
               <div>
                 <label
                   htmlFor="identifier"

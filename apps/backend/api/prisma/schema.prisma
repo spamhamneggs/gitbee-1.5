@@ -20,6 +20,8 @@ model User {
   role          String   @db.VarChar(50)
   password      String?  @db.VarChar(255)
   credential_version Int @default(0)
+  microsoft_tenant_id String?  @db.VarChar(36)
+  microsoft_subject String?    @db.VarChar(255)
   user_type     String?  @db.VarChar(50)
   binusian_id   String?  @unique @db.VarChar(150)
   student_id    String?  @unique @db.VarChar(50)
@@ -30,6 +32,7 @@ model User {
   created_at    DateTime @default(now())
   hopMajors     HoPMajor[]
 
+  @@unique([microsoft_tenant_id, microsoft_subject], map: "user_microsoft_tenant_id_microsoft_subject_key")
   @@map("user")
 }
 

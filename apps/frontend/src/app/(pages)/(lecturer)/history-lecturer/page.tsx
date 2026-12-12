@@ -89,11 +89,11 @@ const Page = () => {
     fetchHistroyData();
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state, react-you-might-not-need-an-effect/no-initialize-state, @eslint-react/exhaustive-deps -- chained fetch timing must be preserved: depending on fetchData would alter the request pattern, and the semester list can only be populated asynchronously after mount */
+  /* eslint-disable @eslint-react/exhaustive-deps -- chained fetch timing must be preserved: depending on fetchData would alter the request pattern, and the semester list can only be populated asynchronously after mount */
   useEffect(() => {
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state, react-you-might-not-need-an-effect/no-initialize-state, @eslint-react/exhaustive-deps */
+  /* eslint-enable @eslint-react/exhaustive-deps */
 
   const fetchHistroyData = async () => {
     const resultHistoryOutstandingData = await getHistoryByLecturer(
@@ -104,11 +104,11 @@ const Page = () => {
     setHistoryOutstandingProject(resultHistoryOutstandingData?.data);
   };
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state, @eslint-react/exhaustive-deps -- server fetch cannot be computed during render, and fetch timing must be preserved: depending on fetchHistroyData would refetch when its closure values change */
+  /* eslint-disable @eslint-react/exhaustive-deps -- server fetch cannot be computed during render, and fetch timing must be preserved: depending on fetchHistroyData would refetch when its closure values change */
   useEffect(() => {
     fetchHistroyData();
   }, [search, currentSemester]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state, @eslint-react/exhaustive-deps */
+  /* eslint-enable @eslint-react/exhaustive-deps */
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">

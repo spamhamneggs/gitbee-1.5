@@ -109,7 +109,7 @@ export default class ProjectService {
             group: Number(params.group)
         };
 
-        // Local lookups replace the two Atlantis HTTP calls per group member:
+        // Local lookups replace the two external HTTP calls per group member:
         // the user table wins, then the group's temporary roster (members who
         // have not logged in yet), then the names on the project being
         // replaced, then the NIM.

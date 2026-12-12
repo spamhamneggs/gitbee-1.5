@@ -22,18 +22,26 @@ const sessionUsers = new Map([
   [101, {
     id: 101, email: "test@example.com", role: "Admin", user_type: "staff",
     student_id: null, lecturer_code: "test-user", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [102, {
     id: 102, email: "lecturer@example.com", role: "Lecturer", user_type: "staff",
     student_id: null, lecturer_code: "lecturer-user", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [103, {
     id: 103, email: "student@example.com", role: "Student", user_type: "student",
     student_id: "student-user", lecturer_code: null, credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
   [104, {
     id: 104, email: "claims@example.com", role: "Admin", user_type: "staff",
     student_id: null, lecturer_code: "claims-admin", credential_version: 0,
+    microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+    microsoft_subject: "test-microsoft-subject",
   }],
 ]);
 
@@ -61,9 +69,11 @@ const authToken = createToken(
   "test@example.com",
   ["Admin", "Lecturer"],
   "",
-  "",
   "Admin",
-  101
+  101,
+  0,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const lecturerToken = createToken(
   "lecturer-user",
@@ -72,15 +82,20 @@ const lecturerToken = createToken(
   "lecturer@example.com",
   ["Lecturer"],
   "",
-  "",
   "Lecturer",
-  102
+  102,
+  0,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const tokenWithClaims = (claims: Record<string, unknown>) =>
   jwt.sign({
     exp: Math.floor(Date.now() / 1000) + 3600,
     nim: "claims-admin", email: "claims@example.com", userId: 104,
     activeRole: "Admin", authMethod: "sso", credentialVersion: 0,
+    ssoVerificationVersion: 3,
+    microsoftTenantId: "11111111-2222-4333-8444-555555555555",
+    microsoftSubject: "test-microsoft-subject",
     ...claims,
   }, "admin-csv-upload-test-secret");
 const adminStringToken = tokenWithClaims({ role: "Admin,Lecturer" });
@@ -96,9 +111,11 @@ const studentToken = createToken(
   "student@example.com",
   ["Student"],
   "",
-  "",
   "Student",
-  103
+  103,
+  0,
+  "11111111-2222-4333-8444-555555555555",
+  "test-microsoft-subject"
 ).token;
 const delimitedRoleToken = tokenWithClaims({ role: "Admin,Lecturer" });
 
@@ -982,6 +999,8 @@ describe("Admin CSV uploads", () => {
       student_id: null,
       lecturer_code: "lecturer-user",
       credential_version: 0,
+      microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+      microsoft_subject: "test-microsoft-subject",
     });
 
     const response = await request(app)

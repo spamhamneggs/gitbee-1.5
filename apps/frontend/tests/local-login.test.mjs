@@ -295,7 +295,7 @@ test("plain /login visit with cached MSAL accounts keeps the credential form and
   const ssoButton = findSsoButton();
   await ssoButton.props.onClick();
   assert.deepEqual(msalMock.state.redirects, [
-    { scopes: ["user.read"], prompt: "select_account" },
+    { scopes: ["openid", "profile", "email", "user.read"], prompt: "select_account" },
   ]);
 });
 
@@ -445,4 +445,10 @@ test("next.config.mjs configures a 307 redirect from /login to /login/microsoft 
     if (prevLocalLogin === undefined) delete process.env.NEXT_PUBLIC_ENABLE_LOCAL_LOGIN;
     else process.env.NEXT_PUBLIC_ENABLE_LOCAL_LOGIN = prevLocalLogin;
   }
+});
+
+test("credential form posts to a fixed local action before hydration", () => {
+  const html = mountForm();
+  assert.match(html, /<form[^>]*method="post"/);
+  assert.match(html, /<form[^>]*action="\/login"/);
 });

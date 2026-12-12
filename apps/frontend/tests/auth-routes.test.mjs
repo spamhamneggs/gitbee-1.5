@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
 import jwt from "jsonwebtoken";
@@ -102,4 +103,22 @@ test("switching the active role keeps both assigned staff dashboards available",
     assert.equal(check("/dashboard-lecturer", token).headers.get("x-middleware-next"), "1");
     assert.equal(check("/dashboard", token).status, 307);
   }
+});
+
+// Task 5.9 (GB-04, GB-15): the cookie is httpOnly, so browser code gets identity
+// from GET /api/auth/session. Only this server-side proxy may read or decode it.
+test("only the Next proxy reads or decodes the session cookie", async () => {
+  const src = new URL("../src/", import.meta.url);
+  const offenders = [];
+  for (const entry of await readdir(src, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(ts|tsx|js|jsx|mjs)$/.test(entry.name)) continue;
+    const path = join(entry.parentPath, entry.name).replaceAll("\\", "/");
+    const code = await readFile(path, "utf8");
+    const allowed = path.endsWith("/src/proxy.tsx") || path.endsWith("/src/lib/auth.ts");
+    if (/js-cookie|document\.cookie/.test(code)) offenders.push(`${path}: reads cookies in the browser`);
+    if (!allowed && /jsonwebtoken|jwt-decode|decodeJwt|SESSION_COOKIE_NAME|cookies\(\)/.test(code)) {
+      offenders.push(`${path}: reads or decodes the session cookie`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });

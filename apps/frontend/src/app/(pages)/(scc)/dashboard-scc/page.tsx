@@ -11,7 +11,6 @@ import {
 import DashboardSccComponent from "@/app/components/dashboard-scc/DashboardSccComponent";
 import ProjectDetailScc from "@/app/components/dashboard-scc/ProjectDetailScc";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import { BsCalendar4Range } from "react-icons/bs";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import DDMenu from "@/app/components/DDMenu";
@@ -31,7 +30,7 @@ const Page = () => {
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
   useEffect(() => {
     const fetchData = async () => {
       const resultListSemester = await getAllSemester();
@@ -45,7 +44,7 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const fetchProjectData = useCallback(async () => {
     const resultProject = await getAllProjects(
@@ -118,7 +117,7 @@ const Page = () => {
       ></div>
       {!showDevelopers && (
         <div
-          className={`sticky top-20 sm:top-28 2xl:top-7 z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-full sm:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
+          className={`sticky top-20 sm:top-28 ${expand ? "" : "2xl:top-7"} z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-full sm:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
         >
           <div className="relative w-full flex justify-start items-center h-full">
             <CiSearch
@@ -154,7 +153,6 @@ const Page = () => {
           </div>
         </div>
       )}
-      <Toaster />
       {showDevelopers ? (
         <ProjectDetailScc
           setShowDevelopers={setShowDevelopers}
@@ -166,6 +164,7 @@ const Page = () => {
         />
       ) : (
         <DashboardSccComponent
+          focusOnMount={Boolean(selectedDetailProject)}
           setShowDevelopers={setShowDevelopers}
           setSelectedDetailProject={setSelectedDetailProject}
           showDevelopers={showDevelopers}

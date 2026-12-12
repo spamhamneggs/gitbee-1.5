@@ -14,10 +14,10 @@ import {
   getAllProjects,
   getAllTech,
 } from "./actions";
+import { getAllSemester, getCurrentSemester } from "@/app/(pages)/(student)/dashboard/action";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import { BsCalendar4Range } from "react-icons/bs";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toaster";
 import ProjectDetailHop from "@/app/components/dashboard-hop/ProjectDetailHop";
 import DashboardHopComponent from "@/app/components/dashboard-hop/DashboardHopComponent";
 
@@ -36,15 +36,34 @@ const Page = () => {
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
   const [project, setProject] = useState<any>([]);
-  const [projectsMajorId, setProjectsMajorId] = useState("");
+  const [projectsKey, setProjectsKey] = useState("");
   const [projectRefreshVersion, setProjectRefreshVersion] = useState(0);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
   const [listSemester, setListSemester] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
+  const [semesterError, setSemesterError] = useState("");
+  const [semesterRevision, setSemesterRevision] = useState(0);
+  const semesterId = currentSemester?.data?.SemesterId as string | undefined;
+  const selectionKey = `${selectedMajorFilter}:${semesterId ?? ""}`;
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([getAllSemester(controller.signal), getCurrentSemester(controller.signal)])
+      .then(([semesters, active]) => {
+        if (controller.signal.aborted) return;
+        if (!semesters.success || !active.success) { setSemesterError("Could not load semesters. Please try again."); return; }
+        setSemesterError("");
+        setListSemester(semesters);
+        const selected = active.data ?? semesters.data[0];
+        const id = selected?.SemesterId ?? selected?.SemesterID;
+        setCurrentSemester(id ? { data: { SemesterId: id, Description: selected.Description } } : null);
+      });
+    return () => controller.abort();
+  }, [semesterRevision]);
+
+
   useEffect(() => {
     const fetchData = async () => {
       const resultCategory = await getAllCategory();
@@ -66,7 +85,7 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -110,23 +129,22 @@ const Page = () => {
   const fetchProjectData = useCallback(async () => {
     const requestId = ++projectRequestIdRef.current;
     setProject([]);
-    setProjectsMajorId("");
-    if (!selectedMajorFilter) {
+    setProjectsKey("");
+    if (!selectedMajorFilter || !semesterId) {
       return;
     }
     const resultProject = await getAllProjects(
       search,
       selectedMajorFilter,
-      "be992b30-4b38-4361-8404-25f2d6912754",
-      "COMP6100001"
+      semesterId
     );
 
     if (requestId !== projectRequestIdRef.current) return;
     if (resultProject?.success) {
       setProject(resultProject?.data);
-      setProjectsMajorId(selectedMajorFilter);
+      setProjectsKey(selectionKey);
     }
-  }, [search, selectedMajorFilter]);
+  }, [search, selectedMajorFilter, semesterId, selectionKey]);
 
   useEffect(() => {
     fetchProjectData();
@@ -151,7 +169,7 @@ const Page = () => {
       ></div>
       {!showDevelopers && (
         <div
-          className={`sticky top-20 sm:top-28 2xl:top-7 z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-full sm:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
+          className={`sticky top-20 sm:top-28 ${expand ? "" : "2xl:top-7"} z-10 w-full flex flex-col lg:flex-row justify-between items-center gap-2 sm:gap-5 px-5 sm:px-9 h-auto lg:h-[5.25rem] transition-all ease-in-out duration-300 bg-gray-50 pb-3 sm:pb-7`}
         >
           <div className="relative w-full flex justify-start items-center h-full">
             <CiSearch
@@ -182,9 +200,10 @@ const Page = () => {
               </select>
             )}
           </div>
+          <DDMenuSemester options={listSemester} currentSemester={currentSemester} setCurrentSemester={setCurrentSemester} filter="Semester" icon={<BsCalendar4Range className="h-4 w-4" />} />
         </div>
       )}
-      <Toaster />
+      {semesterError && <p role="alert" className="px-9 py-4 text-red-700">{semesterError} <button type="button" className="underline" onClick={() => setSemesterRevision((value) => value + 1)}>Retry</button></p>}
       {showDevelopers ? (
         <ProjectDetailHop
           setShowDevelopers={setShowDevelopers}
@@ -196,12 +215,13 @@ const Page = () => {
         />
       ) : (
         <DashboardHopComponent
+          focusOnMount={Boolean(selectedDetailProject)}
           setShowDevelopers={setShowDevelopers}
           setSelectedDetailProject={setSelectedDetailProject}
           showDevelopers={showDevelopers}
           expand={expand}
           handleScrollToTop={handleScrollToTop}
-          projects={projectsMajorId === selectedMajorFilter ? project : []}
+          projects={projectsKey === selectionKey ? project : []}
         />
       )}
     </motion.div>

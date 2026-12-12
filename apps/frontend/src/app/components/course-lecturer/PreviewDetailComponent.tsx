@@ -158,18 +158,18 @@ function PreviewDetailComponent(props: PreviewDetailProps) {
                     src="/images/image-1.webp"
                     className="w-full rounded-md"
                     /> */}
-              <Image
+              {props.selectedPreviewProject?.projectDetail?.thumbnail?.trim() && <Image
                 src={props.selectedPreviewProject?.projectDetail?.thumbnail}
                 width={800}
                 height={500}
                 alt="Project thumbnail"
                 unoptimized
                 className="w-full h-auto rounded-md border object-cover"
-              />
+              />}
             </div>
           </div>
           <div className="w-full h-96 my-3 flex overflow-auto gap-3">
-            {props.selectedPreviewProject?.galleries.map((gallery: any) => (
+            {props.selectedPreviewProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
                 key={gallery?.image}
                 src={gallery?.image}

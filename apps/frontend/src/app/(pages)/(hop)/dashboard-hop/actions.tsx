@@ -53,12 +53,12 @@ export const getAllTech = async () => {
 export const getAllProjects = async (
   search: string,
   major_id: string,
-  semester_id: string,
-  course_id: string
+  semester_id: string
 ) => {
+  if (!semester_id || !major_id) return { success: false, message: "Select a semester and major." };
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/hop/dashboard?search=${search}&major_id=${major_id}&semester_id=${semester_id}`,
+      `${process.env.NEXT_PUBLIC_BACKEND_API}project/hop/dashboard?${new URLSearchParams({ search, major_id, semester_id })}`,
       { credentials: "include" }
     );
     const result = await response.json();

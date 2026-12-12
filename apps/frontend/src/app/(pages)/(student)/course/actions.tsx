@@ -104,7 +104,7 @@ export const insertProject = async ({
       description,
       status_id: 1,
       category_id: Number(categoryId),
-      major_id: 6,
+      major_id: majorId,
       gallery: galleryBase64,
       group_members: groupMembersId,
       technology_ids: selectedTechnologies,
@@ -128,9 +128,12 @@ export const insertProject = async ({
     if (response.ok && result.status) {
       return { success: true, data: result.data || "" };
     } else {
+      const reason = Array.isArray(result.errors) ? result.errors.join(", ") : result.errors;
       return {
         success: false,
-        message: result.message || "Failed to insert project",
+        message: typeof reason === "string" && reason.trim()
+          ? reason
+          : "Your project could not be submitted. Please try again.",
       };
     }
   } catch (error: any) {

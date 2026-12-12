@@ -1,11 +1,13 @@
 import Link from "next/link";
 import Image from "next/image";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BsGlobe2 } from "react-icons/bs";
 import { motion } from "framer-motion";
 import { IoIosArrowRoundBack, IoIosVideocam } from "react-icons/io";
 import { SiGithub } from "react-icons/si";
 import { setProjectStatus } from "@/app/(pages)/(scc)/dashboard-scc/actions";
+
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 interface ProjectDetailSccProps {
   setShowDevelopers: (value: boolean) => void;
@@ -20,30 +22,42 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
   const [toggleStatus, setToggleStatus] = useState(-1);
   const [showConfirmFinalize, setShowConfirmFinalize] = useState(false);
 
+  const backRef = useRef<HTMLButtonElement>(null);
+  const finalizeRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { backRef.current?.focus(); }, []);
+
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: { opacity: 1, transition: { duration: 1 } },
   };
 
   const confirmStatus = async () => {
-    const result = await setProjectStatus(
-      props.selectedDetailProject?.id,
-      toggleStatus
-    );
-    if (result?.success) {
+    if (pendingRef.current || toggleStatus < 0) return;
+    pendingRef.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await setProjectStatus(props.selectedDetailProject?.id, toggleStatus);
+      if (!result?.success) {
+        setError("Project could not be finalized. Please try again.");
+        return;
+      }
       props.toast({
         title: "Project has been successfully finalized.",
         description: `${props.selectedDetailProject?.projectDetail?.title} has been successfully finalized`,
       });
-    } else {
-      props.toast({
-        title: "Oops! Something went wrong!",
-        description: `${props.selectedDetailProject?.projectDetail?.title} hasn't successfully finalized. You can try again later`,
-      });
+      setShowConfirmFinalize(false);
+      props.setShowDevelopers(false);
+      props.fetchProjectData();
+    } catch {
+      setError("Project could not be finalized. Please try again.");
+    } finally {
+      pendingRef.current = false;
+      setSaving(false);
     }
-    setShowConfirmFinalize(false);
-    props.setShowDevelopers(false);
-    props.fetchProjectData();
   };
 
   return (
@@ -57,12 +71,12 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
         className={`lg:sticky top-32 sm:w-[30rem] h-full py-2 opacity-100 flex flex-col gap-5 transition-all ease-in-out duration-500 overflow-hidden`}
         variants={containerVariants}
       >
-        <div
-          className="hover:bg-gray-100 p-1.5 cursor-pointer rounded-md flex justify-start items-center w-fit "
+        <button ref={backRef} type="button"
+          className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus hover:bg-gray-100 p-1.5 cursor-pointer rounded-md flex justify-start items-center w-fit "
           onClick={() => props.setShowDevelopers(false)}
         >
           <IoIosArrowRoundBack className="w-7 h-7" /> Back to Dashboard
-        </div>
+        </button>
         <h1 className="text-2xl border-t pt-5 mr-4 hidden lg:block">
           List Developers
         </h1>
@@ -162,18 +176,18 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
                 )}
             </div>
             <div className="sm:w-1/3 mx-2 sm:mx-0">
-              <Image
+              {props.selectedDetailProject?.projectDetail?.thumbnail?.trim() && <Image
                 src={props.selectedDetailProject?.projectDetail?.thumbnail}
                 width={800}
                 height={500}
                 alt="Project thumbnail"
                 unoptimized
                 className="w-full h-auto rounded-md border object-cover"
-              />
+              />}
             </div>
           </div>
           <div className="w-full h-96 my-3 flex overflow-auto gap-3">
-            {props.selectedDetailProject?.galleries?.map((gallery: any) => (
+            {props.selectedDetailProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
                 key={gallery?.image}
                 src={gallery?.image}
@@ -268,8 +282,8 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
         ) : (
           <div className="w-full h-auto flex flex-col md:flex-row justify-end items-end md:items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">
-              <div
-                className={`px-5 py-1 ${
+              <button type="button" aria-pressed={toggleStatus === 0}
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus px-5 py-1 ${
                   toggleStatus == 0
                     ? "bg-red-500 text-white"
                     : "hover:bg-gray-100 text-red-500"
@@ -277,9 +291,9 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
                 onClick={() => setToggleStatus(0)}
               >
                 Not Recommended
-              </div>
-              <div
-                className={`px-5 py-1 ${
+              </button>
+              <button type="button" aria-pressed={toggleStatus === 1}
+                className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus px-5 py-1 ${
                   toggleStatus == 1
                     ? "bg-primary-orange text-white"
                     : "hover:bg-gray-100 text-primary-orange"
@@ -287,58 +301,44 @@ function ProjectDetailScc(props: ProjectDetailSccProps) {
                 onClick={() => setToggleStatus(1)}
               >
                 Recommended
-              </div>
+              </button>
             </div>
-            <button
-              className={`text-white text-sm sm:text-base px-10 py-2 rounded-md ${
+            <button ref={finalizeRef} type="button" disabled={toggleStatus < 0}
+              className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2 text-white text-sm sm:text-base px-10 py-2 rounded-md ${
                 toggleStatus == 1 || toggleStatus == 0
                   ? "cursor-pointer bg-primary-binus"
                   : "cursor-not-allowed bg-gray-500"
               }`}
-              onClick={() => {
-                toggleStatus == 0 || toggleStatus == 1
-                  ? setShowConfirmFinalize(true)
-                  : null;
-              }}
+              onClick={() => { setError(null); setShowConfirmFinalize(true); }}
             >
               Finalize
             </button>
           </div>
         )}
       </motion.div>
-      {showConfirmFinalize && (
-        <div className="fixed top-0 w-screen h-screen bg-black/50 z-[110] flex justify-center items-center">
-          <div className="bg-white w-[40rem] h-fit rounded-md p-10">
-            <h1 className="text-4xl">
-              Are you sure you want to <br />
-              {toggleStatus == 0 ? (
-                <span className="text-red-500">
-                  Not Recommended This Project
-                </span>
-              ) : (
-                <span className="text-primary-orange">
-                  Recommended This Project to HOP
-                </span>
-              )}
-              ?
-            </h1>
-            <div className="flex justify-end items-center gap-5 mt-5 text-xl">
-              <button
-                className="bg-red-500 text-white px-5 py-1 rounded-md"
-                onClick={() => setShowConfirmFinalize(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="bg-primary-binus text-white px-5 py-1 rounded-md"
-                onClick={confirmStatus}
-              >
-                Finalize
-              </button>
-            </div>
+      <Dialog open={showConfirmFinalize} onOpenChange={(open) => { if (!pendingRef.current) setShowConfirmFinalize(open); }}>
+        <DialogContent
+          className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl"
+          onEscapeKeyDown={(event) => { if (pendingRef.current) event.preventDefault(); }}
+          onCloseAutoFocus={(event) => { event.preventDefault(); finalizeRef.current?.focus(); }}
+        >
+          <DialogTitle>{toggleStatus === 1 ? "Recommend this project to HoP?" : "Mark this project as not recommended?"}</DialogTitle>
+          <DialogDescription>Confirm your recommendation. This decision will be saved for this project.</DialogDescription>
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <div className="mt-3 flex justify-end gap-3">
+            <button type="button" disabled={saving}
+              className="rounded-md border px-5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus disabled:opacity-50"
+              onClick={() => setShowConfirmFinalize(false)}>
+              Cancel
+            </button>
+            <button type="button" aria-disabled={saving} aria-busy={saving}
+              className="rounded-md bg-primary-binus px-5 py-2 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2 aria-disabled:opacity-50"
+              onClick={confirmStatus}>
+              {saving ? "Finalizing..." : "Finalize"}
+            </button>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </motion.div>
   );
 }

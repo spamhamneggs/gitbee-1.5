@@ -86,7 +86,7 @@ const Page = () => {
     };
   }, [scrollYProgress]);
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-derived-state -- server fetch: the result depends on an async round-trip and cannot be computed during render */
+
   useEffect(() => {
     const fetchProjectData = async () => {
       const resultProject = await getAllProjects(
@@ -99,9 +99,9 @@ const Page = () => {
     };
     fetchProjectData();
   }, [search, selectedCategoryFilter, selectedMajorFilter, currentSemester]);
-  /* eslint-enable react-you-might-not-need-an-effect/no-derived-state */
 
-  /* eslint-disable react-you-might-not-need-an-effect/no-initialize-state -- server fetch: reference data can only be populated asynchronously after mount */
+
+
   useEffect(() => {
     const fetchData = async () => {
       const resultCategory = await getAllCategory();
@@ -118,7 +118,7 @@ const Page = () => {
     };
     fetchData();
   }, []);
-  /* eslint-enable react-you-might-not-need-an-effect/no-initialize-state */
+
 
   const handleScrollToTop = () => {
     window.scrollTo({

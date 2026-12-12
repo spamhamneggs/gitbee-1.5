@@ -1,0 +1,523 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+function elements(node) {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== "object") return [];
+  return [node, ...elements(node.props.children)];
+}
+function text(node) {
+  if (Array.isArray(node)) return node.map(text).join("");
+  if (!node || typeof node === "boolean") return "";
+  return typeof node === "object" ? text(node.props.children) : String(node);
+}
+
+// Run real request effects with deterministic state and UI-only module doubles.
+/* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
+async function harness(path, props = {}, imports = {}) {
+  const source = await readFile(new URL(`../src/app/${path}`, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  });
+  const states = [], setters = [], refs = [], callbacks = [], callbackDependencies = [], dependencies = [], cleanups = [], effects = [];
+  let cursor = 0, refCursor = 0, callbackCursor = 0, effectCursor = 0;
+  const scroll = { onChange() {}, clearListeners() {} };
+  let focused;
+  const attachedRefs = new Set();
+  const jsx = (type, props) => {
+    if (typeof type === "string" && typeof props.ref === "object" && props.ref) {
+      props.ref.current = { focus: () => { focused = { type, props }; } };
+    }
+    if (typeof props.ref === "function" && !attachedRefs.has(props.ref)) {
+      attachedRefs.add(props.ref);
+      props.ref({ focus: () => { focused = { type, props }; } });
+    }
+    return { type, props };
+  };
+  const exports = {};
+  runInNewContext(outputText, {
+    exports, AbortController, console,
+    window: { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {}, scrollTo() {} },
+    require(name) {
+      if (name in imports) return imports[name];
+      if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
+      if (name === "react") return {
+        useState(initial) {
+          const index = cursor++;
+          if (!(index in states)) states[index] = initial;
+          setters[index] ??= (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; };
+          return [states[index], setters[index]];
+        },
+        useRef(initial) { const index = refCursor++; refs[index] ??= { current: initial }; return refs[index]; },
+        useCallback(callback, next) {
+          const index = callbackCursor++;
+          if (!callbackDependencies[index] || next.some((value, offset) => !Object.is(value, callbackDependencies[index][offset]))) {
+            callbacks[index] = callback; callbackDependencies[index] = next;
+          }
+          return callbacks[index];
+        },
+        useEffect(callback, next) {
+          const index = effectCursor++;
+          if (!dependencies[index] || next.some((value, offset) => value !== dependencies[index][offset])) {
+            dependencies[index] = next;
+            effects.push(() => { cleanups[index]?.(); cleanups[index] = callback(); });
+          }
+        },
+      };
+      if (name === "@/app/context/AuthContext") return { useAuth: () => ({ session: { nim: "001", activeRole: "Lecturer" } }) };
+      if (name === "framer-motion") return { motion: { div: "div" }, useScroll: () => ({ scrollYProgress: scroll }) };
+      if (name === "next/link") return { __esModule: true, default: "a" };
+      if (name === "next/image") return { __esModule: true, default: "Image" };
+      if (name === "@/app/components/DDMenuSemester") return { __esModule: true, default: "SemesterPicker" };
+      if (name === "../Card") return { __esModule: true, default: "ProjectCard" };
+      if (name.startsWith("@/app/components/") || name.startsWith("../../../components/") || name.startsWith("../../../../components/")) return { __esModule: true, default: name.split("/").at(-1) };
+      if (name === "@/hooks/use-toast") return { useToast: () => ({ toast() {} }) };
+      if (name.startsWith("@/components/ui/") || name.startsWith("react-icons/")) return new Proxy({}, { get: (_target, key) => key });
+      throw new Error(`Unexpected import: ${name}`);
+    },
+  });
+  const render = () => {
+    cursor = 0; refCursor = 0; callbackCursor = 0; effectCursor = 0;
+    const tree = exports.default(props);
+    for (const effect of effects.splice(0)) effect();
+    return tree;
+  };
+  return {
+    render,
+    get focused() { return focused; },
+    async settle() { for (let i = 0; i < 4; i++) { render(); await tick(); } return render(); },
+    unmount() { for (const cleanup of cleanups) cleanup?.(); },
+  };
+}
+/* eslint-enable @eslint-react/no-unnecessary-use-prefix */
+
+const semesters = [{ SemesterID: "2026-1", Description: "Semester 2026-1" }];
+const course = { course_code: "COMP1", course_name: "Computing", class: "LA01" };
+const dashboard = (overrides = {}) => harness("(pages)/(student)/dashboard/page.tsx", {}, { "./action": {
+  getAllSemester: async () => ({ success: true, data: semesters }),
+  getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } }),
+  getTranscationByStudent: async () => ({ success: true, data: [course] }),
+  ...overrides,
+} });
+
+test("the dashboard waits for a valid semester and loads the student's saved classes", async () => {
+  const requests = [];
+  const page = await dashboard({ getTranscationByStudent: async (...args) => { requests.push(args); return { success: true, data: [course] }; } });
+  assert.match(text(page.render()), /Loading your courses/);
+  const tree = await page.settle();
+  assert.match(text(tree), /Computing/);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][0], "2026-1");
+  assert.equal(requests[0][1], "001");
+  const link = elements(tree).find((node) => node.type === "a");
+  assert.equal(link.props.href.query.semester_id, "2026-1");
+  page.unmount();
+});
+
+test("semester failures are visible and retry recovers the dashboard", async () => {
+  let failed = true;
+  const page = await dashboard({ getAllSemester: async () => failed ? { success: false } : { success: true, data: semesters } });
+  let tree = await page.settle();
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  assert.doesNotMatch(text(tree), /No courses in/);
+  failed = false;
+  elements(tree).find((node) => node.type === "button" && text(node) === "Retry").props.onClick();
+  tree = await page.settle();
+  assert.match(text(tree), /Computing/);
+  page.unmount();
+});
+
+test("no local semesters and no enrolments have distinct empty states", async () => {
+  for (const emptySemesters of [true, false]) {
+    let requests = 0;
+    const page = await dashboard({
+      getAllSemester: async () => ({ success: true, data: emptySemesters ? [] : semesters }),
+      getCurrentSemester: async () => ({ success: true, data: emptySemesters ? null : { SemesterId: "2026-1" } }),
+      getTranscationByStudent: async () => { requests++; return { success: true, data: [] }; },
+    });
+    assert.match(text(await page.settle()), emptySemesters ? /No semesters available yet/ : /No courses in this semester/);
+    assert.equal(requests, emptySemesters ? 0 : 1);
+    page.unmount();
+  }
+});
+
+test("a late course response cannot replace the newly selected semester", async () => {
+  let finish;
+  const page = await dashboard({ getTranscationByStudent: async (id) => id === "2026-1"
+    ? new Promise((resolve) => { finish = resolve; })
+    : { success: true, data: [{ ...course, course_name: "New semester course" }] } });
+  let tree = await page.settle();
+  elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "2026-2" } });
+  tree = await page.settle();
+  assert.match(text(tree), /New semester course/);
+  finish({ success: true, data: [{ ...course, course_name: "Old semester course" }] });
+  tree = await page.settle();
+  assert.doesNotMatch(text(tree), /Old semester course/);
+  page.unmount();
+});
+
+test("semester selection supports both API ID spellings and labels a missing selection", async () => {
+  let chosen;
+  for (const idKey of ["SemesterID", "SemesterId"]) {
+    const picker = await harness("components/DDMenuSemester.tsx", {
+      options: { data: [{ [idKey]: "2026-2", Description: "Semester 2026-2" }] },
+      currentSemester: null, filter: "Semester", setCurrentSemester: (value) => { chosen = value; },
+    });
+    const tree = picker.render();
+    assert.match(text(tree), /Semester/);
+    elements(tree).find((node) => node.type === "DropdownMenuRadioGroup").props.onValueChange("2026-2");
+    assert.equal(chosen.data.SemesterId, "2026-2");
+  }
+});
+
+const detailProps = { selectedProjectId: "42", setSelectedProjectId() {}, setShowDevelopers() {}, showDevelopers: true, expand: true };
+test("Explore renders no empty image or document sources while loading or after a project without media loads", async () => {
+  let finish;
+  const page = await harness("components/explore/ProjectDetailComponent.tsx", detailProps, {
+    "@/app/(pages)/explore/actions": { getProjectById: () => new Promise((resolve) => { finish = resolve; }) },
+  });
+  assert.ok(!elements(page.render()).some((node) => node.type === "Image"));
+  finish({ success: true, data: [{ projectDetail: { title: "Real project", thumbnail: "", documentation: "" }, projectGroups: [], galleries: [{ image: "" }, {}, { image: "/valid.png" }] }] });
+  const tree = await page.settle();
+  const images = elements(tree).filter((node) => node.type === "Image");
+  assert.equal(images.length, 1);
+  assert.equal(images[0].props.src, "/valid.png");
+  assert.ok(!elements(tree).some((node) => node.type === "iframe"));
+  assert.doesNotMatch(text(tree), /Kelson/);
+  page.unmount();
+});
+
+test("a missing or unavailable project has a visible error and no broken media", async () => {
+  for (const response of [{ success: false, message: "Unavailable" }, { success: true, data: [] }]) {
+    const page = await harness("components/explore/ProjectDetailComponent.tsx", detailProps, {
+      "@/app/(pages)/explore/actions": { getProjectById: async () => response },
+    });
+    const tree = await page.settle();
+    assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+    assert.ok(!elements(tree).some((node) => node.type === "Image"));
+    assert.match(text(tree), /Back to Explore/);
+    page.unmount();
+  }
+});
+
+test("project cards omit an absent thumbnail and preserve valid media", async () => {
+  for (const image of [undefined, "", " ", "/valid.png"]) {
+    const card = await harness("components/Card.tsx", { image, title: "Project", developers: [], delay: 0 });
+    const images = elements(card.render()).filter((node) => node.type === "Image");
+    assert.equal(images.length, image === "/valid.png" ? 1 : 0);
+  }
+});
+
+test("student dashboard requests preserve session credentials and cancellation for the protected APIs", async (t) => {
+  const source = await readFile(new URL("../src/app/(pages)/(student)/dashboard/action.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
+  const actions = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const previousApi = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://dashboard.example/api/";
+  t.after(() => {
+    if (previousApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previousApi;
+  });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, options });
+    return Response.json({ status: true, data: [] });
+  });
+  const controller = new AbortController();
+  await actions.getAllSemester(controller.signal);
+  await actions.getCurrentSemester(controller.signal);
+  await actions.getTranscationByStudent("2026-1", "student+1", controller.signal);
+  assert.equal(requests.length, 3);
+  for (const { options } of requests) {
+    assert.equal(options.credentials, "include");
+    assert.equal(options.signal, controller.signal);
+  }
+  assert.equal(requests[2].url.searchParams.get("student_id"), "student+1");
+  assert.equal(requests[2].url.searchParams.get("semester_id"), "2026-1");
+});
+
+test("Explore only links a developer's portfolio for the student who owns it", async () => {
+  for (const session of [
+    { activeRole: "Student", nim: "001" },
+    { activeRole: "Student", nim: "002" },
+    { activeRole: "Lecturer", nim: "001" },
+    null,
+  ]) {
+    const getAuth = () => ({ session });
+    const page = await harness("components/explore/ProjectDetailComponent.tsx", detailProps, {
+      "@/app/context/AuthContext": { useAuth: getAuth },
+      "@/app/(pages)/explore/actions": { getProjectById: async () => ({ success: true, data: [{
+        projectDetail: { title: "Real project" },
+        projectGroups: [{ student_id: "001", student_name: "Student One" }],
+        galleries: [],
+      }] }) },
+    });
+    const tree = await page.settle();
+    const portfolios = elements(tree).filter((node) => node.type === "a" && node.props.href?.pathname === "/profile/001");
+    assert.equal(portfolios.length, session?.activeRole === "Student" && session.nim === "001" ? 1 : 0);
+    assert.match(text(tree), /Student One/);
+    page.unmount();
+  }
+});
+
+
+test("an unavailable active semester is an error rather than an empty local dashboard", async () => {
+  const page = await dashboard({
+    getAllSemester: async () => ({ success: true, data: [] }),
+    getCurrentSemester: async () => ({ success: false }),
+  });
+  const tree = await page.settle();
+  assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+  assert.doesNotMatch(text(tree), /No semesters available/);
+  page.unmount();
+});
+
+
+const semesterActions = (active = "semester-A") => ({
+  getAllSemester: async () => ({ success: true, data: [
+    { SemesterID: "semester-A", Description: "Semester A" },
+    { SemesterID: "semester-B", Description: "Semester B" },
+  ] }),
+  getCurrentSemester: async () => ({ success: true, data: { SemesterId: active, Description: active } }),
+});
+
+test("lecturer requests wait for semester loading and ignore a late response after switching", async () => {
+  let selectActive, finishOld;
+  const calls = [];
+  const semesters = semesterActions();
+  semesters.getCurrentSemester = () => new Promise((resolve) => { selectActive = resolve; });
+  const page = await harness("(pages)/(lecturer)/dashboard-lecturer/page.tsx", {}, {
+    "@/app/(pages)/(student)/dashboard/action": semesters,
+    "./action": {
+      getTranscationByLecturer: (semester) => {
+        calls.push(semester);
+        return semester === "semester-A" ? new Promise((resolve) => { finishOld = resolve; })
+          : Promise.resolve({ success: true, data: [{ class: "LB01", course_code: "NEW", course_name: "New semester class" }] });
+      },
+      getCoursesByLecturer: async () => ({ success: true, data: [] }),
+    },
+  });
+  await page.settle();
+  assert.equal(calls.length, 0);
+  selectActive({ success: true, data: { SemesterId: "semester-A", Description: "Semester A" } });
+  let tree = await page.settle();
+  elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "semester-B" } });
+  tree = await page.settle();
+  assert.match(text(tree), /New semester class/);
+  finishOld({ success: true, data: [{ course_name: "Old semester class" }] });
+  tree = await page.settle();
+  assert.doesNotMatch(text(tree), /Old semester class/);
+  assert.deepEqual(calls, ["semester-A", "semester-B"]);
+  page.unmount();
+});
+
+test("HoP requests use the selected semester, discard stale projects and refresh the current selection", async () => {
+  const calls = [];
+  let finishOld;
+  const page = await harness("(pages)/(hop)/dashboard-hop/page.tsx", {}, {
+    "@/app/(pages)/(student)/dashboard/action": semesterActions(),
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [{ id: 17, name: "Major" }] }),
+      getAllTech: async () => ({ success: true, data: [] }),
+      getAllProjects: (...args) => { calls.push(args); return args[2] === "semester-A" ? new Promise((resolve) => { finishOld = resolve; }) : Promise.resolve({ success: true, data: { marker: "new" } }); },
+    },
+  });
+  let tree = await page.settle();
+  assert.deepEqual(calls, [["", "17", "semester-A"]]);
+  elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "semester-B" } });
+  tree = await page.settle();
+  finishOld({ success: true, data: { marker: "old" } });
+  tree = await page.settle();
+  const dashboard = elements(tree).find((node) => node.type === "DashboardHopComponent");
+  assert.equal(dashboard.props.projects.marker, "new");
+  dashboard.props.setShowDevelopers(true);
+  const detail = elements(page.render()).find((node) => node.type === "ProjectDetailHop");
+  detail.props.onProjectDecisionComplete();
+  await page.settle();
+  assert.equal(calls.at(-1)[2], "semester-B");
+  page.unmount();
+});
+
+test("Admin detail reads the route hook ID and reports failed or empty project responses without throwing", async () => {
+  for (const response of [undefined, { success: false }, { success: true, data: [] }, { success: true, data: [{ projectDetail: { title: "Admin project" }, projectGroups: [], galleries: [], is_disable: 0 }] }]) {
+    const ids = [];
+    const routeParams = () => ({ id: "42" });
+    const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
+      "next/navigation": { useParams: routeParams },
+      "./actions": {
+        getAllCategory: async () => ({ success: true, data: [] }),
+        getAllMajor: async () => ({ success: true, data: [] }),
+        getAllTech: async () => ({ success: true, data: [] }),
+        getProjectDetail: async (id) => { ids.push(id); return response; },
+      },
+    });
+    const tree = await page.settle();
+    assert.deepEqual(ids, ["42"]);
+    if (response?.data?.length) assert.match(text(tree), /Admin project/);
+    else assert.ok(elements(tree).some((node) => node.props.role === "alert"));
+    page.unmount();
+  }
+});
+
+for (const role of ["Scc", "Hop"]) {
+  test(`${role} filters and project cards support keyboard activation and return focus`, async () => {
+    const selected = [];
+    const props = {
+      projects: { reviewed: [{ id: 1, projectDetail: { title: "Reviewed project" } }], "not reviewed": [{ id: 2, projectDetail: { title: "Pending project" } }] },
+      focusOnMount: false, showDevelopers: false, expand: true, setShowDevelopers() {},
+      setSelectedDetailProject: (project) => selected.push(project.id), handleScrollToTop() {},
+    };
+    const page = await harness(`components/dashboard-${role.toLowerCase()}/Dashboard${role}Component.tsx`, props);
+    page.render();
+    assert.equal(page.focused, undefined);
+    props.focusOnMount = true;
+    page.render();
+    assert.match(text(page.focused), /Not Yet Review/);
+    for (const reviewed of [false, true]) {
+      if (reviewed) elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
+      const tree = page.render();
+      assert.equal(elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed")).length, 2);
+      const card = elements(tree).find((node) => node.props.role === "button");
+      assert.equal(card.props.tabIndex, 0);
+      for (const key of ["Enter", " "]) {
+        let prevented = false;
+        card.props.onKeyDown({ key, preventDefault() { prevented = true; }, currentTarget: { click: card.props.onClick } });
+        assert.equal(prevented, true);
+      }
+    }
+    assert.deepEqual(selected, [2, 2, 1, 1]);
+    page.unmount();
+  });
+
+  test(`${role} decisions focus detail, confirm accessibly, preserve failures and refresh only after success`, async () => {
+    const events = [], decisions = [];
+    let respond = async () => ({ success: false });
+    const page = await harness(`components/dashboard-${role.toLowerCase()}/ProjectDetail${role}.tsx`, {
+      selectedDetailProject: { id: 42, projectDetail: { title: "A project" }, projectGroups: [], galleries: [] },
+      setShowDevelopers: (open) => events.push(open),
+      fetchProjectData: () => events.push("refresh"), onProjectDecisionComplete: () => events.push("refresh"), toast() {},
+    }, {
+      [`@/app/(pages)/(${role.toLowerCase()})/dashboard-${role.toLowerCase()}/actions`]: {
+        setProjectStatus: async (...args) => { decisions.push(args); return respond(); },
+      },
+    });
+    let tree = page.render();
+    assert.match(text(page.focused), /Back to Dashboard/);
+    const mainFinalize = () => elements(page.render()).find((node) => node.type === "button" && text(node).trim() === "Finalize");
+    assert.equal(mainFinalize().props.disabled, true);
+    const choices = elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed"));
+    assert.equal(choices.length, 2);
+    choices[1].props.onClick();
+    assert.equal(mainFinalize().props.disabled, false);
+    mainFinalize().props.onClick();
+    tree = page.render();
+    const dialog = () => elements(page.render()).find((node) => node.type === "Dialog");
+    const content = () => elements(dialog()).find((node) => node.type === "DialogContent");
+    const confirm = () => elements(content()).find((node) => node.type === "button" && /Finaliz/.test(text(node)));
+    assert.equal(dialog().props.open, true);
+    assert.ok(elements(content()).some((node) => node.type === "DialogTitle"));
+    assert.ok(elements(content()).some((node) => node.type === "DialogDescription"));
+    elements(content()).find((node) => node.type === "button" && text(node).trim() === "Cancel").props.onClick();
+    assert.equal(dialog().props.open, false);
+    content().props.onCloseAutoFocus({ preventDefault() {} });
+    assert.equal(text(page.focused).trim(), "Finalize");
+    mainFinalize().props.onClick();
+    for (const fail of [async () => ({ success: false }), async () => { throw new Error("Offline"); }]) {
+      respond = fail;
+      await confirm().props.onClick();
+      assert.equal(dialog().props.open, true);
+      assert.notEqual(confirm().props.disabled, true);
+      assert.equal(confirm().props["aria-disabled"], false);
+      assert.match(text(elements(content()).find((node) => node.props.role === "alert")), /could not be finalized/);
+      assert.deepEqual(events, []);
+    }
+    let finish;
+    respond = () => new Promise((resolve) => { finish = resolve; });
+    const submit = confirm().props.onClick;
+    const pending = submit();
+    await submit();
+    assert.equal(decisions.length, 3);
+    assert.notEqual(confirm().props.disabled, true);
+    assert.equal(confirm().props["aria-disabled"], true);
+    dialog().props.onOpenChange(false);
+    assert.equal(dialog().props.open, true);
+    finish({ success: true });
+    await pending;
+    assert.deepEqual(decisions.at(-1), [42, 1]);
+    assert.deepEqual(events, [false, "refresh"]);
+    assert.equal(dialog().props.open, false);
+    elements(page.render()).find((node) => node.type === "button" && text(node).includes("Back to Dashboard")).props.onClick();
+    assert.equal(events.at(-1), false);
+    page.unmount();
+  });
+}
+
+test("user editor uses the shared modal, restores focus and preserves failed saves", async () => {
+  let success = false, focused = false;
+  const events = [];
+  const page = await harness("components/manage-users/PopUpUsers.tsx", {
+    selectedUserToUpdate: { id: 1, role: "Lecturer", name: "Lecturer" },
+    setOpenPopUpUsers: (open) => events.push(open), fetchData: () => events.push("refresh"),
+    restoreFocusRef: { current: { focus: () => { focused = true; } } },
+  }, {
+    "@/app/(pages)/(admin)/manage-users/actions": {
+      getAllMajor: async () => ({ success: true, data: [] }),
+      updateUserRole: async () => ({ success, message: "Please retry" }),
+    },
+  });
+  let tree = await page.settle();
+  assert.equal(tree.type, "Dialog");
+  tree.props.onOpenChange(false);
+  assert.deepEqual(events, [false]); events.length = 0;
+  elements(tree).find((node) => node.type === "DialogContent").props.onCloseAutoFocus({ preventDefault() {} });
+  assert.equal(focused, true);
+  await elements(tree).find((node) => node.type === "button" && text(node).trim() === "Save").props.onClick();
+  tree = page.render();
+  assert.match(text(elements(tree).find((node) => node.props.role === "alert")), /Please retry/);
+  assert.equal(events.length, 0);
+  success = true;
+  await elements(tree).find((node) => node.type === "button" && text(node).trim() === "Save").props.onClick();
+  assert.deepEqual(events, ["refresh", false]);
+  page.unmount();
+});
+
+test("Admin visibility buttons expose selection, block pending updates and retain failed updates", async () => {
+  let finish, hidden = 0, updates = 0;
+  const routeParams = () => ({ id: "42" });
+  const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
+    "next/navigation": { useParams: routeParams },
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [] }),
+      getAllTech: async () => ({ success: true, data: [] }),
+      getProjectDetail: async () => ({ success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] }),
+      toggleIsDisable: () => { updates++; return new Promise((resolve) => { finish = resolve; }); },
+    },
+  });
+  await page.settle();
+  const buttons = () => elements(page.render()).filter((node) => node.type === "button" && /^(Show|Hide) Project$/.test(text(node).trim()));
+  assert.equal(buttons().length, 2);
+  assert.equal(buttons()[0].props["aria-pressed"], true);
+  buttons()[1].props.onClick();
+  assert.ok(buttons().every((node) => !node.props.disabled && node.props["aria-disabled"]));
+  buttons()[1].props.onClick();
+  assert.equal(updates, 1);
+  finish({ success: false });
+  await page.settle();
+  assert.match(text(page.render()), /visibility could not be updated/);
+  assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
+  assert.equal(buttons()[0].props["aria-pressed"], true);
+  buttons()[1].props.onClick();
+  hidden = 1;
+  finish({ success: true });
+  await page.settle();
+  assert.equal(buttons()[1].props["aria-pressed"], true);
+  assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
+  assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
+  page.unmount();
+});

@@ -42,7 +42,7 @@ export default function DemoLogin() {
     }
   }
   return (
-    <main className={styles.root}>
+    <div className={styles.root}>
       <div className={styles.login}>
         <p className={styles.eyebrow}>GITBEE · LOCAL DEMO</p>
         <h1>Ready to explore?</h1>
@@ -85,6 +85,6 @@ export default function DemoLogin() {
           account login.
         </p>
       </div>
-    </main>
+    </div>
   );
 }

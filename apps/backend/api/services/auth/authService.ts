@@ -2,7 +2,6 @@ import { prisma } from "../../prisma/client.js";
 import { hashPassword, verifyPassword } from "../../utils/auth/password.js";
 import { DEV_BYPASS_USER } from "../../utils/auth/devBypass.js";
 import { ServiceError } from "../../utils/response/response.js";
-import AtlantisService, { type AtlantisAccountData } from "../atlantis/atlantisService.js";
 import { getLocalNim, getLocalRoles } from "../../utils/auth/auth.js";
 
 const DUMMY_PASSWORD_HASH = "scrypt$16384$8$1$Z2l0YmVlLWxvY2FsLWxvZ2luLWR1bW15LXNhbHQ=$wFAFffXSmSnjf95eUXNLQGx6IOgpXcbt/0yauPvSta/wt3Y85e6A9x17lhMJV8LyAqARq+3zt0t6doSwyqIfeA==";
@@ -17,6 +16,19 @@ const localUserSelect = {
     binusian_id: true,
     lecturer_code: true,
     credential_version: true,
+} as const;
+
+const ssoUserSelect = {
+    id: true,
+    lecturer_code: true,
+    student_id: true,
+    binusian_id: true,
+    email: true,
+    role: true,
+    user_type: true,
+    credential_version: true,
+    microsoft_tenant_id: true,
+    microsoft_subject: true,
 } as const;
 
 export default class AuthService {
@@ -123,65 +135,37 @@ export default class AuthService {
     }
 
     /**
-     * Who a Microsoft-authenticated email is: the local user row (matched by
-     * email, lecturer code, NIM or Binusian ID from Atlantis), the roles that
-     * gives them, and the NIM or lecturer code their session is keyed on.
+     * Resolve a Microsoft identity only to a GitBee user pre-bound to its
+     * tenant and immutable subject. No mutable profile claim is used to
+     * select or provision a GitBee account.
      */
-    static async resolveSsoAccount(email: string) {
-        // A failed lookup (not configured, unreachable, timed out, or no such
-        // account) has no data, which leaves the email as the only match key.
-        const atlantis = await AtlantisService.getAtlantisData(email);
-        const atlantisAccount = atlantis.data as AtlantisAccountData | null;
-        const username = atlantisAccount?.BinusianID ?? "";
-        const lecturer_code = atlantisAccount?.KodeDosen ?? "";
-        // A NIM of only spaces counts as no NIM; padding is not part of a NIM.
-        const atlantisNim = atlantisAccount?.NIM?.trim() ?? "";
-
-        const userLookupConditions = [
-            { email: email },
-            ...(lecturer_code ? [{ lecturer_code }] : []),
-            ...(atlantisNim ? [{ student_id: atlantisNim }] : []),
-            ...(atlantisAccount?.BinusianID ? [{ binusian_id: atlantisAccount.BinusianID }] : []),
-        ];
-
-        const user = await prisma.user.findFirst({
+    static async resolveSsoAccount(microsoftTenantId: string, microsoftSubject: string) {
+        const user = await prisma.user.findUnique({
             where: {
-                OR: userLookupConditions,
+                microsoft_tenant_id_microsoft_subject: {
+                    microsoft_tenant_id: microsoftTenantId,
+                    microsoft_subject: microsoftSubject,
+                },
             },
-            select: {
-                id: true,
-                lecturer_code: true,
-                student_id: true,
-                binusian_id: true,
-                email: true,
-                role: true,
-                user_type: true,
-                credential_version: true,
-            },
+            select: ssoUserSelect,
         });
+        if (!user) {
+            throw new ServiceError(
+                "Microsoft account is not linked to a GitBee account. Please contact an administrator.",
+                403,
+            );
+        }
 
-        const roles = user ? getLocalRoles(user) : ["Student"];
+        const roles = getLocalRoles(user);
         if (roles.length === 0) {
             throw new ServiceError("Invalid account role", 403);
         }
         const isStaff = !roles.includes("Student");
-        // Unprovisioned students still use the NIM from Atlantis.
-        const nim = user ? getLocalNim(user) : atlantisNim;
-        if (user && !isStaff && !nim) {
+        const nim = getLocalNim(user);
+        if (!isStaff && !nim) {
             throw new ServiceError("Student account is missing its student_id (NIM). Please contact an administrator.", 401);
         }
-        // Without a GitBee account the NIM can only come from Atlantis. Refuse
-        // rather than start a session keyed on "", which matches no class,
-        // group or project (see the v1.5 migration's impact-notes.md).
-        if (!user && !nim) {
-            // Atlantis answered: it has no NIM for this person, or no such
-            // account. Asking again won't change that.
-            if (atlantis.status === true || atlantis.notFound) {
-                throw new ServiceError("There is no GitBee account for this Microsoft account. Please ask an administrator to add you.", 403);
-            }
-            throw new ServiceError("Couldn't look up your account with BINUS's identity service. Please try again in a few minutes. If it keeps happening, ask an administrator to add your account.", 503);
-        }
 
-        return { user, isStaff, roles, nim, username };
+        return { user, isStaff, roles, nim, username: user.binusian_id ?? "" };
     }
 }
