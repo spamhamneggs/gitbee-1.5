@@ -12,12 +12,19 @@ const CREATE_GROUP_ATTEMPTS = 5;
 export function nextGroupNumber(...highest: (number | null | undefined)[]) {
     return Math.max(0, ...highest.map((value) => value ?? 0)) + 1;
 }
+// How long a transaction may wait for a pool connection before Prisma gives up (P2028).
+const CREATE_GROUP_MAX_WAIT_MS = 10_000;
 // P2034: the transaction deadlocked or hit a write conflict, e.g. with a
 // project submission in the same class.
 // P2002: temporary_group_student_key rejected a member another request saved first.
 // Both mean a concurrent write won; a fresh attempt sees its rows.
 const isLostRace = (error: unknown) =>
     error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2002");
+// P2028: the transaction couldn't start within maxWait because every pool
+// connection stayed busy. Retrying would only queue again, so give up with 409.
+const isPoolTimeout = (error: unknown) =>
+    error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028";
+const busyError = () => new ServiceError("Another group is being created. Please try again.", 409);
 
 /** Rows of a class's temporary groups, bucketed by group number in ascending order. */
 export function groupByNumber<T extends { group: number }>(rows: T[]) {
@@ -64,9 +71,13 @@ export default class GroupService {
         };
 
         // The class's counter row has to exist before it can be locked. Insert
-        // it outside the transaction; skipDuplicates (INSERT IGNORE) lets the
-        // class's first requests race here harmlessly.
-        await prisma.classGroupCounter.createMany({ data: [whereCondition], skipDuplicates: true });
+        // it outside the transaction. ON DUPLICATE KEY lets the class's first
+        // requests race here harmlessly but, unlike INSERT IGNORE, still fails
+        // on any other error (such as a value too long for its column).
+        await prisma.$executeRaw`
+            INSERT INTO class_group_counter (semester_id, course_id, class)
+            VALUES (${whereCondition.semester_id}, ${whereCondition.course_id}, ${whereCondition.class})
+            ON DUPLICATE KEY UPDATE last_group = last_group`;
 
         for (let attempt = 1; ; attempt++) {
             try {
@@ -82,20 +93,24 @@ export default class GroupService {
                         FOR UPDATE`;
                     if (!counter) throw new Error("Missing class_group_counter row");
 
-                    const [existingMember, existingProject] = await Promise.all([
-                        tx.temporaryGroup.findFirst({
-                            where: { ...whereCondition, student_id: { in: studentIds } },
-                            select: { id: true }
-                        }),
-                        tx.project.findFirst({
-                            where: {
-                                projectDetail: whereCondition,
-                                projectGroups: { some: { student_id: { in: studentIds } } }
-                            },
-                            select: { id: true }
-                        })
-                    ]);
-                    if (existingMember || existingProject) return null;
+                    // Keep these two reads in this order. Project submission
+                    // doesn't take the counter lock; it moves members from
+                    // temporary_group into a project in one commit. Under Read
+                    // Committed each read sees the latest commit, so reading
+                    // temporary_group first means a submission committing in
+                    // between leaves the member visible in one read or the
+                    // other. Read project first and a member could be in
+                    // neither, and so end up in a project and a new group.
+                    const [existingMember, existingProject] = await Promise.all([tx.temporaryGroup.findFirst({
+                        where: { ...whereCondition, student_id: { in: studentIds } },
+                        select: { id: true }
+                    }), tx.project.findFirst({
+                        where: {
+                            projectDetail: whereCondition,
+                            projectGroups: { some: { student_id: { in: studentIds } } }
+                        },
+                        select: { id: true }
+                    })]); if (existingMember || existingProject) return null;
 
                     const [temporaryMax, projectMax] = await Promise.all([
                         tx.temporaryGroup.aggregate({ where: whereCondition, _max: { group: true } }),
@@ -116,7 +131,9 @@ export default class GroupService {
                     // in a class, and each read after it sees every earlier
                     // commit. Serializable would add gap locks that reach into
                     // neighbouring classes and deadlock their requests.
-                }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+                    // maxWait: in a burst, requests queue for a pool connection
+                    // longer than Prisma's 2 s default (P2028, handled below).
+                }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: CREATE_GROUP_MAX_WAIT_MS });
 
                 if (!insertedGroups) {
                     throw new ServiceError("One Of The Group Members Has Already Created A Group");
@@ -127,8 +144,9 @@ export default class GroupService {
                 // membership check above now rejects the request with 400.
                 if (isLostRace(error)) {
                     if (attempt < CREATE_GROUP_ATTEMPTS) continue;
-                    throw new ServiceError("Another group is being created. Please try again.", 409);
+                    throw busyError();
                 }
+                if (isPoolTimeout(error)) throw busyError();
                 throw error;
             }
         }

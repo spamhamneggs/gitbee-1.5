@@ -78,23 +78,89 @@ describe("nextGroupNumber", () => {
 
 describe("GroupService.createGroup", () => {
   // The counter row is inserted outside the transaction; keep it off the database.
-  const counterInserts: unknown[] = [];
-  const counterModel = prisma.classGroupCounter as unknown as Record<string, unknown>;
-  const originalCreateMany = counterModel.createMany;
+  const counterInserts: { sql: string; values: unknown[] }[] = [];
+  const client = prisma as unknown as Record<string, unknown>;
+  const originalExecuteRaw = client.$executeRaw;
   before(() => {
-    counterModel.createMany = async (args: unknown) => { counterInserts.push(args); return { count: 1 }; };
+    client.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      counterInserts.push({ sql: strings.join("?").replace(/\s+/g, " ").trim(), values });
+      return 1;
+    };
   });
   after(() => {
-    counterModel.createMany = originalCreateMany;
+    client.$executeRaw = originalExecuteRaw;
   });
 
-  it("creates the class's counter row if missing, ignoring an existing one", async () => {
+  it("creates the class's counter row if missing, without INSERT IGNORE", async () => {
     counterInserts.length = 0;
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
         await GroupService.createGroup(classRef, [member.student_id]);
       }));
-    assert.deepEqual(counterInserts, [{ data: [classRef], skipDuplicates: true }]);
+    assert.equal(counterInserts.length, 1);
+    const [insert] = counterInserts;
+    // INSERT IGNORE would turn a too-long value into a truncated row and a warning.
+    assert.doesNotMatch(insert!.sql, /IGNORE/i);
+    assert.match(insert!.sql, /^INSERT INTO class_group_counter .* ON DUPLICATE KEY UPDATE last_group = last_group$/);
+    assert.deepEqual(insert!.values, [classRef.semester_id, classRef.course_id, classRef.class]);
+  });
+
+  it("waits up to 10 s for a pool connection, at Read Committed", async () => {
+    let options: unknown;
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown, opts: unknown) => {
+        options = opts;
+        return run(fakeTx({}));
+      }, async () => {
+        await GroupService.createGroup(classRef, [member.student_id]);
+      }));
+    assert.deepEqual(options, { isolationLevel: "ReadCommitted", maxWait: 10_000 });
+  });
+
+  it("answers 409, without retrying, when no pool connection frees up (P2028)", async () => {
+    let calls = 0;
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async () => { calls++; throw knownError("P2028"); }, async () => {
+        await assert.rejects(
+          GroupService.createGroup(classRef, [member.student_id]),
+          (error: unknown) => error instanceof ServiceError && error.status === 409
+            && error.message === "Another group is being created. Please try again.",
+        );
+      }));
+    assert.equal(calls, 1);
+  });
+
+  it("checks waiting groups before projects, and skips the project read when a member is waiting", async () => {
+    const reads: string[] = [];
+    const tx = fakeTx({ existingMember: true });
+    const ordered = {
+      ...tx,
+      temporaryGroup: { ...tx.temporaryGroup, findFirst: async () => { reads.push("temporary_group"); return { id: 1 }; } },
+      project: { findFirst: async () => { reads.push("project"); return null; } },
+    };
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(ordered), async () => {
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+      }));
+    assert.deepEqual(reads, ["temporary_group"]);
+
+    reads.length = 0;
+    // The temporary_group read finishes a little later, so a project read
+    // started alongside it (e.g. in Promise.all) would be caught.
+    ordered.temporaryGroup.findFirst = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      reads.push("temporary_group");
+      return null as never;
+    };
+    ordered.project.findFirst = async () => {
+      reads.push(reads.includes("temporary_group") ? "project" : "project-before-temporary_group");
+      return { id: 2 } as never;
+    };
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(ordered), async () => {
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+      }));
+    assert.deepEqual(reads, ["temporary_group", "project"]);
   });
 
   it("numbers past a deleted group's number and moves the counter to the new number", async () => {

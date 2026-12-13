@@ -158,6 +158,39 @@ describe("concurrent group creation against MySQL", {
     assert.equal(response.body.data[0].group, 8);
   });
 
+  it("rejects a class name longer than its column with 400 and leaves no counter row", async () => {
+    // The roster allows 50 characters; temporary_group and the counter allow 20.
+    const longClass = `LONG-${"X".repeat(20)}`;
+    await enrol(longClass, [nim("LONG")]);
+    const response = await createGroup(longClass, [nim("LONG")]);
+    assert.equal(response.status, 400, JSON.stringify(response.body));
+    assert.equal(await prisma.classGroupCounter.count({
+      where: { semester_id: semesterId, class: { startsWith: "LONG-" } },
+    }), 0);
+    assert.equal(await prisma.temporaryGroup.count({ where: { semester_id: semesterId, student_id: nim("LONG") } }), 0);
+  });
+
+  it("fails the counter insert on a too-long value instead of saving a truncated row", async () => {
+    // The handler's limit normally stops this; the insert must not hide it either.
+    const { default: GroupService } = await import("../api/services/group/groupService.js");
+    const { default: StudentService } = await import("../api/services/student/studentService.js");
+    const longClass = `RAW-${"Y".repeat(20)}`;
+    const original = StudentService.resolveClassMembers;
+    StudentService.resolveClassMembers = async () => ({
+      members: [{ student_id: nim("RAW"), student_name: "RAW", student_binusian_id: "RAW" }], notEnrolled: [],
+    });
+    try {
+      await assert.rejects(GroupService.createGroup(
+        { semester_id: semesterId, course_id: courseId, class: longClass }, [nim("RAW")],
+      ));
+    } finally {
+      StudentService.resolveClassMembers = original;
+    }
+    assert.equal(await prisma.classGroupCounter.count({
+      where: { semester_id: semesterId, class: { startsWith: "RAW-" } },
+    }), 0);
+  });
+
   it("refuses a second row for a student in the same class at the database level", async () => {
     const row = {
       semester_id: semesterId, course_id: courseId, class: "UNIQUE",
