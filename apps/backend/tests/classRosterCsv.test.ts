@@ -1,0 +1,414 @@
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
+import cookieParser from "cookie-parser";
+import express from "express";
+import request from "supertest";
+
+process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
+process.env.JWT_SECRET = "class-roster-csv-test-secret";
+process.env.COOKIE_NAME = "class_roster_csv_test";
+
+const { prisma } = await import("../api/prisma/client.js");
+const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
+const { default: SemesterService } = await import("../api/services/semester/semesterService.js");
+const { createToken } = await import("../api/utils/auth/auth.js");
+
+const admin = {
+  id: 501,
+  email: "admin@example.com",
+  name: "Admin User",
+  role: "Admin",
+  user_type: "staff",
+  student_id: null,
+  lecturer_code: "D5000",
+  credential_version: 0,
+  microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
+  microsoft_subject: "roster-admin-subject",
+};
+const adminCookie = `class_roster_csv_test=${
+  createToken(
+    admin.lecturer_code,
+    "BN5000",
+    admin.name,
+    admin.email,
+    ["Admin", "Lecturer"],
+    "",
+    "Admin",
+    admin.id,
+    0,
+    admin.microsoft_tenant_id,
+    admin.microsoft_subject
+  ).token
+}`;
+
+const app = express();
+app.use(express.json());
+app.use(cookieParser());
+app.use("/api/user", userRoutes);
+
+type TxRow = {
+  semester_id: string;
+  lecturer_code: string;
+  lecturer_name: string;
+  course_code: string;
+  course_name: string;
+  class: string;
+  location: string;
+  import_batch_id: string | null;
+};
+
+type StudentRow = {
+  semester_id: string;
+  student_id: string;
+  student_name: string;
+  course_code: string;
+  class: string;
+  import_batch_id: string | null;
+};
+
+let classTransactions: TxRow[] = [];
+let studentEnrolments: StudentRow[] = [];
+
+const originals: [Record<string, unknown>, string, unknown][] = [];
+const stub = (target: object, key: string, fn: unknown) => {
+  const record = target as Record<string, unknown>;
+  originals.push([record, key, record[key]]);
+  record[key] = fn;
+};
+
+const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
+  if (!where) return true;
+  if (Array.isArray(where.OR)) {
+    return where.OR.some((clause) => matchesWhere(row, clause as Record<string, unknown>));
+  }
+  return Object.entries(where).every(([key, expected]) => {
+    if (expected === undefined) return true;
+    const actual = row[key];
+    return typeof actual === "string" && typeof expected === "string"
+      ? actual.toLowerCase() === expected.toLowerCase()
+      : actual === expected;
+  });
+};
+
+beforeEach(() => {
+  classTransactions = [];
+  studentEnrolments = [];
+  stub(prisma.user, "findUnique", async () => ({ ...admin }));
+  stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
+
+  stub(prisma.classTransaction, "findMany", async (args?: { where?: Record<string, unknown> }) =>
+    classTransactions.filter((row) => matchesWhere(row, args?.where))
+  );
+  stub(prisma.classTransaction, "count", async (args?: { where?: Record<string, unknown> }) =>
+    classTransactions.filter((row) => matchesWhere(row, args?.where)).length
+  );
+  stub(prisma.classTransaction, "createMany", async (args: { data: TxRow[] }) => {
+    let count = 0;
+    for (const row of args.data) {
+      const exists = classTransactions.some(
+        (other) =>
+          other.semester_id.toLowerCase() === row.semester_id.toLowerCase() &&
+          other.lecturer_code.toLowerCase() === row.lecturer_code.toLowerCase() &&
+          other.course_code.toLowerCase() === row.course_code.toLowerCase() &&
+          other.class.toLowerCase() === row.class.toLowerCase()
+      );
+      if (!exists) {
+        classTransactions.push(row);
+        count += 1;
+      }
+    }
+    return { count };
+  });
+  stub(prisma.classTransaction, "deleteMany", async (args?: { where?: Record<string, unknown> }) => {
+    const before = classTransactions.length;
+    classTransactions = classTransactions.filter((row) => !matchesWhere(row, args?.where));
+    return { count: before - classTransactions.length };
+  });
+
+  stub(prisma.studentListTransaction, "findMany", async (args?: { where?: Record<string, unknown> }) =>
+    studentEnrolments.filter((row) => matchesWhere(row, args?.where))
+  );
+  stub(prisma.studentListTransaction, "count", async (args?: { where?: Record<string, unknown> }) =>
+    studentEnrolments.filter((row) => matchesWhere(row, args?.where)).length
+  );
+  stub(prisma.studentListTransaction, "createMany", async (args: { data: StudentRow[] }) => {
+    let count = 0;
+    for (const row of args.data) {
+      const exists = studentEnrolments.some(
+        (other) =>
+          other.semester_id.toLowerCase() === row.semester_id.toLowerCase() &&
+          other.student_id.toLowerCase() === row.student_id.toLowerCase() &&
+          other.course_code.toLowerCase() === row.course_code.toLowerCase() &&
+          other.class.toLowerCase() === row.class.toLowerCase()
+      );
+      if (!exists) {
+        studentEnrolments.push(row);
+        count += 1;
+      }
+    }
+    return { count };
+  });
+  stub(prisma.studentListTransaction, "deleteMany", async (args?: { where?: Record<string, unknown> }) => {
+    const before = studentEnrolments.length;
+    studentEnrolments = studentEnrolments.filter((row) => !matchesWhere(row, args?.where));
+    return { count: before - studentEnrolments.length };
+  });
+
+  mock.method(SemesterService, "getAllSemesterData", async () => ({
+    usable: true,
+    fromCache: false,
+    data: [
+      { SemesterID: "SEM-2610", Description: "Odd Semester 2026/2027" },
+      { SemesterID: "SEM-2620", Description: "Even Semester 2026/2027" },
+    ],
+  }));
+});
+
+afterEach(() => {
+  mock.restoreAll();
+  while (originals.length > 0) {
+    const [target, key, value] = originals.pop()!;
+    target[key] = value;
+  }
+});
+
+after(async () => prisma.$disconnect());
+
+describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)", () => {
+  const txHeader = "term_code,lecturer_code,lecturer_name,course_code,course_name,class,location";
+
+  it("resolves semester per row, reports invalid/duplicate rows, and stamps import_batch_id", async () => {
+    classTransactions.push({
+      semester_id: "SEM-2610",
+      lecturer_code: "D0001",
+      lecturer_name: "Existing",
+      course_code: "COMP6100",
+      course_name: "SE",
+      class: "LA01",
+      location: "KMG",
+      import_batch_id: "earlier-batch",
+    });
+
+    const csv = [
+      txHeader,
+      "2610,D0001,Existing,COMP6100,SE,LA01,KMG", // line 2: already in DB
+      "2610,D0002,Ada,COMP6100,SE,LA02,KMG", // line 3: valid SEM-2610
+      "2620,D0002,Ada,COMP6100,SE,LA02,KMG", // line 4: valid SEM-2620 (different semester!)
+      "2620,D0002,Ada,COMP6100,SE,LA02,ALS", // line 5: duplicate in file (same composite key)
+      "1999,D0003,Bob,COMP6100,SE,LA03,KMG", // line 6: malformed term_code
+      "2710,D0004,Cy,COMP6100,SE,LA04,KMG", // line 7: unknown semester in Bluejack
+      "2610,,Missing Code,COMP6100,SE,LA05,KMG", // line 8: missing lecturer_code
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-transaction-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "tx.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const report = response.body.data;
+    assert.equal(report.totalParsed, 7);
+    assert.equal(report.createdCount, 2);
+    assert.equal(report.skippedCount, 2);
+    assert.equal(report.failedCount, 3);
+    assert.equal(typeof report.importBatchId, "string");
+    assert.deepEqual(
+      report.errors.map((e: { line: number }) => e.line),
+      [2, 5, 6, 7, 8]
+    );
+    assert.match(report.errors[0].errors[0], /already exists/);
+    assert.match(report.errors[1].errors[0], /Duplicate record within the uploaded file/);
+    assert.match(report.errors[2].errors[0], /term_code/);
+    assert.match(report.errors[3].errors[0], /unknown semester "2710"/);
+    assert.match(report.errors[4].errors[0], /lecturer_code/);
+
+    const newlyInserted = classTransactions.filter((row) => row.import_batch_id === report.importBatchId);
+    assert.deepEqual(
+      newlyInserted.map((row) => row.semester_id),
+      ["SEM-2610", "SEM-2620"]
+    );
+  });
+
+  it("reports rows dropped by a concurrent race on class transaction import (GB-17)", async () => {
+    const originalCreateMany = prisma.classTransaction.createMany;
+    stub(prisma.classTransaction, "createMany", async (args: { data: TxRow[] }) => {
+      // Simulate another upload winning the first row before our insert runs.
+      classTransactions.push({ ...args.data[0]!, import_batch_id: "raced-other-batch" });
+      return originalCreateMany(args as never);
+    });
+
+    const csv = [
+      txHeader,
+      "2610,D0010,Ada,COMP6100,SE,LA01,KMG",
+      "2620,D0011,Bob,COMP6100,SE,LA02,KMG",
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-transaction-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "tx.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.createdCount, 1);
+    assert.equal(response.body.data.skippedCount, 1);
+    assert.deepEqual(response.body.data.errors, [
+      { line: 2, errors: ["Skipped as duplicate during concurrent import"] },
+    ]);
+  });
+
+  it("scopes class transaction DELETE to semester or import batch with count confirmation", async () => {
+    classTransactions.push(
+      {
+        semester_id: "SEM-2610",
+        lecturer_code: "D1",
+        lecturer_name: "Ada",
+        course_code: "COMP1",
+        course_name: "C1",
+        class: "LA01",
+        location: "KMG",
+        import_batch_id: "batch-a",
+      },
+      {
+        semester_id: "SEM-2620",
+        lecturer_code: "D2",
+        lecturer_name: "Bob",
+        course_code: "COMP2",
+        course_name: "C2",
+        class: "LA02",
+        location: "KMG",
+        import_batch_id: "batch-b",
+      }
+    );
+
+    // Unscoped delete refused.
+    const unscoped = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({});
+    assert.equal(unscoped.status, 400);
+    assert.equal(classTransactions.length, 2);
+
+    // Preview count via query string.
+    const preview = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .query({ semester_id: "SEM-2610" })
+      .set("Cookie", adminCookie);
+    assert.equal(preview.status, 200);
+    assert.deepEqual(preview.body.data, {
+      confirmed: false,
+      matchingCount: 1,
+      scope: { semester_id: "SEM-2610" },
+    });
+    assert.equal(classTransactions.length, 2);
+
+    // Confirm without expectedCount rejected.
+    const noCount = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: true });
+    assert.equal(noCount.status, 400);
+
+    // Mismatched expectedCount returns 409 and deletes nothing.
+    const mismatch = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 2 });
+    assert.equal(mismatch.status, 409);
+    assert.equal(classTransactions.length, 2);
+
+    // Confirmed delete removes only SEM-2610, leaving SEM-2620 intact.
+    const deleted = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 1 });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(deleted.body.data, {
+      confirmed: true,
+      matchingCount: 1,
+      deletedCount: 1,
+      scope: { semester_id: "SEM-2610" },
+    });
+    assert.deepEqual(
+      classTransactions.map((row) => row.semester_id),
+      ["SEM-2620"]
+    );
+  });
+});
+
+describe("Student lab roster CSV import and scoped removal (AR-09, AR-10)", () => {
+  const rosterHeader = "student_id,student_name,term_code,course_code,class";
+
+  it("reports non-lab classes instead of silently dropping them and resolves semesters per row", async () => {
+    const csv = [
+      rosterHeader,
+      "2501959296,Ada,2610,COMP6100,LA01", // line 2: valid SEM-2610
+      "2501959297,Bob,2620,COMP6100,LB02", // line 3: valid SEM-2620
+      "2501959298,Cy,2610,COMP6100,BA01", // line 4: non-lab class -> explicitly reported!
+      "2501959296,Ada,2610,COMP6100,LA01", // line 5: in-file duplicate
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-student-roster-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "roster.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const report = response.body.data;
+    assert.equal(report.totalParsed, 4);
+    assert.equal(report.createdCount, 2);
+    assert.equal(report.skippedCount, 1);
+    assert.equal(report.failedCount, 1);
+    assert.ok(report.importBatchId);
+    assert.deepEqual(report.errors, [
+      { line: 4, errors: ['class: must be a lab class starting with "L"'] },
+      { line: 5, errors: ["Duplicate record within the uploaded file"] },
+    ]);
+    assert.deepEqual(
+      studentEnrolments.map((row) => [row.student_id, row.semester_id]),
+      [
+        ["2501959296", "SEM-2610"],
+        ["2501959297", "SEM-2620"],
+      ]
+    );
+  });
+
+  it("scopes student enrolment DELETE to import_batch_id with count confirmation", async () => {
+    studentEnrolments.push(
+      {
+        semester_id: "SEM-2610",
+        student_id: "2501959296",
+        student_name: "Ada",
+        course_code: "COMP6100",
+        class: "LA01",
+        import_batch_id: "batch-keep",
+      },
+      {
+        semester_id: "SEM-2610",
+        student_id: "2501959297",
+        student_name: "Bob",
+        course_code: "COMP6100",
+        class: "LA01",
+        import_batch_id: "batch-drop",
+      }
+    );
+
+    const preview = await request(app)
+      .delete("/api/user/admin/student-enrolments")
+      .set("Cookie", adminCookie)
+      .send({ import_batch_id: "batch-drop" });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.data.confirmed, false);
+    assert.equal(preview.body.data.matchingCount, 1);
+
+    const confirmed = await request(app)
+      .delete("/api/user/admin/student-enrolments")
+      .set("Cookie", adminCookie)
+      .send({ import_batch_id: "batch-drop", confirm: true, expectedCount: 1 });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.body.data.deletedCount, 1);
+    assert.deepEqual(
+      studentEnrolments.map((row) => row.import_batch_id),
+      ["batch-keep"]
+    );
+  });
+});

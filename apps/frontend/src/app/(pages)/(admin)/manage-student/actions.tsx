@@ -1,10 +1,12 @@
 import { apiFetch, type ApiResult } from "@/lib/apiFetch";
+import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
 
 export interface StudentCsvReport {
   totalParsed: number;
   createdCount: number;
   skippedCount: number;
   failedCount: number;
+  importBatchId?: string | null;
   errors: { line: number; errors: string[] }[];
 }
 
@@ -23,3 +25,29 @@ export const uploadStudentsCsv = (
     networkErrorMessage: "Couldn't reach the server. Please try again.",
   });
 };
+
+// Imports student lab class enrolments (studentListTransaction) from a CSV file.
+export const uploadStudentRosterCsv = (
+  file: File
+): Promise<ApiResult<StudentCsvReport>> => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<StudentCsvReport>("user/admin/upload-student-roster-csv", {
+    method: "POST",
+    body: formData,
+    requireData: true,
+    fallbackMessage: "Import failed.",
+    networkErrorMessage: "Couldn't reach the server. Please try again.",
+  });
+};
+
+export const deleteStudentEnrolments = (
+  params: RemovalScope & { confirm?: boolean; expectedCount?: number }
+) =>
+  apiFetch("user/admin/student-enrolments", {
+    method: "DELETE",
+    body: params,
+    requireData: true,
+    fallbackMessage: "Delete failed.",
+    networkErrorMessage: "Couldn't reach the server. Please try again.",
+  });

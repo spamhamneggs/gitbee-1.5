@@ -14,6 +14,7 @@ const userListSelect = {
     binusian_id: true,
     student_id: true,
     lecturer_code: true,
+    import_batch_id: true,
     created_at: true,
 } as const;
 
@@ -144,6 +145,7 @@ export default class UserService {
                         name: true,
                         email: true,
                         binusian_id: true,
+                        import_batch_id: true,
                         created_at: true,
                     },
                 });
@@ -172,6 +174,7 @@ export default class UserService {
                         email: true,
                         binusian_id: true,
                         role: true,
+                        import_batch_id: true,
                         created_at: true,
                         hopMajors: { select: { major: { select: { id: true, name: true } } } },
                     },
@@ -281,16 +284,43 @@ export default class UserService {
         return updatedUserRole;
     }
 
-    /** Deletes every Lecturer account that isn't a student's. */
-    static deleteAllLecturers() {
-        return prisma.user.deleteMany({
-            where: {
-                role: "Lecturer",
-                // Keep accounts that authHandler treats as students. user_type is
-                // nullable, so NULL must be matched explicitly: in SQL, NOT
-                // (user_type = 'student') is NULL (and thus excluded) when user_type IS NULL.
-                OR: [{ user_type: null }, { user_type: { not: "student" } }],
-            },
-        });
+    /**
+     * Removes only users belonging to a specific CSV `import_batch_id` (never
+     * manually created accounts or other batches, and never the caller's own
+     * account). Requires server-verified count confirmation before deleting.
+     */
+    static async deleteUsersByBatch(params: {
+        import_batch_id: string;
+        confirm?: boolean | undefined;
+        expectedCount?: number | undefined;
+        excludeUserId?: number | undefined;
+    }) {
+        const where = {
+            import_batch_id: params.import_batch_id,
+            ...(params.excludeUserId !== undefined
+                ? { id: { not: params.excludeUserId } }
+                : {}),
+        };
+        const scope = { import_batch_id: params.import_batch_id };
+
+        if (!params.confirm) {
+            const matchingCount = await prisma.user.count({ where });
+            return { confirmed: false, matchingCount, scope };
+        }
+
+        return prisma.$transaction(async (tx) => {
+            const matchingCount = await tx.user.count({ where });
+            if (matchingCount !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            if (matchingCount === 0) {
+                return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
+            }
+            const { count } = await tx.user.deleteMany({ where });
+            return { confirmed: true, matchingCount, deletedCount: count, scope };
+        }, pageSnapshot);
     }
 }

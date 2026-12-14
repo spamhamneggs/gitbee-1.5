@@ -38,8 +38,7 @@
     "react-use-measure": "^2.1.7",
     "sass": "^1.108.2",
     "sharp": "^0.35.6",
-    "tailwindcss-animate": "^1.0.7",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "tailwindcss-animate": "^1.0.7"
   },
   "devDependencies": {
     "@eslint-react/eslint-plugin": "^5.30.7",

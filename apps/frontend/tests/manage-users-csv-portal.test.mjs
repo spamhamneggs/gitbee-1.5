@@ -10,6 +10,8 @@ const importCsv = await read("../src/app/components/manage-users/ImportCsv.tsx")
 const shared = await read("../src/app/components/csv-import/CsvImporter.tsx");
 const actions = await read("../src/app/(pages)/(admin)/manage-users/actions.tsx");
 const page = await read("../src/app/(pages)/(admin)/manage-users/page.tsx");
+const confirmDialog = await read("../src/app/components/manage-users/PopUpConfirmation.tsx");
+const scopedRemoval = await read("../src/app/components/csv-import/ScopedRemovalDialog.tsx");
 
 // The selection rules live in a plain module so the picker/drop behaviour can
 // be driven directly, without a DOM.
@@ -207,45 +209,53 @@ test("portal messages are announced to assistive tech", () => {
   assert.match(shared, /role="alert"/, "the validation error is exposed as an alert");
 });
 
-test("a denied bulk deletion is surfaced and does not refresh the list", async (t) => {
-  const { deleteAllUser } = await loadActionModule(
+test("user removal is scoped to an import batch with DELETE + count confirmation (AR-10)", async (t) => {
+  const { deleteImportedUsers } = await loadActionModule(
     "../src/app/(pages)/(admin)/manage-users/actions.tsx"
   );
   const previous = process.env.NEXT_PUBLIC_BACKEND_API;
-  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api";
   t.after(() => {
     if (previous === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
     else process.env.NEXT_PUBLIC_BACKEND_API = previous;
   });
   t.mock.method(console, "warn", () => {});
 
+  const requests = [];
   let response = Response.json(
     { status: false, message: "failed", errors: "Unauthorized", data: null },
     { status: 401 }
   );
-  t.mock.method(globalThis, "fetch", async () => {
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ url, init });
     if (response instanceof Error) throw response;
     return response;
   });
 
-  assert.deepEqual(await deleteAllUser(), {
+  assert.deepEqual(await deleteImportedUsers({ import_batch_id: "batch-1" }), {
     success: false,
     message: "Unauthorized",
     status: 401,
   });
+  assert.equal(requests[0].url, "http://localhost:5001/api/user/admin/users");
+  assert.equal(requests[0].init.method, "DELETE");
+  assert.equal(requests[0].init.credentials, "include");
 
   response = new TypeError("fetch failed");
-  assert.deepEqual(await deleteAllUser(), {
+  assert.deepEqual(await deleteImportedUsers({ import_batch_id: "batch-1" }), {
     success: false,
     message: "Couldn't reach the server. Please try again.",
     status: 0,
   });
 
-  assert.match(page, /const result = await deleteAllUser\(\)/, "the page reads the deletion result");
-  assert.match(
-    page,
-    /if \(!result\?\.success\) \{[\s\S]*?return;[\s\S]*?\}[\s\S]*?refreshAccounts\(\)/,
-    "the list refreshes only after a successful deletion"
-  );
-  assert.match(page, /setError\(result\?\.message/, "the failure reason is displayed on the page");
+  const deleteAction = actions.slice(actions.indexOf("export const deleteImportedUsers"));
+  assert.doesNotMatch(actions, /remove-user-excel/, "legacy bulk delete endpoint is gone");
+  assert.doesNotMatch(page, /Delete All Lecturer/, "the unscoped Delete All Lecturer button is gone");
+  assert.match(deleteAction, /apiFetch\(/, "uses shared apiFetch");
+  assert.match(deleteAction, /user\/admin\/users/, "uses the scoped DELETE /user/admin/users route");
+  assert.match(deleteAction, /method:\s*"DELETE"/, "uses HTTP DELETE");
+  assert.match(confirmDialog, /deleteImportedUsers/, "the confirmation dialog calls deleteImportedUsers");
+  assert.match(confirmDialog, /expectedCount/, "the confirmation dialog sends expectedCount");
+  assert.match(scopedRemoval, /onDeleted\(result\.deletedCount\)/, "only refreshes after confirmed deletion");
+  assert.match(scopedRemoval, /setError\(result\.message\)/, "surfaces deletion errors in the dialog");
 });

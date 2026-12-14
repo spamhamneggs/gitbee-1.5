@@ -24,6 +24,7 @@ export interface UserCsvReport {
   createdCount: number;
   skippedCount: number;
   failedCount: number;
+  importBatchId?: string | null;
   errors: { line: number; errors: string[] }[];
 }
 
@@ -44,9 +45,15 @@ export const uploadUsersCsv = (
   });
 };
 
-export const deleteAllUser = () =>
-  apiFetch("user/admin/remove-user-excel", {
-    method: "PATCH",
+export const deleteImportedUsers = (params: {
+  import_batch_id: string;
+  confirm?: boolean;
+  expectedCount?: number;
+}) =>
+  apiFetch("user/admin/users", {
+    method: "DELETE",
+    body: params,
+    requireData: true,
     fallbackMessage: "Delete failed.",
     networkErrorMessage: "Couldn't reach the server. Please try again.",
   });

@@ -18,7 +18,7 @@ it("mounts demo endpoints only with an explicit DEMO_TOOLS=true", async () => {
       const app = express();
       app.use("/api/user", routes);
       for (const [method, path] of [
-        ["get", "database"], ["get", "samples/student/xlsx"],
+        ["get", "database"], ["get", "samples/student/csv"],
         ["post", "imports/preview"], ["post", "imports/save"],
       ] as const) {
         const response = await request(app)[method]("/api/user/admin/data-tools/" + path);

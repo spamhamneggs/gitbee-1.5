@@ -123,16 +123,18 @@ function formatIssues(issues: z.core.$ZodIssue[]): string {
     .join("; ");
 }
 
-export async function parseAndValidateCsvBuffer<T extends CsvUploadType>(
+export async function parseCsvBufferWithSchema<
+  S extends z.ZodObject<z.ZodRawShape>,
+>(
   buffer: Buffer,
-  uploadType: T
-): Promise<CsvValidationResult<CsvRow<T>>> {
+  schema: S,
+  identifierColumn: string
+): Promise<CsvValidationResult<z.output<S>>> {
   if (buffer.length === 0) {
     throw new CsvParsingError("CSV file cannot be empty");
   }
 
-  const { schema, identifierColumn } = csvFileTypes[uploadType];
-  const validRows: CsvValidRow<CsvRow<T>>[] = [];
+  const validRows: CsvValidRow<z.output<S>>[] = [];
   const failedRows: CsvFailedRow[] = [];
   let totalRows = 0;
   let headers: string[] = [];
@@ -195,7 +197,7 @@ export async function parseAndValidateCsvBuffer<T extends CsvUploadType>(
       validRows.push({
         row_number: rowNumber,
         identifier: identifier ?? "",
-        data: parsed.data as CsvRow<T>,
+        data: parsed.data,
       });
     } else {
       failedRows.push({
@@ -229,4 +231,16 @@ export async function parseAndValidateCsvBuffer<T extends CsvUploadType>(
   }
 
   return { totalRows, validRows, failedRows };
+}
+
+export async function parseAndValidateCsvBuffer<T extends CsvUploadType>(
+  buffer: Buffer,
+  uploadType: T
+): Promise<CsvValidationResult<CsvRow<T>>> {
+  const { schema, identifierColumn } = csvFileTypes[uploadType];
+  return parseCsvBufferWithSchema(
+    buffer,
+    schema,
+    identifierColumn
+  ) as Promise<CsvValidationResult<CsvRow<T>>>;
 }

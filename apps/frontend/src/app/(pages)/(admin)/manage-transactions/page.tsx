@@ -1,35 +1,57 @@
 "use client";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useScroll } from "framer-motion";
 import { CiSearch } from "react-icons/ci";
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import Link from "next/link";
-import ImportExcel from "@/app/components/manage-transactions/ImportExcel";
-import { deleteAllTransaction, getAllTransactions } from "./actions";
+import ImportCsv from "@/app/components/manage-transactions/ImportCsv";
+import { getAllTransactions } from "./actions";
 import PopUpConfirmation from "@/app/components/manage-transactions/PopUpConfirmation";
+import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
+import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
 import Loading from "@/app/components/Loading";
+
+interface ClassTransactionRow {
+  id?: number;
+  semester_id: string;
+  lecturer_code: string;
+  lecturer_name: string;
+  course_code: string;
+  course_name: string;
+  class: string;
+  location: string;
+  import_batch_id?: string | null;
+}
 
 const Page = () => {
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [search, setSearch] = useState("");
-  const [transactions, setTransactions] = useState<any>([]);
-  const [openImportExcel, setOpenImportExcel] = useState(false);
+  const [transactions, setTransactions] = useState<ClassTransactionRow[]>([]);
+  const [openImportCsv, setOpenImportCsv] = useState(false);
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
+  const [lastBatchId, setLastBatchId] = useState("");
   const [loading, setLoading] = useState(false);
+  const importCsvRef = useRef<HTMLButtonElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
 
   const fetchData = useCallback(async () => {
-    const resultTransactions = await getAllTransactions(search);
-    setTransactions(resultTransactions?.data);
+    setLoading(true);
+    try {
+      const resultTransactions = await getAllTransactions(search);
+      setTransactions(
+        Array.isArray(resultTransactions?.data) ? resultTransactions.data : [],
+      );
+    } finally {
+      setLoading(false);
+    }
   }, [search]);
 
   useEffect(() => {
@@ -68,15 +90,45 @@ const Page = () => {
   }, [scrollYProgress]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
-  const handleDeleteAllTransaction = async () => {
-    setLoading(true);
-    await deleteAllTransaction();
-    setOpenPopUpConfirmation(false);
-    fetchData();
-    setLoading(false);
+  const availableSemesters = useMemo(
+    () =>
+      [...new Set(transactions.map((t) => t.semester_id).filter(Boolean))],
+    [transactions],
+  );
+
+  const availableBatches = useMemo(() => {
+    const batches = new Set<string>();
+    if (lastBatchId) batches.add(lastBatchId);
+    for (const row of transactions) {
+      if (row.import_batch_id) batches.add(row.import_batch_id);
+    }
+    return [...batches];
+  }, [transactions, lastBatchId]);
+
+  const handleDownloadBackup = (scope: RemovalScope) => {
+    const matching = transactions.filter(
+      (row) =>
+        (!scope.semester_id || row.semester_id === scope.semester_id) &&
+        (!scope.import_batch_id ||
+          row.import_batch_id === scope.import_batch_id),
+    );
+    downloadCsvBackup(
+      "class-transactions-backup.csv",
+      [
+        "semester_id",
+        "lecturer_code",
+        "lecturer_name",
+        "course_code",
+        "course_name",
+        "class",
+        "location",
+        "import_batch_id",
+      ],
+      matching as unknown as Record<string, unknown>[],
+    );
   };
 
   return (
@@ -108,27 +160,31 @@ const Page = () => {
         </div>
         <div className="relative min-w-fit flex justify-end items-center h-full bg-white border rounded-md px-2 gap-2">
           <button
+            ref={importCsvRef}
             className="w-full whitespace-nowrap cursor-pointer py-1 sm:py-2 px-2 sm:px-4 relative text-primary-binus rounded-sm text-sm sm:text-base"
-            onClick={() => setOpenImportExcel(true)}
+            onClick={() => setOpenImportCsv(true)}
           >
-            Import Excel
+            Import CSV
           </button>
         </div>
       </div>
 
       <div className="mx-5 sm:mx-9 text-end mb-2 text-sm sm:text-base">
-        <span
+        <button
+          ref={removeRef}
+          type="button"
           onClick={() => setOpenPopUpConfirmation(true)}
-          className="text-red-500 cursor-pointer"
+          className="text-red-600 hover:underline cursor-pointer"
         >
-          Delete All Transactions
-        </span>
+          Remove Transactions
+        </button>
       </div>
       <div className="w-auto bg-white shadow-md rounded-md mx-5 sm:mx-9">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead className="text-start">No.</TableHead>
+              <TableHead className="text-center">Semester</TableHead>
               <TableHead className="text-center">Class</TableHead>
               <TableHead className="text-center">Course Code</TableHead>
               <TableHead className="text-center">Course Name</TableHead>
@@ -138,51 +194,66 @@ const Page = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {transactions?.map((transaction: any, index: number) => (
+            {transactions.map((transaction, index) => (
               <TableRow
-                key={`${transaction?.lecturer_code}-${transaction?.course_code}-${transaction?.class}`}
+                key={
+                  transaction.id ??
+                  `${transaction.semester_id}-${transaction.lecturer_code}-${transaction.course_code}-${transaction.class}`
+                }
               >
                 <TableCell className="text-start font-medium">
                   {index + 1}.
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.class}
+                  {transaction.semester_id}
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.course_code}
+                  {transaction.class}
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.course_name}
+                  {transaction.course_code}
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.lecturer_code}
+                  {transaction.course_name}
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.lecturer_name}
+                  {transaction.lecturer_code}
                 </TableCell>
                 <TableCell className="text-center">
-                  {transaction?.location}
+                  {transaction.lecturer_name}
+                </TableCell>
+                <TableCell className="text-center">
+                  {transaction.location}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
-        {transactions?.length < 1 && (
+        {transactions.length < 1 && (
           <div className="w-full text-center py-5 text-gray-500">
             No Data . . .
           </div>
         )}
       </div>
-      {openImportExcel && (
-        <ImportExcel
-          setOpenImportExcel={setOpenImportExcel}
-          fetchData={fetchData}
+      {openImportCsv && (
+        <ImportCsv
+          setOpenImportCsv={setOpenImportCsv}
+          fetchData={(report) => {
+            if (report?.importBatchId) setLastBatchId(report.importBatchId);
+            void fetchData();
+          }}
+          restoreFocusRef={importCsvRef}
         />
       )}
       {openPopUpConfirmation && (
         <PopUpConfirmation
           setOpenPopUpConfirmation={setOpenPopUpConfirmation}
-          handleDeleteAllTransaction={handleDeleteAllTransaction}
+          onDeleted={() => void fetchData()}
+          availableSemesters={availableSemesters}
+          availableBatches={availableBatches}
+          defaultBatchId={lastBatchId}
+          onDownloadBackup={handleDownloadBackup}
+          restoreFocusRef={removeRef}
         />
       )}
       {loading && <Loading />}

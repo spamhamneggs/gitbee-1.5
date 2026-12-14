@@ -160,14 +160,14 @@ export default function ImportWorkspace({ onSaved }: { onSaved: () => void }) {
         </p>
         <label className={styles.dropzone}>
           <span className={styles.uploadIcon}>↑</span>
-          <strong>Choose spreadsheets</strong>
-          <span>CSV or Excel (.xlsx) · 5 MB and 1,000 rows per file</span>
+          <strong>Choose CSV files</strong>
+          <span>CSV (.csv) · 5 MB and 1,000 rows per file</span>
           <input
             ref={inputRef}
-            aria-label="Spreadsheet files"
+            aria-label="CSV files"
             type="file"
             multiple
-            accept=".csv,.xlsx"
+            accept=".csv,text/csv"
             disabled={busy}
             onChange={(event) =>
               selectFiles(Array.from(event.target.files ?? []))

@@ -8,7 +8,7 @@ import type { CorsOptions } from "cors";
  */
 export const corsOptions = (): CorsOptions => ({
     origin: process.env.WEB_URL,
-    methods: ["GET", "POST", "PUT", "PATCH"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     credentials: true,
     optionsSuccessStatus: 200,
 });

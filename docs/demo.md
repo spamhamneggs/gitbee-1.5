@@ -75,7 +75,7 @@ Staff columns:
 lecturer_code,name,email,binusian_id,role,major_codes,password
 ```
 
-- UTF-8 CSV (comma or semicolon separated) or `.xlsx`; older `.xls` files must be saved as `.xlsx` first. In Excel, use CSV UTF-8 to preserve accented names. Manage Users and Students accept the same CSV separators.
+- UTF-8 CSV (comma or semicolon separated). In Excel, use CSV UTF-8 to preserve accented names. Manage Users, Manage Students, and Manage Transactions accept the same CSV separators.
 - Limit: 5 MB, 1,000 data rows per file, 4,000 total data rows per JSON batch, with no fixed file-count limit. Excel files must contain one worksheet and plain values. Formulas and encrypted files are rejected.
 - The row limit counts rows containing values, not formatting-only empty cells; reported row numbers still match the source worksheet.
 - Headers must match the template. All headers are required, but `binusian_id` cells may be blank. Keep identifiers as text or use an Excel number format that preserves leading zeroes.

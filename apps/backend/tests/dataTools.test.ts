@@ -42,6 +42,7 @@ beforeEach(() => {
   mock.method(prismaUserStore, "findExistingUsers", fake.findExistingUsers);
   mock.method(prismaUserStore, "collationKeys", fake.collationKeys);
   mock.method(prismaUserStore, "createMany", fake.createMany);
+  mock.method(prismaUserStore, "findCreatedByBatch", fake.findCreatedByBatch!);
 });
 afterEach(() => {
   mock.restoreAll();
@@ -54,7 +55,7 @@ describe("Admin data workspace", () => {
     for (const path of [
       "/database",
       "/database/user",
-      "/samples/student/xlsx",
+      "/samples/student/csv",
     ]) {
       assert.equal((await request(app).get(path)).status, 401);
     }
@@ -85,13 +86,17 @@ describe("Admin data workspace", () => {
     assert.equal((await request(app).get("/database/user%3BDELETE%20FROM%20user").set("Cookie", cookie)).status, 404);
     assert.equal((await request(app).get("/database/user?page=-1").set("Cookie", cookie)).status, 400);
   });
-  it("serves a usable sample workbook as a download", async () => {
+  it("serves CSV samples as downloads and rejects legacy xlsx samples", async () => {
     const response = await request(app)
-      .get("/samples/staff/xlsx")
+      .get("/samples/staff/csv")
       .set("Cookie", cookie);
     assert.equal(response.status, 200);
-    assert.match(response.headers["content-disposition"], /staff-sample.xlsx/);
+    assert.match(response.headers["content-disposition"], /staff-sample.csv/);
     assert.match(response.headers["cache-control"], /no-store/);
+    const xlsxResponse = await request(app)
+      .get("/samples/staff/xlsx")
+      .set("Cookie", cookie);
+    assert.equal(xlsxResponse.status, 404);
   });
 
   it("validates JSON on save, preserves major codes, and never logs passwords", async () => {
