@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(new URL("../src/app/(pages)/login/actions.tsx", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { switchRole, logout } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { switchRole, logout } = await loadActionModule(
+  "../src/app/(pages)/login/actions.tsx"
+);
+let previousBackendApi;
+beforeEach(() => {
+  previousBackendApi = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+});
+afterEach(() => {
+  if (previousBackendApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+  else process.env.NEXT_PUBLIC_BACKEND_API = previousBackendApi;
+});
 const headerSource = await readFile(new URL("../src/app/components/layout/Header.tsx", import.meta.url), "utf8");
 const headerModule = ts.transpileModule(headerSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -194,7 +204,7 @@ test("local and restored SSO role switches need only one cookie-authenticated re
       session.authMethod = authMethod;
       for (const role of ["Lecturer", "Admin", "SCC", "HoP", "Student"]) {
         const count = calls.length;
-        assert.deepEqual(await switchRole(role), { success: true, data: session });
+        assert.deepEqual(await switchRole(role), { success: true, data: session, status: 200 });
         assert.equal(calls.length, count + 1);
         assert.equal(calls.at(-1).url, "http://localhost:5001/api/auth/session/role");
         assert.equal(calls.at(-1).method, "POST");
@@ -205,7 +215,7 @@ test("local and restored SSO role switches need only one cookie-authenticated re
 
     for (const status of [401, 403, 500]) {
       response = Response.json({ status: false, errors: "Forbidden", data: null }, { status });
-      assert.deepEqual(await switchRole("Admin"), { success: false, message: "Forbidden" });
+      assert.deepEqual(await switchRole("Admin"), { success: false, message: "Forbidden", status });
     }
     // A success-shaped error response must not replace the current session.
     response = Response.json({ status: true, data: { ActiveRole: "Admin" } }, { status: 500 });

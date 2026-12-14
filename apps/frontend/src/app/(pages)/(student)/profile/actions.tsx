@@ -1,19 +1,16 @@
-export const getCurrStudentProject = async ( 
-  student_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/all?student_id=${student_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+import { apiFetch, type ApiResult } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
+export const getCurrStudentProject = (student_id: string): Promise<ApiResult> => {
+  if (!student_id) {
+    return Promise.resolve({
+      success: false,
+      message: "Student ID is required.",
+      status: 0,
+    });
   }
+  return apiFetch("project/student/all", {
+    params: { student_id },
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load student projects. Please try again.",
+  });
 };

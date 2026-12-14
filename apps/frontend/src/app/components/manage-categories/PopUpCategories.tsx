@@ -1,8 +1,4 @@
 import { UpdateCategory } from "@/app/(pages)/(admin)/manage-categories/actions";
-import {
-  getAllMajor,
-  updateUserRole,
-} from "@/app/(pages)/(admin)/manage-users/actions";
 import React, { useState } from "react";
 
 interface PopUpCategoriesProps {
@@ -13,25 +9,25 @@ interface PopUpCategoriesProps {
 
 function PopUpCategories(props: PopUpCategoriesProps) {
   const [name, setName] = useState(props.selectedCategoryToUpdate?.name || "");
+  const [error, setError] = useState<string | null>(null);
 
   const handleSave = async () => {
-    if (name == "") {
-      console.error("User ID is required to update");
+    if (name.trim() === "") {
+      setError("Category name is required.");
       return;
     }
-    try {
-      await UpdateCategory(
-        props.selectedCategoryToUpdate.id.toString(),
-        name
-      );
-      props.fetchData();
-      props.setOpenPopUpCategories(false);
-    } catch (error) {
-      console.error("Failed to update user role:", error);
+    setError(null);
+    const result = await UpdateCategory(
+      props.selectedCategoryToUpdate.id.toString(),
+      name
+    );
+    if (!result.success) {
+      setError(result.message);
+      return;
     }
+    props.fetchData();
+    props.setOpenPopUpCategories(false);
   };
-
-
 
   return (
     <div
@@ -57,6 +53,11 @@ function PopUpCategories(props: PopUpCategoriesProps) {
             type="text"
           />
         </div>
+        {error && (
+          <p role="alert" className="text-sm text-red-600">
+            {error}
+          </p>
+        )}
 
         <button
           onClick={handleSave}

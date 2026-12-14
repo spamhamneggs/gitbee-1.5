@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function elements(node) {
@@ -213,9 +214,7 @@ test("project cards omit an absent thumbnail and preserve valid media", async ()
 });
 
 test("student dashboard requests preserve session credentials and cancellation for the protected APIs", async (t) => {
-  const source = await readFile(new URL("../src/app/(pages)/(student)/dashboard/action.tsx", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-  const actions = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const actions = await loadActionModule("../src/app/(pages)/(student)/dashboard/action.tsx");
   const previousApi = process.env.NEXT_PUBLIC_BACKEND_API;
   process.env.NEXT_PUBLIC_BACKEND_API = "http://dashboard.example/api/";
   t.after(() => {
@@ -224,7 +223,7 @@ test("student dashboard requests preserve session credentials and cancellation f
   });
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    requests.push({ url, options });
+    requests.push({ url: new URL(url), options });
     return Response.json({ status: true, data: [] });
   });
   const controller = new AbortController();

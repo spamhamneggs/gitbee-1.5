@@ -1,111 +1,58 @@
-export const getAllMajor = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}major/all`
-    );
-    const result = await response.json();
+import { apiFetch } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllMajor = () =>
+  apiFetch("major/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load majors. Please try again.",
+  });
 
 export const getAllSemester = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return {
-        success: true,
-        data: result.data ? result.data.reverse().slice(0, 7) : "",
+  const result = await apiFetch<unknown[]>("semester/all", {
+    fallbackMessage: "Could not load semesters. Please try again.",
+  });
+  if (!result.success) return result;
+  return Array.isArray(result.data)
+    ? { ...result, data: [...result.data].reverse().slice(0, 7) }
+    : {
+        success: false as const,
+        message: "Could not load semesters. Please try again.",
+        status: result.status,
       };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
 };
 
-export const getCurrentSemester = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+export const getCurrentSemester = () =>
+  apiFetch("semester/current", {
+    fallbackMessage: "Could not load current semester. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getAllProjects = async (
+export const getAllProjects = (
   search: string,
   major_id: string,
-  semester_id: string
+  semester_id?: string
 ) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/scc/dashboard?search=${search}&major_id=${major_id}&semester_id=${semester_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
+  if (!semester_id) {
+    return Promise.resolve({
+      success: false as const,
+      message: "Select a semester.",
+      status: 0,
+    });
   }
+  return apiFetch("project/scc/dashboard", {
+    params: { search, major_id, semester_id },
+    fallbackMessage: "Could not load projects. Please try again.",
+  });
 };
 
-export const setProjectStatus = async (
-  projectId: string,
+export const setProjectStatus = (
+  projectId: string | number,
   isRecommended: number
-) => {
-  try {
-    const payload = {
+) =>
+  apiFetch("reviewed-project/scc/insert", {
+    method: "POST",
+    body: {
       project_id: Number(projectId),
       is_recommended: isRecommended,
       feedback: "",
-    };
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}reviewed-project/scc/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      }
-    );
-
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+    },
+    fallbackMessage: "Project could not be finalized. Please try again.",
+  });

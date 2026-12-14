@@ -1,8 +1,4 @@
 import { UpdateTechnologies } from "@/app/(pages)/(admin)/manage-categories/actions";
-import {
-  getAllMajor,
-  updateUserRole,
-} from "@/app/(pages)/(admin)/manage-users/actions";
 import React, { useState } from "react";
 
 interface PopUpTechnologiesProps {
@@ -13,22 +9,24 @@ interface PopUpTechnologiesProps {
 
 function PopUpTechnologies(props: PopUpTechnologiesProps) {
   const [name, setName] = useState(props.selectedTechnologiesToUpdate?.name || "");
+  const [error, setError] = useState<string | null>(null);
 
   const handleSave = async () => {
-    if (name == "") {
-      console.error("User ID is required to update");
+    if (name.trim() === "") {
+      setError("Technology name is required.");
       return;
     }
-    try {
-      await UpdateTechnologies(
-        props.selectedTechnologiesToUpdate.id.toString(),
-        name
-      );
-      props.fetchData();
-      props.setOpenPopUpTechnologies(false);
-    } catch (error) {
-      console.error("Failed to update user role:", error);
+    setError(null);
+    const result = await UpdateTechnologies(
+      props.selectedTechnologiesToUpdate.id.toString(),
+      name
+    );
+    if (!result.success) {
+      setError(result.message);
+      return;
     }
+    props.fetchData();
+    props.setOpenPopUpTechnologies(false);
   };
 
   return (
@@ -55,6 +53,11 @@ function PopUpTechnologies(props: PopUpTechnologiesProps) {
             type="text"
           />
         </div>
+        {error && (
+          <p role="alert" className="text-sm text-red-600">
+            {error}
+          </p>
+        )}
 
         <button
           onClick={handleSave}

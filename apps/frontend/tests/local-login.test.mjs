@@ -3,9 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 import { renderToStaticMarkup } from "react-dom/server";
-
-const toDataUrl = (jsCode) =>
-  `data:text/javascript;base64,${Buffer.from(jsCode).toString("base64")}`;
+import { apiFetchModuleUrl, toDataUrl } from "./helpers/loadModule.mjs";
 
 // 1. Test the loginLocal action contract
 const actionsSource = await readFile(
@@ -15,7 +13,9 @@ const actionsSource = await readFile(
 const { outputText: actionsJs } = ts.transpileModule(actionsSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext },
 });
-const actionsDataUrl = toDataUrl(actionsJs);
+const actionsDataUrl = toDataUrl(
+  actionsJs.replaceAll('"@/lib/apiFetch"', JSON.stringify(apiFetchModuleUrl))
+);
 const { loginLocal } = await import(actionsDataUrl);
 
 test("loginLocal posts identifier and password with session credentials", async (t) => {
@@ -59,6 +59,7 @@ test("loginLocal posts identifier and password with session credentials", async 
     assert.deepEqual(await loginLocal("2702000001", "wrong"), {
       success: false,
       message: "Invalid credentials",
+      status: 401,
     });
 
     response = new Response(null, { status: 404 });
@@ -210,6 +211,15 @@ const jsxRuntimeSpyUrl = toDataUrl(`
   export { Fragment };
 `);
 
+const msalBrowserMockUrl = toDataUrl(`
+  export class InteractionRequiredAuthError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "InteractionRequiredAuthError";
+    }
+  }
+`);
+
 const formSource = await readFile(
   new URL("../src/app/(pages)/login/LocalLoginForm.tsx", import.meta.url),
   "utf8"
@@ -224,6 +234,7 @@ const compiledForm = ts
   .outputText.replaceAll('"react/jsx-runtime"', JSON.stringify(jsxRuntimeSpyUrl))
   .replaceAll('"react"', JSON.stringify(reactSpyUrl))
   .replaceAll('"next/navigation"', JSON.stringify(routerMockUrl))
+  .replaceAll('"@azure/msal-browser"', JSON.stringify(msalBrowserMockUrl))
   .replaceAll('"@azure/msal-react"', JSON.stringify(msalMockUrl))
   .replaceAll('"./actions"', JSON.stringify(actionsDataUrl))
   .replaceAll('"@/app/context/AuthContext"', JSON.stringify(authContextMockUrl))

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { LuDownload } from "react-icons/lu";
+import { apiFetch } from "@/lib/apiFetch";
 import {
   Dialog,
   DialogContent,
@@ -34,16 +35,16 @@ function ImportRosterExcel({ setOpen, restoreFocusRef }: ImportRosterExcelProps)
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/upload-student-excel`,
+      const result = await apiFetch<{ count?: number }>(
+        "user/admin/upload-student-excel",
         {
           method: "POST",
-          credentials: "include",
           body: formData,
+          fallbackMessage: "Import failed.",
+          networkErrorMessage: "Couldn't reach the server. Please try again.",
         }
       );
-      const result = await response.json();
-      if (response.ok && result.status) {
+      if (result.success) {
         // createMany skips rows that already exist, so a re-upload reports 0.
         // That is not a failure, so word it as already up to date. The account
         // list is not reloaded: this import only writes class enrolments.
@@ -54,14 +55,8 @@ function ImportRosterExcel({ setOpen, restoreFocusRef }: ImportRosterExcelProps)
             : `Imported ${count} student enrolment${count === 1 ? "" : "s"}.`
         );
       } else {
-        setError(
-          typeof result.errors === "string"
-            ? result.errors
-            : "Import failed."
-        );
+        setError(result.message);
       }
-    } catch {
-      setError("Couldn't reach the server. Please try again.");
     } finally {
       setUploading(false);
     }

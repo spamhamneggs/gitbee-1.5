@@ -148,7 +148,7 @@ const Page = () => {
     try {
       const result = await toggleIsDisable(id);
       if (result?.success) await fetchProjectData();
-      else setVisibilityError("Project visibility could not be updated. Please try again.");
+      else setVisibilityError(result?.message ?? "Project visibility could not be updated. Please try again.");
     } catch {
       setVisibilityError("Project visibility could not be updated. Please try again.");
     } finally {

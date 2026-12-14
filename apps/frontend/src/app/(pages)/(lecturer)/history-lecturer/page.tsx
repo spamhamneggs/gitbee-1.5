@@ -85,29 +85,31 @@ const Page = () => {
 
     const resultCurrentSemester = await getCurrentSemester();
     setCurrentSemester(resultCurrentSemester);
-
-    fetchHistroyData();
   };
 
-  /* eslint-disable @eslint-react/exhaustive-deps -- chained fetch timing must be preserved: depending on fetchData would alter the request pattern, and the semester list can only be populated asynchronously after mount */
   useEffect(() => {
     fetchData();
   }, []);
-  /* eslint-enable @eslint-react/exhaustive-deps */
 
   const fetchHistroyData = async () => {
+    const lecturerId = session?.nim ?? "";
+    if (!lecturerId) return;
+    const semesterId =
+      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
     const resultHistoryOutstandingData = await getHistoryByLecturer(
-      currentSemester?.data?.SemesterId,
-      session?.nim ? session.nim : "",
+      semesterId,
+      lecturerId,
       search
     );
-    setHistoryOutstandingProject(resultHistoryOutstandingData?.data);
+    if (resultHistoryOutstandingData?.success) {
+      setHistoryOutstandingProject(resultHistoryOutstandingData.data);
+    }
   };
 
   /* eslint-disable @eslint-react/exhaustive-deps -- server fetch cannot be computed during render, and fetch timing must be preserved: depending on fetchHistroyData would refetch when its closure values change */
   useEffect(() => {
     fetchHistroyData();
-  }, [search, currentSemester]);
+  }, [search, currentSemester, session?.nim]);
   /* eslint-enable @eslint-react/exhaustive-deps */
 
   return (

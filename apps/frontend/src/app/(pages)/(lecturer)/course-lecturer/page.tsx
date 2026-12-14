@@ -166,7 +166,9 @@ const Page = () => {
     } else {
       toast({
         title: "Oops! Something went wrong!",
-        description: `${payloadData.class} hasn't successfully finalized. You can try again later`,
+        description:
+          resultFinalize?.message ||
+          `${payloadData.class} hasn't successfully finalized. You can try again later`,
       });
     }
 

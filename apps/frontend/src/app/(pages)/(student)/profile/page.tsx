@@ -15,11 +15,12 @@ const Page = () => {
   const [studentProjects, setStudentProjects] = useState<any>();
 
   useEffect(() => {
+    if (!session?.nim) return;
     const fetchData = async () => {
-      const resultProjectStudent = await getCurrStudentProject(
-        session?.nim ? session.nim : ""
-      );
-      setStudentProjects(resultProjectStudent?.data);
+      const resultProjectStudent = await getCurrStudentProject(session.nim);
+      if (resultProjectStudent?.success) {
+        setStudentProjects(resultProjectStudent.data);
+      }
     };
     fetchData();
   }, [session?.nim]);

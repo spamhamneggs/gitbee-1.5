@@ -89,11 +89,13 @@ const Page = () => {
 
   useEffect(() => {
     const fetchProjectData = async () => {
+      const semesterId =
+        currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
       const resultProject = await getAllProjects(
         search,
         selectedCategoryFilter,
         selectedMajorFilter,
-        currentSemester?.data?.SemesterId
+        semesterId
       );
       if (resultProject?.success) setProjects(resultProject.data);
     };

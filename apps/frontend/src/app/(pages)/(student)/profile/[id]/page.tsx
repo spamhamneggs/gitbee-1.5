@@ -20,7 +20,9 @@ const Page = () => {
   useEffect(() => {
     const fetchData = async () => {
       const resultProjectStudent = await getCurrStudentProject(id.toString());
-      setStudentProjects(resultProjectStudent?.data);
+      if (resultProjectStudent.success) {
+        setStudentProjects(resultProjectStudent.data);
+      }
     };
     fetchData();
   }, [id]);

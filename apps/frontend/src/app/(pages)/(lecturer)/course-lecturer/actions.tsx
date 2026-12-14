@@ -1,99 +1,47 @@
-export const getAllGroupByClass = async (
+import { apiFetch } from "@/lib/apiFetch";
+
+export const getAllGroupByClass = (
   semester_id: string,
   course_id: string,
   class_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/lecturer/class?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+) =>
+  apiFetch("project/lecturer/class", {
+    params: { semester_id, course_id, class: class_id },
+    fallbackMessage: "Could not load class projects. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const deleteGroup = async (
+export const deleteGroup = (
   semester_id: string,
   course_id: string,
   class_id: string,
-  group: string
-) => {
-  try {
-    const groupData = {
+  group: string | number
+) =>
+  apiFetch("group/lecturer/remove", {
+    method: "PATCH",
+    body: {
       semester_id,
       course_id,
       class: class_id,
-      group,
-    };
+      group: Number(group),
+    },
+    fallbackMessage: "Could not remove group. Please try again.",
+  });
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}group/lecturer/remove`,
-      {
-        method: "PATCH",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(groupData),
-      }
-    );
-
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const finalizeClassProject = async (
+export const finalizeClassProject = (
   semester_id: string,
   course_id: string,
   class_id: string,
   lecturer_id: string,
   assessments: any[]
-) => {
-  try {
-    const groupData = {
+) =>
+  apiFetch("assessment/insert", {
+    method: "POST",
+    body: {
       semester_id,
       course_id,
       class: class_id,
       lecturer_id,
       assessments,
-    };
-
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}assessment/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(groupData),
-      }
-    );
-
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+    },
+    fallbackMessage: "Could not finalize class projects. Please try again.",
+  });

@@ -42,7 +42,7 @@ function ProjectDetailHop(props: ProjectDetailHopProps) {
     try {
       const result = await setProjectStatus(props.selectedDetailProject?.id, toggleStatus);
       if (!result?.success) {
-        setError("Project could not be finalized. Please try again.");
+        setError(result?.message ?? "Project could not be finalized. Please try again.");
         return;
       }
       props.toast({
