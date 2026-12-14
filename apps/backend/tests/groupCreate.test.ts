@@ -7,7 +7,8 @@ process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 
 const { prisma } = await import("../api/prisma/client.js");
 const { Prisma } = await import("../api/prisma/generated/prisma/client.js");
-const { default: GroupService, nextGroupNumber } = await import("../api/services/group/groupService.js");
+const { default: GroupService, isPoolTimeout, nextGroupNumber, withClassTurn } =
+  await import("../api/services/group/groupService.js");
 const { default: StudentService, findRepeatedIds } = await import("../api/services/student/studentService.js");
 const { ServiceError } = await import("../api/utils/response/response.js");
 
@@ -80,15 +81,21 @@ describe("GroupService.createGroup", () => {
   // The counter row is inserted outside the transaction; keep it off the database.
   const counterInserts: { sql: string; values: unknown[] }[] = [];
   const client = prisma as unknown as Record<string, unknown>;
+  const counterModel = prisma.classGroupCounter as unknown as Record<string, unknown>;
   const originalExecuteRaw = client.$executeRaw;
+  const originalFindUnique = counterModel.findUnique;
+  // Whether the class's counter row already exists, as the plain read sees it.
+  let counterExists = false;
   before(() => {
     client.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
       counterInserts.push({ sql: strings.join("?").replace(/\s+/g, " ").trim(), values });
       return 1;
     };
+    counterModel.findUnique = async () => (counterExists ? { id: 1 } : null);
   });
   after(() => {
     client.$executeRaw = originalExecuteRaw;
+    counterModel.findUnique = originalFindUnique;
   });
 
   it("creates the class's counter row if missing, without INSERT IGNORE", async () => {
@@ -103,6 +110,43 @@ describe("GroupService.createGroup", () => {
     assert.doesNotMatch(insert!.sql, /IGNORE/i);
     assert.match(insert!.sql, /^INSERT INTO class_group_counter .* ON DUPLICATE KEY UPDATE last_group = last_group$/);
     assert.deepEqual(insert!.values, [classRef.semester_id, classRef.course_id, classRef.class]);
+  });
+
+  it("skips the counter insert when the row exists, so it never waits for the row's lock outside the transaction", async () => {
+    counterInserts.length = 0;
+    counterExists = true;
+    try {
+      await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+        withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
+          await GroupService.createGroup(classRef, [member.student_id]);
+        }));
+    } finally {
+      counterExists = false;
+    }
+    assert.deepEqual(counterInserts, []);
+  });
+
+  it("answers 409 when a query outside the transaction can't get a pool connection (driver error 45028)", async () => {
+    const poolTimeout = new Prisma.PrismaClientKnownRequestError("Database error. Code: `45028`. Message: `pool timeout`", {
+      code: "P2039", clientVersion: "test",
+      meta: { driverAdapterError: { cause: { originalCode: "45028", kind: "mysql" } } },
+    });
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(counterModel, "findUnique", async () => { throw poolTimeout; }, async () => {
+        await assert.rejects(
+          GroupService.createGroup(classRef, [member.student_id]),
+          (error: unknown) => error instanceof ServiceError && error.status === 409,
+        );
+      }));
+  });
+
+  it("doesn't treat other driver errors as a busy pool", () => {
+    const other = new Prisma.PrismaClientKnownRequestError("Raw query failed. Code: `1406`", {
+      code: "P2010", clientVersion: "test",
+      meta: { driverAdapterError: { cause: { originalCode: "1406", kind: "mysql" } } },
+    });
+    assert.equal(isPoolTimeout(other), false);
+    assert.equal(isPoolTimeout(knownError("P2028")), true);
   });
 
   it("waits up to 10 s for a pool connection, at Read Committed", async () => {
@@ -258,5 +302,56 @@ describe("GroupService.createGroup", () => {
         await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), { code: "P2003" });
       }));
     assert.equal(calls, 1);
+  });
+});
+
+describe("withClassTurn", () => {
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => { resolve = r; });
+    return { promise, resolve };
+  };
+
+  it("runs one request per class at a time, in arrival order", async () => {
+    const order: string[] = [];
+    const gate = deferred();
+    const first = withClassTurn("class-a", 1_000, async () => { order.push("a1 start"); await gate.promise; order.push("a1 end"); });
+    const second = withClassTurn("class-a", 1_000, async () => { order.push("a2"); });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(order, ["a1 start"]);
+    gate.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ["a1 start", "a1 end", "a2"]);
+  });
+
+  it("doesn't make other classes wait", async () => {
+    const gate = deferred();
+    const blocked = withClassTurn("class-b", 1_000, () => gate.promise);
+    let ran = false;
+    await withClassTurn("class-c", 1_000, async () => { ran = true; });
+    assert.equal(ran, true);
+    gate.resolve();
+    await blocked;
+  });
+
+  it("answers 409 when the turn doesn't come in time, and keeps later requests queued behind the slow one", async () => {
+    const order: string[] = [];
+    const gate = deferred();
+    const slow = withClassTurn("class-d", 1_000, async () => { await gate.promise; order.push("slow"); });
+    await assert.rejects(
+      withClassTurn("class-d", 20, async () => { order.push("timed out but ran"); }),
+      (error: unknown) => error instanceof ServiceError && error.status === 409,
+    );
+    const later = withClassTurn("class-d", 1_000, async () => { order.push("later"); });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(order, []);
+    gate.resolve();
+    await Promise.all([slow, later]);
+    assert.deepEqual(order, ["slow", "later"]);
+  });
+
+  it("moves on after a request fails", async () => {
+    await assert.rejects(withClassTurn("class-e", 1_000, async () => { throw new Error("boom"); }), /boom/);
+    assert.equal(await withClassTurn("class-e", 1_000, async () => "next"), "next");
   });
 });

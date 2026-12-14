@@ -1,7 +1,7 @@
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { ServiceError } from "../../utils/response/response.js";
-import StudentService, { findRepeatedIds, idKey, type ClassRef } from "../student/studentService.js";
+import StudentService, { findRepeatedIds, idKey, type ClassRef, type StudentIdentity } from "../student/studentService.js";
 // Attempts at the allocate-and-insert transaction before giving up with 409.
 const CREATE_GROUP_ATTEMPTS = 5;
 /**
@@ -20,11 +20,65 @@ const CREATE_GROUP_MAX_WAIT_MS = 10_000;
 // Both mean a concurrent write won; a fresh attempt sees its rows.
 const isLostRace = (error: unknown) =>
     error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2002");
-// P2028: the transaction couldn't start within maxWait because every pool
-// connection stayed busy. Retrying would only queue again, so give up with 409.
-const isPoolTimeout = (error: unknown) =>
-    error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028";
+// No pool connection freed up in time. Retrying would only queue again, so
+// give up with 409. Prisma reports this as P2028 when a transaction can't
+// start within maxWait. A single query that can't get a connection fails in
+// the mariadb driver with error 45028, which Prisma wraps as P2010 (raw
+// queries) or P2039 (other queries).
+const POOL_TIMEOUT_DRIVER_CODE = "45028";
+export const isPoolTimeout = (error: unknown) => {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+    if (error.code === "P2028") return true;
+    const driverError = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined)
+        ?.driverAdapterError;
+    return String(driverError?.cause?.originalCode) === POOL_TIMEOUT_DRIVER_CODE;
+};
 const busyError = () => new ServiceError("Another group is being created. Please try again.", 409);
+
+// How long a request waits for its class's turn in this process (see withClassTurn).
+const CLASS_TURN_WAIT_MS = 10_000;
+// The tail of each class's queue of group requests in this process.
+const classQueues = new Map<string, Promise<void>>();
+// Same comparison as the database collation: case and trailing spaces ignored.
+const classKey = (classRef: ClassRef) =>
+    JSON.stringify([classRef.semester_id, classRef.course_id, classRef.class].map((value) => value.toLowerCase().trimEnd()));
+
+/**
+ * Runs `run` once every earlier request for the same class in this process has
+ * finished, or throws the 409 if that takes longer than `waitMs`.
+ *
+ * The counter row lock is what keeps numbers correct, across processes too.
+ * This queue only stops one class's waiting requests from holding database
+ * connections: without it, each waiting request holds a pool connection while
+ * it waits for the lock, so a stalled class could take the whole pool and make
+ * every other request in the app fail.
+ */
+export async function withClassTurn<T>(key: string, waitMs: number, run: () => Promise<T>): Promise<T> {
+    const previous = classQueues.get(key) ?? Promise.resolve();
+    let finish!: () => void;
+    const current = new Promise<void>((resolve) => { finish = resolve; });
+    // The next request waits for this one and, through `previous`, for every
+    // one before it, even if this one gives up early.
+    const tail = previous.then(() => current);
+    classQueues.set(key, tail);
+    // Forget the class only once everything queued so far has finished, not
+    // when this request gives up: a slow request ahead may still be running.
+    void tail.then(() => {
+        if (classQueues.get(key) === tail) classQueues.delete(key);
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        const myTurn = await Promise.race([
+            previous.then(() => true),
+            new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); }),
+        ]);
+        if (!myTurn) throw busyError();
+        return await run();
+    } finally {
+        clearTimeout(timer);
+        finish();
+    }
+}
 
 /** Rows of a class's temporary groups, bucketed by group number in ascending order. */
 export function groupByNumber<T extends { group: number }>(rows: T[]) {
@@ -70,14 +124,38 @@ export default class GroupService {
             class: classRef.class
         };
 
-        // The class's counter row has to exist before it can be locked. Insert
-        // it outside the transaction. ON DUPLICATE KEY lets the class's first
-        // requests race here harmlessly but, unlike INSERT IGNORE, still fails
-        // on any other error (such as a value too long for its column).
-        await prisma.$executeRaw`
-            INSERT INTO class_group_counter (semester_id, course_id, class)
-            VALUES (${whereCondition.semester_id}, ${whereCondition.course_id}, ${whereCondition.class})
-            ON DUPLICATE KEY UPDATE last_group = last_group`;
+        try {
+            return await withClassTurn(classKey(classRef), CLASS_TURN_WAIT_MS, () =>
+                GroupService.allocateGroup(whereCondition, members, studentIds));
+        } catch (error) {
+            if (isPoolTimeout(error)) throw busyError();
+            throw error;
+        }
+    }
+
+    /** Takes the class's next group number and saves the members under it. */
+    private static async allocateGroup(
+        whereCondition: ClassRef,
+        members: StudentIdentity[],
+        studentIds: string[],
+    ) {
+        // The class's counter row has to exist before it can be locked. Check
+        // with a plain read, which doesn't wait for the row's lock, and insert
+        // only when it's missing. An upsert on an existing row would wait for
+        // whichever request holds the class, outside the transaction and its
+        // maxWait. ON DUPLICATE KEY lets the class's first requests race here
+        // harmlessly but, unlike INSERT IGNORE, still fails on any other error
+        // (such as a value too long for its column).
+        const counterRow = await prisma.classGroupCounter.findUnique({
+            where: { class_group_counter_class_key: whereCondition },
+            select: { id: true },
+        });
+        if (!counterRow) {
+            await prisma.$executeRaw`
+                INSERT INTO class_group_counter (semester_id, course_id, class)
+                VALUES (${whereCondition.semester_id}, ${whereCondition.course_id}, ${whereCondition.class})
+                ON DUPLICATE KEY UPDATE last_group = last_group`;
+        }
 
         for (let attempt = 1; ; attempt++) {
             try {
@@ -101,16 +179,19 @@ export default class GroupService {
                     // between leaves the member visible in one read or the
                     // other. Read project first and a member could be in
                     // neither, and so end up in a project and a new group.
-                    const [existingMember, existingProject] = await Promise.all([tx.temporaryGroup.findFirst({
+                    const existingMember = await tx.temporaryGroup.findFirst({
                         where: { ...whereCondition, student_id: { in: studentIds } },
                         select: { id: true }
-                    }), tx.project.findFirst({
+                    });
+                    if (existingMember) return null;
+                    const existingProject = await tx.project.findFirst({
                         where: {
                             projectDetail: whereCondition,
                             projectGroups: { some: { student_id: { in: studentIds } } }
                         },
                         select: { id: true }
-                    })]); if (existingMember || existingProject) return null;
+                    });
+                    if (existingProject) return null;
 
                     const [temporaryMax, projectMax] = await Promise.all([
                         tx.temporaryGroup.aggregate({ where: whereCondition, _max: { group: true } }),
@@ -146,7 +227,6 @@ export default class GroupService {
                     if (attempt < CREATE_GROUP_ATTEMPTS) continue;
                     throw busyError();
                 }
-                if (isPoolTimeout(error)) throw busyError();
                 throw error;
             }
         }

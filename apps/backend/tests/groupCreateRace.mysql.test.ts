@@ -191,6 +191,52 @@ describe("concurrent group creation against MySQL", {
     }), 0);
   });
 
+  it("answers 409, not 500, while a class is stalled, and doesn't block other classes", async () => {
+    // Stand in for a stalled transaction: another connection holds the
+    // class's counter row for longer than the 10 s a request waits its turn.
+    const HOLD_MS = 11_500;
+    const stalled = Array.from({ length: 30 }, (_, i) => nim(`ST${i}`));
+    const others = Array.from({ length: 5 }, (_, i) => nim(`OT${i}`));
+    await enrol("STALL", stalled);
+    await enrol("OTHER", others);
+    // Create both classes' counter rows first.
+    assert.equal((await createGroup("STALL", [stalled[0]!])).status, 200);
+    assert.equal((await createGroup("OTHER", [others[0]!])).status, 200);
+
+    const { PrismaMariaDb } = await import("@prisma/adapter-mariadb");
+    const { PrismaClient } = await import("../api/prisma/generated/prisma/client.js");
+    const holder = new PrismaClient({ adapter: new PrismaMariaDb(databaseUrl!) });
+    let lockTaken!: () => void;
+    const locked = new Promise<void>((resolve) => { lockTaken = resolve; });
+    const holding = holder.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT last_group FROM class_group_counter
+        WHERE semester_id = ${semesterId} AND course_id = ${courseId} AND class = 'STALL' FOR UPDATE`;
+      lockTaken();
+      await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+    }, { timeout: HOLD_MS + 10_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    try {
+      await locked;
+      const started = Date.now();
+      const stalledResponses = Promise.all(stalled.slice(1).map((studentId) => createGroup("STALL", [studentId])));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const otherResponses = await Promise.all(others.slice(1).map((studentId) => createGroup("OTHER", [studentId])));
+      // Other classes go ahead while STALL is held.
+      assert.deepEqual(otherResponses.map((response) => response.status), [200, 200, 200, 200],
+        JSON.stringify(otherResponses.map((response) => response.body)));
+      assert.ok(Date.now() - started < HOLD_MS, "other classes waited for the stalled one");
+      const statuses = (await stalledResponses).map((response) => response.status);
+      assert.ok(statuses.every((status) => status === 200 || status === 409), JSON.stringify(statuses));
+      assert.ok(statuses.includes(409));
+    } finally {
+      await holding;
+      await holder.$disconnect();
+    }
+    // Whatever got through kept one row per student and unique numbers.
+    const rows = await rowsIn("STALL");
+    assert.equal(new Set(rows.map((row) => row.student_id)).size, rows.length);
+    assert.equal(new Set(rows.map((row) => row.group)).size, rows.length);
+  });
+
   it("refuses a second row for a student in the same class at the database level", async () => {
     const row = {
       semester_id: semesterId, course_id: courseId, class: "UNIQUE",
