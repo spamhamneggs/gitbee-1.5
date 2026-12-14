@@ -23,6 +23,7 @@ export const databaseTables = [
   "class",
   "deadline",
   "temporary_group",
+  "class_group_counter",
 ];
 
 async function describeTables() {

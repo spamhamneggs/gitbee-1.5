@@ -13,8 +13,12 @@ const classQuery = {
 export default class GroupHandler {
     static async createGroup(req: Request, res: Response, next: NextFunction) {
         try {
+            // The limits match temporary_group's and class_group_counter's
+            // columns, so a longer value is a 400 here instead of a database error.
             const schema = z.object({
-                ...classQuery,
+                semester_id: z.string().max(100),
+                course_id: z.string().max(50),
+                class: z.string().max(20),
                 student_ids: z.array(z.string()).or(z.string()),
             });
 

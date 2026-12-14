@@ -196,7 +196,24 @@ model TemporaryGroup {
   student_name          String          @db.VarChar(200)
   student_binusian_id   String          @db.VarChar(150)
 
+  // A student waits in at most one group per class. Group creation treats a
+  // P2002 on this key as a lost race and retries (AR-06).
+  @@unique([semester_id, course_id, class, student_id], name: "temporary_group_student_key", map: "temporary_group_student_key")
   @@map("temporary_group")
+}
+
+// The highest group number handed out in a class. Group creation locks this
+// row, so requests in one class queue instead of deadlocking, and the number
+// never goes down, so a deleted group's number is not given to a new group.
+model ClassGroupCounter {
+  id                    Int             @id @default(autoincrement())
+  semester_id           String          @db.VarChar(100)
+  course_id             String          @db.VarChar(50)
+  class                 String          @db.VarChar(20)
+  last_group            Int             @default(0)
+
+  @@unique([semester_id, course_id, class], name: "class_group_counter_class_key", map: "class_group_counter_class_key")
+  @@map("class_group_counter")
 }
 
 model Class {
