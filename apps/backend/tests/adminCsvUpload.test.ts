@@ -56,6 +56,7 @@ beforeEach(() => {
   // Stateless, so tests that swap in a new fake store don't need to re-mock it.
   mock.method(prismaUserStore, "collationKeys", fakeStore.collationKeys);
   mock.method(prismaUserStore, "createMany", fakeStore.createMany);
+  mock.method(prismaUserStore, "findCreatedByBatch", fakeStore.findCreatedByBatch!);
 });
 afterEach(() => {
   mock.restoreAll();
@@ -153,11 +154,13 @@ describe("Admin CSV uploads", () => {
       })
       .set("Cookie", authCookie);
     assert.equal(response.status, 200);
+    assert.equal(typeof response.body.data.importBatchId, "string");
     assert.deepEqual(response.body.data, {
       totalParsed: 1,
       createdCount: 1,
       skippedCount: 0,
       failedCount: 0,
+      importBatchId: response.body.data.importBatchId,
       errors: [],
     });
     assert.equal(fakeStore.users[0]?.student_id, "2501959296");
@@ -314,11 +317,13 @@ describe("Admin CSV uploads", () => {
       .set("Cookie", authCookie);
 
     assert.equal(response.status, 200);
+    assert.equal(typeof response.body.data.importBatchId, "string");
     assert.deepEqual(response.body.data, {
       totalParsed: 2,
       createdCount: 1,
       skippedCount: 0,
       failedCount: 1,
+      importBatchId: response.body.data.importBatchId,
       errors: [
         {
           line: 3,
@@ -347,11 +352,13 @@ describe("Admin CSV uploads", () => {
       .set("Cookie", authCookie);
 
     assert.equal(response.status, 200);
+    assert.equal(typeof response.body.data.importBatchId, "string");
     assert.deepEqual(response.body.data, {
       totalParsed: 3,
       createdCount: 1,
       skippedCount: 2,
       failedCount: 0,
+      importBatchId: response.body.data.importBatchId,
       errors: [
         {
           line: 2,
@@ -625,6 +632,7 @@ describe("Admin CSV uploads", () => {
       createdCount: 0,
       skippedCount: 0,
       failedCount: 3,
+      importBatchId: null,
       errors: [
         {
           line: 2,
@@ -659,6 +667,7 @@ describe("Admin CSV uploads", () => {
       createdCount: 0,
       skippedCount: 0,
       failedCount: 1,
+      importBatchId: null,
       errors: [
         {
           line: 2,
@@ -976,21 +985,19 @@ describe("Admin CSV uploads", () => {
     assert.notEqual(response.status, 413);
   });
 
-  it("requires admin authentication to upload the student roster Excel", async () => {
+  it("requires admin authentication to upload the student roster CSV", async () => {
     const noAuthResponse = await request(app)
-      .post("/api/user/admin/upload-student-excel")
-      .attach("file", Buffer.from("not-an-excel"), {
-        filename: "roster.xlsx",
-        contentType:
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
+      .post("/api/user/admin/upload-student-roster-csv")
+      .attach(
+        "file",
+        Buffer.from("student_id,student_name,term_code,course_code,class\n2501959296,Ada,2610,COMP6100,LA01\n"),
+        { filename: "roster.csv", contentType: "text/csv" }
+      );
 
     assert.equal(noAuthResponse.status, 401);
   });
 
-  it("forbids non-admins from uploading the student roster Excel", async () => {
-    // resolveCurrentSession looks up the token's email; return a lecturer so
-    // the session resolves but currentAdminMiddleware denies the request.
+  it("forbids non-admins from uploading the student roster CSV or class transaction CSV", async () => {
     userDelegate.findUnique = async () => ({
       id: 2,
       email: "lecturer@example.com",
@@ -1003,32 +1010,60 @@ describe("Admin CSV uploads", () => {
       microsoft_subject: "test-microsoft-subject",
     });
 
-    const response = await request(app)
-      .post("/api/user/admin/upload-student-excel")
-      .attach("file", Buffer.from("not-an-excel"), {
-        filename: "roster.xlsx",
-        contentType:
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      })
-      .set("Cookie", `${process.env.COOKIE_NAME}=${lecturerToken}`);
+    for (const path of [
+      "/api/user/admin/upload-student-roster-csv",
+      "/api/user/admin/upload-transaction-csv",
+    ]) {
+      const response = await request(app)
+        .post(path)
+        .attach(
+          "file",
+          Buffer.from("student_id,student_name,term_code,course_code,class\n2501959296,Ada,2610,COMP6100,LA01\n"),
+          { filename: "roster.csv", contentType: "text/csv" }
+        )
+        .set("Cookie", `${process.env.COOKIE_NAME}=${lecturerToken}`);
 
-    assert.equal(response.status, 403);
+      assert.equal(response.status, 403, path);
+    }
   });
 
-  it("requires admin authentication to read the student roster", async () => {
-    // The roster lists student IDs and names, so it must not be public.
-    const response = await request(app).get("/api/user/admin/get-student");
+  it("rejects Excel workbooks on the CSV roster and transaction endpoints (GB-05)", async () => {
+    for (const path of [
+      "/api/user/admin/upload-student-roster-csv",
+      "/api/user/admin/upload-transaction-csv",
+    ]) {
+      const response = await request(app)
+        .post(path)
+        .attach("file", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), {
+          filename: "roster.xlsx",
+          contentType:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+        .set("Cookie", authCookie);
 
-    assert.equal(response.status, 401);
+      assert.equal(response.status, 400, path);
+      assert.equal(response.body.errors, "Only CSV files are allowed.");
+    }
   });
 
-  it("requires admin authentication to clear the student roster", async () => {
-    // This route calls deleteMany({}), so an unauthenticated request must not
-    // reach the handler and wipe every enrolment.
-    const response = await request(app).patch(
-      "/api/user/admin/remove-student-excel"
-    );
+  it("returns 404 for every retired legacy Excel upload and remove route", async () => {
+    for (const [method, path] of [
+      ["post", "/api/user/admin/upload-user-excel"],
+      ["post", "/api/user/admin/upload-student-excel"],
+      ["post", "/api/user/admin/upload-transaction-excel"],
+      ["patch", "/api/user/admin/remove-user-excel"],
+      ["patch", "/api/user/admin/remove-student-excel"],
+      ["patch", "/api/user/admin/remove-transaction-excel"],
+    ] as const) {
+      const response = await request(app)[method](path).set("Cookie", authCookie);
+      assert.equal(response.status, 404, `${method.toUpperCase()} ${path}`);
+    }
+  });
 
-    assert.equal(response.status, 401);
+  it("requires admin authentication to read or remove student enrolments and class transactions", async () => {
+    assert.equal((await request(app).get("/api/user/admin/get-student")).status, 401);
+    assert.equal((await request(app).delete("/api/user/admin/student-enrolments")).status, 401);
+    assert.equal((await request(app).delete("/api/user/admin/class-transactions")).status, 401);
+    assert.equal((await request(app).delete("/api/user/admin/users")).status, 401);
   });
 });

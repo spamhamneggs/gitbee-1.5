@@ -17,6 +17,7 @@ export const currentAdminMiddleware: RequestHandler = async (req, res, next) => 
       return sendErrorResponse(res, "Forbidden", 403);
     }
     res.locals.authPayload = claims;
+    res.locals.currentUserId = currentSession.user.id;
     next();
   } catch (error) {
     next(error);

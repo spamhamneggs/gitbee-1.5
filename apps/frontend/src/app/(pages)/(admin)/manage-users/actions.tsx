@@ -69,6 +69,7 @@ export interface UserCsvReport {
   createdCount: number;
   skippedCount: number;
   failedCount: number;
+  importBatchId?: string | null;
   errors: { line: number; errors: string[] }[];
 }
 
@@ -111,29 +112,39 @@ export const uploadUsersCsv = async (
   }
 };
 
-export const deleteAllUser = async () => {
+export const deleteImportedUsers = async (params: {
+  import_batch_id: string;
+  confirm?: boolean;
+  expectedCount?: number;
+}) => {
   try {
     const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/remove-user-excel`,
+      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/users`,
       {
-        method: "PATCH",
+        method: "DELETE",
         credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
       }
     );
     const result = await response.json();
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
+    if (response.ok && result.status && result.data) {
+      return { success: true as const, data: result.data };
     }
     return {
-      success: false,
+      success: false as const,
       message:
-        typeof result.errors === "string" ? result.errors : "Delete failed.",
+        typeof result.errors === "string"
+          ? result.errors
+          : Array.isArray(result.errors)
+            ? result.errors.join("; ")
+            : "Delete failed.",
     };
   } catch (error: any) {
     console.error("API call failed:", error.message);
     return {
-      success: false,
+      success: false as const,
       message: "Couldn't reach the server. Please try again.",
     };
   }

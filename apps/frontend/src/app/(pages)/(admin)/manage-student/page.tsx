@@ -11,7 +11,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import ImportCsv from "@/app/components/manage-student/ImportCsv";
-import ImportRosterExcel from "@/app/components/manage-student/ImportRosterExcel";
+import ImportRosterCsv from "@/app/components/manage-student/ImportRosterCsv";
+import ScopedRemovalDialog, {
+  type RemovalDeleteResult,
+  type RemovalPreviewResult,
+  type RemovalScope,
+} from "@/app/components/csv-import/ScopedRemovalDialog";
+import { deleteStudentEnrolments } from "./actions";
 import { getAccounts, type Account } from "@/lib/accountApi";
 import Loading from "@/app/components/Loading";
 
@@ -29,8 +35,11 @@ const Page = () => {
   const pageSize = 20;
   const importCsvRef = useRef<HTMLButtonElement>(null);
   const importRosterRef = useRef<HTMLButtonElement>(null);
+  const removeRosterRef = useRef<HTMLButtonElement>(null);
   const [openImportCsv, setOpenImportCsv] = useState(false);
   const [openImportRoster, setOpenImportRoster] = useState(false);
+  const [openRemoveRoster, setOpenRemoveRoster] = useState(false);
+  const [lastRosterBatchId, setLastRosterBatchId] = useState("");
   const [loading, setLoading] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -67,6 +76,31 @@ const Page = () => {
     setSearch("");
     setPage(1);
     setRevision((value) => value + 1);
+  };
+
+  const handlePreviewRosterRemoval = async (
+    scope: RemovalScope,
+  ): Promise<RemovalPreviewResult> => {
+    const result = await deleteStudentEnrolments({ ...scope, confirm: false });
+    if (result.success) {
+      return { success: true, matchingCount: result.data.matchingCount ?? 0 };
+    }
+    return { success: false, message: result.message };
+  };
+
+  const handleConfirmRosterRemoval = async (
+    scope: RemovalScope,
+    expectedCount: number,
+  ): Promise<RemovalDeleteResult> => {
+    const result = await deleteStudentEnrolments({
+      ...scope,
+      confirm: true,
+      expectedCount,
+    });
+    if (result.success) {
+      return { success: true, deletedCount: result.data.deletedCount ?? 0 };
+    }
+    return { success: false, message: result.message };
   };
 
   useEffect(() => {
@@ -143,6 +177,13 @@ const Page = () => {
             onClick={() => setOpenImportRoster(true)}
           >
             Import Lab Roster
+          </button>
+          <button
+            ref={removeRosterRef}
+            className="w-full whitespace-nowrap cursor-pointer text-xs sm:text-base py-1 px-2 md:py-2 md:px-3 relative text-red-600 rounded-sm"
+            onClick={() => setOpenRemoveRoster(true)}
+          >
+            Remove Lab Roster
           </button>
           <button
             ref={importCsvRef}
@@ -225,9 +266,26 @@ const Page = () => {
         />
       )}
       {openImportRoster && (
-        <ImportRosterExcel
+        <ImportRosterCsv
           setOpen={setOpenImportRoster}
+          onImported={(report) => {
+            if (report.importBatchId) setLastRosterBatchId(report.importBatchId);
+          }}
           restoreFocusRef={importRosterRef}
+        />
+      )}
+      {openRemoveRoster && (
+        <ScopedRemovalDialog
+          title="Remove student lab enrolments"
+          description="Remove student lab enrolments scoped to a semester and/or import batch. Check the matching row count before confirming."
+          allowSemester={true}
+          availableBatches={lastRosterBatchId ? [lastRosterBatchId] : []}
+          defaultBatchId={lastRosterBatchId}
+          onPreviewCount={handlePreviewRosterRemoval}
+          onConfirmDelete={handleConfirmRosterRemoval}
+          onClose={() => setOpenRemoveRoster(false)}
+          onDeleted={() => {}}
+          restoreFocusRef={removeRosterRef}
         />
       )}
       {loading && <Loading />}

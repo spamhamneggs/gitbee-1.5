@@ -29,10 +29,12 @@ model User {
   // Imported source codes; these do not establish Major relationships.
   major_code    String?  @db.VarChar(50)
   major_codes   String?  @db.VarChar(255)
+  import_batch_id String? @db.VarChar(64)
   created_at    DateTime @default(now())
   hopMajors     HoPMajor[]
 
   @@unique([microsoft_tenant_id, microsoft_subject], map: "user_microsoft_tenant_id_microsoft_subject_key")
+  @@index([import_batch_id])
   @@map("user")
 }
 
@@ -238,8 +240,10 @@ model ClassTransaction {
   course_name         String             @db.VarChar(100)
   class               String             @db.VarChar(50)
   location            String             @db.VarChar(50)
+  import_batch_id     String?            @db.VarChar(64)
 
   @@unique([semester_id, lecturer_code, course_code, class])
+  @@index([import_batch_id])
   @@map("class_transaction")
 }
 
@@ -250,7 +254,9 @@ model StudentListTransaction {
   student_name        String             @db.VarChar(150)
   course_code         String             @db.VarChar(50)
   class               String             @db.VarChar(50)
+  import_batch_id     String?            @db.VarChar(64)
 
   @@unique([semester_id, student_id, course_code, class])
+  @@index([import_batch_id])
   @@map("student_list_transaction")
 }

@@ -50,20 +50,15 @@ for (const action of ["preview", "save"] as const) {
 router.get("/samples/:type/:format", currentAdminMiddleware, setNoStore, (req, res) => {
   if (
     !["student", "staff"].includes(String(req.params.type)) ||
-    !["csv", "xlsx"].includes(String(req.params.format))
+    String(req.params.format) !== "csv"
   )
     return sendErrorResponse(res, "Unknown sample.", 404);
   const type = req.params.type === "staff" ? "staff" : "student";
-  const format = req.params.format === "xlsx" ? "xlsx" : "csv";
-  res.type(
-    format === "csv"
-      ? "text/csv"
-      : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  );
+  res.type("text/csv");
   res.attachment(
-    `${type}${req.query.errors === "true" ? "-with-errors" : "-sample"}.${format}`,
+    `${type}${req.query.errors === "true" ? "-with-errors" : "-sample"}.csv`,
   );
-  res.send(sampleFile(type, format, req.query.errors === "true"));
+  res.send(sampleFile(type, "csv", req.query.errors === "true"));
 });
 router.get("/database", currentAdminMiddleware, setNoStore, async (_req, res) => {
   try {

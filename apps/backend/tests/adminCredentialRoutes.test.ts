@@ -249,35 +249,90 @@ describe("admin local credentials", () => {
       actions.indexOf("export const getAllUsers"),
       actions.indexOf("export const updateUserRole")
     );
-    const deleteAction = actions.slice(actions.indexOf("export const deleteAllUser"));
+    const deleteAction = actions.slice(actions.indexOf("export const deleteImportedUsers"));
 
     assert.ok(updateRoleAction.includes('credentials: "include"'));
     assert.ok(getUsersAction.includes('credentials: "include"'));
     assert.ok(deleteAction.includes('credentials: "include"'));
   });
 
-  it("requires current administrator authorization to delete every lecturer", async () => {
+  it("requires current administrator authorization, batch scope, and count confirmation to delete imported users (AR-10)", async () => {
     let deletes = 0;
-    stub(prisma.user, "deleteMany", async () => {
+    let deletedWhere: unknown;
+    stub(prisma.user, "count", async () => 3);
+    stub(prisma.user, "deleteMany", async (args: { where: unknown }) => {
       deletes += 1;
-      return { count: 0 };
+      deletedWhere = args.where;
+      return { count: 3 };
     });
+    stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
 
-    const unauthenticated = await request(app).patch("/api/user/admin/remove-user-excel");
+    const unauthenticated = await request(app)
+      .delete("/api/user/admin/users")
+      .send({ import_batch_id: "batch-1" });
     const lecturer = await request(app)
-      .patch("/api/user/admin/remove-user-excel")
-      .set("Authorization", `Bearer ${lecturerToken}`);
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${lecturerToken}`)
+      .send({ import_batch_id: "batch-1" });
 
     assert.equal(unauthenticated.status, 401);
     assert.equal(lecturer.status, 403);
     assert.equal(deletes, 0);
 
-    const admin = await request(app)
-      .patch("/api/user/admin/remove-user-excel")
-      .set("Authorization", `Bearer ${adminToken}`);
+    // Unscoped requests are refused.
+    const unscoped = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+    assert.equal(unscoped.status, 400);
+    assert.equal(deletes, 0);
 
-    assert.equal(admin.status, 200);
+    // Preview returns matching count without deleting.
+    const preview = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1" });
+    assert.equal(preview.status, 200);
+    assert.deepEqual(preview.body.data, {
+      confirmed: false,
+      matchingCount: 3,
+      scope: { import_batch_id: "batch-1" },
+    });
+    assert.equal(deletes, 0);
+
+    // Confirm without expectedCount is rejected.
+    const missingCount = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true });
+    assert.equal(missingCount.status, 400);
+    assert.equal(deletes, 0);
+
+    // Mismatched expectedCount fails with 409 and deletes nothing.
+    const mismatch = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 2 });
+    assert.equal(mismatch.status, 409);
+    assert.equal(deletes, 0);
+
+    // Confirmed delete with matching expectedCount deletes only the batch and excludes the caller.
+    const confirmed = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 3 });
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(confirmed.body.data, {
+      confirmed: true,
+      matchingCount: 3,
+      deletedCount: 3,
+      scope: { import_batch_id: "batch-1" },
+    });
     assert.equal(deletes, 1);
+    assert.deepEqual(deletedWhere, {
+      import_batch_id: "batch-1",
+      id: { not: adminAccount.id },
+    });
   });
 
   it("accepts only positive integer JSON numbers for the target user ID", async () => {

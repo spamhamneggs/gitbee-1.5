@@ -9,6 +9,8 @@ const importCsv = await read("../src/app/components/manage-users/ImportCsv.tsx")
 const shared = await read("../src/app/components/csv-import/CsvImporter.tsx");
 const actions = await read("../src/app/(pages)/(admin)/manage-users/actions.tsx");
 const page = await read("../src/app/(pages)/(admin)/manage-users/page.tsx");
+const confirmDialog = await read("../src/app/components/manage-users/PopUpConfirmation.tsx");
+const scopedRemoval = await read("../src/app/components/csv-import/ScopedRemovalDialog.tsx");
 
 // The selection rules live in a plain module so the picker/drop behaviour can
 // be driven directly, without a DOM.
@@ -206,24 +208,26 @@ test("portal messages are announced to assistive tech", () => {
   assert.match(shared, /role="alert"/, "the validation error is exposed as an alert");
 });
 
-test("a denied bulk deletion is surfaced and does not refresh the list", () => {
-  const deleteAction = actions.slice(actions.indexOf("export const deleteAllUser"));
+test("user removal is scoped to an import batch with DELETE + count confirmation (AR-10)", () => {
+  const deleteAction = actions.slice(actions.indexOf("export const deleteImportedUsers"));
 
+  assert.doesNotMatch(actions, /remove-user-excel/, "legacy bulk delete endpoint is gone");
+  assert.doesNotMatch(page, /Delete All Lecturer/, "the unscoped Delete All Lecturer button is gone");
+  assert.match(deleteAction, /user\/admin\/users/, "uses the scoped DELETE /user/admin/users route");
+  assert.match(deleteAction, /method:\s*"DELETE"/, "uses HTTP DELETE");
+  assert.match(deleteAction, /credentials:\s*"include"/, "includes admin cookies");
   assert.match(
     deleteAction,
-    /return \{\s*success: false,\s*message: "Couldn't reach the server/,
+    /return \{\s*success: false as const,\s*message: "Couldn't reach the server/,
     "the action returns a failure instead of nothing"
   );
   assert.match(
     deleteAction,
     /typeof result\.errors === "string"/,
-    "the failure message surfaces the API's error, not the generic \\\"failed\\\""
+    "the failure message surfaces the API's error"
   );
-  assert.match(page, /const result = await deleteAllUser\(\)/, "the page reads the deletion result");
-  assert.match(
-    page,
-    /if \(!result\?\.success\) \{[\s\S]*?return;[\s\S]*?\}[\s\S]*?refreshAccounts\(\)/,
-    "the list refreshes only after a successful deletion"
-  );
-  assert.match(page, /setError\(result\?\.message/, "the failure reason is displayed on the page");
+  assert.match(confirmDialog, /deleteImportedUsers/, "the confirmation dialog calls deleteImportedUsers");
+  assert.match(confirmDialog, /expectedCount/, "the confirmation dialog sends expectedCount");
+  assert.match(scopedRemoval, /onDeleted\(result\.deletedCount\)/, "only refreshes after confirmed deletion");
+  assert.match(scopedRemoval, /setError\(result\.message\)/, "surfaces deletion errors in the dialog");
 });

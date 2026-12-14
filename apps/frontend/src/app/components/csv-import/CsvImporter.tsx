@@ -18,6 +18,7 @@ export interface CsvReport {
   createdCount: number;
   skippedCount: number;
   failedCount: number;
+  importBatchId?: string | null;
   errors: { line: number; errors: string[] }[];
 }
 
@@ -33,11 +34,12 @@ export interface CsvTypeOption {
 
 interface CsvImporterProps {
   title: string;
+  description?: string;
   options: Record<string, CsvTypeOption>;
   defaultOption: string;
   uploadFn: (file: File, type: string) => Promise<CsvImportResult>;
   onClose: () => void;
-  onImported: (type: string) => void;
+  onImported: (type: string, report: CsvReport) => void;
   /** The button that opened the dialog, so focus returns to it on close. */
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
@@ -49,6 +51,7 @@ const INITIAL_LISTED_LINES = 50;
 
 function CsvImporter({
   title,
+  description = "Upload a CSV file.",
   options,
   defaultOption,
   uploadFn,
@@ -105,7 +108,7 @@ function CsvImporter({
     if (result.success) {
       setReport(result.data);
       setShowAllLines(false);
-      onImported(type);
+      onImported(type, result.data);
     } else {
       // Only a successful import replaces the report; a failure leaves the last
       // one visible alongside its reason.
@@ -131,7 +134,7 @@ function CsvImporter({
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">
-          Upload a CSV file of accounts.
+          {description}
         </DialogDescription>
         <div className="flex justify-between items-center gap-4">
           <h2 className="text-xl font-medium">{title}</h2>
@@ -264,6 +267,14 @@ function CsvImporter({
                 ` ${report.skippedCount} skipped as already existing.`}
               {report.failedCount > 0 && ` ${report.failedCount} rejected.`}
             </p>
+            {report.createdCount > 0 && report.importBatchId && (
+              <p className="text-xs text-gray-600">
+                Import batch ID:{" "}
+                <code className="rounded bg-gray-100 px-1 py-0.5 select-all">
+                  {report.importBatchId}
+                </code>
+              </p>
+            )}
             {report.errors.length > 0 && (
               <ul
                 id="csv_report_lines"

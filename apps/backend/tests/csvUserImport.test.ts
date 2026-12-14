@@ -33,14 +33,19 @@ describe("CSV user import", () => {
 
     const report = await importCsvUsers(validation, store);
 
+    assert.equal(typeof report.importBatchId, "string");
+    assert.ok(report.importBatchId && report.importBatchId.length > 0);
     assert.deepEqual(report, {
       totalParsed: 2,
       createdCount: 2,
       skippedCount: 0,
       failedCount: 0,
+      importBatchId: report.importBatchId,
       errors: [],
     });
     assert.equal(store.users.length, 2);
+    assert.equal(store.users[0]?.import_batch_id, report.importBatchId);
+    assert.equal(store.users[1]?.import_batch_id, report.importBatchId);
   });
 
   it("maps student rows to Student users with a hashed password", async () => {
@@ -55,7 +60,8 @@ describe("CSV user import", () => {
 
     const [user] = store.users;
     assert.ok(user);
-    assert.deepEqual({ ...user, password: "<hash>" }, {
+    assert.equal(typeof user.import_batch_id, "string");
+    assert.deepEqual({ ...user, password: "<hash>", import_batch_id: "<batch>" }, {
       email: "ada@example.com",
       name: "Ada",
       role: "Student",
@@ -66,6 +72,7 @@ describe("CSV user import", () => {
       lecturer_code: null,
       major_code: "COMP",
       major_codes: null,
+      import_batch_id: "<batch>",
     });
     assert.equal(await verifyPassword("secret", user.password), true);
   });
@@ -219,7 +226,7 @@ describe("CSV user import", () => {
     ]);
   });
 
-  it("uses createMany's duplicate backstop count for race-time conflicts", async () => {
+  it("reports per-row errors when createMany drops rows as race-time duplicates (GB-17)", async () => {
     const store = createFakeUserStore();
     store.createMany = async () => 0;
 
@@ -231,9 +238,56 @@ describe("CSV user import", () => {
       store
     );
 
+    assert.equal(report.createdCount, 0);
     assert.equal(report.skippedCount, 1);
     assert.equal(report.failedCount, 0);
-    assert.deepEqual(report.errors, []);
+    assert.equal(report.importBatchId, null);
+    assert.deepEqual(report.errors, [
+      {
+        line: 2,
+        errors: ["Skipped as duplicate during concurrent import"],
+      },
+    ]);
+  });
+
+  it("diffs created rows against candidates to pinpoint only the race-dropped rows (GB-17)", async () => {
+    const store = createFakeUserStore();
+    const realCreateMany = store.createMany;
+    // Simulate another import inserting Ada's email between findExistingUsers and createMany,
+    // while Bob succeeds in our batch.
+    store.createMany = async (users) => {
+      await realCreateMany([
+        {
+          ...users[0]!,
+          student_id: "2509999999",
+          import_batch_id: "other-concurrent-batch",
+        },
+      ]);
+      return realCreateMany(users);
+    };
+
+    const report = await importCsvUsers(
+      await parseAndValidateCsvBuffer(
+        csv(
+          studentHeaders,
+          "2501959296,Ada,ada@example.com,B123,COMP,secret",
+          "2501959297,Bob,bob@example.com,B124,COMP,secret"
+        ),
+        "student"
+      ),
+      store
+    );
+
+    assert.equal(report.createdCount, 1);
+    assert.equal(report.skippedCount, 1);
+    assert.equal(report.failedCount, 0);
+    assert.ok(report.importBatchId);
+    assert.deepEqual(report.errors, [
+      {
+        line: 2,
+        errors: ["Skipped as duplicate during concurrent import"],
+      },
+    ]);
   });
 
   it("reports HoP rows as failed instead of creating a HoP without majors", async () => {
@@ -300,6 +354,7 @@ describe("CSV user import", () => {
       createdCount: 0,
       skippedCount: 1,
       failedCount: 0,
+      importBatchId: null,
       errors: [
         {
           line: 2,
@@ -373,6 +428,11 @@ describe("CSV user import", () => {
       reports.map((report) => report.createdCount).sort(),
       [0, 1]
     );
+    const loser = reports.find((report) => report.createdCount === 0);
+    assert.ok(loser);
+    assert.equal(loser.skippedCount, 1);
+    assert.equal(loser.errors.length, 1);
+    assert.equal(loser.errors[0]?.line, 2);
   });
 
   it("reports insertion failures by line and continues processing later rows", async () => {
