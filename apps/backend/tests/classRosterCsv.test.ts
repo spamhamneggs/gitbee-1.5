@@ -11,6 +11,8 @@ process.env.COOKIE_NAME = "class_roster_csv_test";
 const { prisma } = await import("../api/prisma/client.js");
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
 const { default: SemesterService } = await import("../api/services/semester/semesterService.js");
+const { prismaUserStore } = await import("../api/utils/csv/csvUserImport.js");
+const { createFakeUserStore } = await import("./fakeUserStore.js");
 const { createToken } = await import("../api/utils/auth/auth.js");
 
 const admin = {
@@ -76,6 +78,9 @@ const stub = (target: object, key: string, fn: unknown) => {
   record[key] = fn;
 };
 
+const collationKey = (value: string) =>
+  value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ +$/, "");
+
 const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
   if (!where) return true;
   if (Array.isArray(where.OR)) {
@@ -85,7 +90,7 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
     if (expected === undefined) return true;
     const actual = row[key];
     return typeof actual === "string" && typeof expected === "string"
-      ? actual.toLowerCase() === expected.toLowerCase()
+      ? collationKey(actual) === collationKey(expected)
       : actual === expected;
   });
 };
@@ -93,6 +98,7 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
 beforeEach(() => {
   classTransactions = [];
   studentEnrolments = [];
+  mock.method(prismaUserStore, "collationKeys", createFakeUserStore().collationKeys);
   stub(prisma.user, "findUnique", async () => ({ ...admin }));
   stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
 
@@ -107,10 +113,10 @@ beforeEach(() => {
     for (const row of args.data) {
       const exists = classTransactions.some(
         (other) =>
-          other.semester_id.toLowerCase() === row.semester_id.toLowerCase() &&
-          other.lecturer_code.toLowerCase() === row.lecturer_code.toLowerCase() &&
-          other.course_code.toLowerCase() === row.course_code.toLowerCase() &&
-          other.class.toLowerCase() === row.class.toLowerCase()
+          collationKey(other.semester_id) === collationKey(row.semester_id) &&
+          collationKey(other.lecturer_code) === collationKey(row.lecturer_code) &&
+          collationKey(other.course_code) === collationKey(row.course_code) &&
+          collationKey(other.class) === collationKey(row.class)
       );
       if (!exists) {
         classTransactions.push(row);
@@ -136,10 +142,10 @@ beforeEach(() => {
     for (const row of args.data) {
       const exists = studentEnrolments.some(
         (other) =>
-          other.semester_id.toLowerCase() === row.semester_id.toLowerCase() &&
-          other.student_id.toLowerCase() === row.student_id.toLowerCase() &&
-          other.course_code.toLowerCase() === row.course_code.toLowerCase() &&
-          other.class.toLowerCase() === row.class.toLowerCase()
+          collationKey(other.semester_id) === collationKey(row.semester_id) &&
+          collationKey(other.student_id) === collationKey(row.student_id) &&
+          collationKey(other.course_code) === collationKey(row.course_code) &&
+          collationKey(other.class) === collationKey(row.class)
       );
       if (!exists) {
         studentEnrolments.push(row);
@@ -280,12 +286,15 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
       }
     );
 
-    // Unscoped delete refused.
+    // Unscoped delete refused with clean validation message (no empty path prefix).
     const unscoped = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
       .send({});
     assert.equal(unscoped.status, 400);
+    assert.deepEqual(unscoped.body.errors, [
+      "scope is required (provide semester_id or import_batch_id)",
+    ]);
     assert.equal(classTransactions.length, 2);
 
     // Preview count via query string.
@@ -301,12 +310,25 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     });
     assert.equal(classTransactions.length, 2);
 
-    // Confirm without expectedCount rejected.
+    // Preview with includeRows returns full server-scoped rows for backup export.
+    const previewWithRows = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: false, includeRows: true });
+    assert.equal(previewWithRows.status, 200);
+    assert.equal(previewWithRows.body.data.matchingCount, 1);
+    assert.equal(previewWithRows.body.data.rows.length, 1);
+    assert.equal(previewWithRows.body.data.rows[0].lecturer_code, "D1");
+
+    // Confirm without expectedCount rejected with clean message (not doubled).
     const noCount = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
       .send({ semester_id: "SEM-2610", confirm: true });
     assert.equal(noCount.status, 400);
+    assert.deepEqual(noCount.body.errors, [
+      "expectedCount is required when confirm is true",
+    ]);
 
     // Mismatched expectedCount returns 409 and deletes nothing.
     const mismatch = await request(app)
@@ -332,6 +354,63 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
       classTransactions.map((row) => row.semester_id),
       ["SEM-2620"]
     );
+  });
+
+  it("reports accent-equivalent duplicates with the duplicate message, not concurrent race", async () => {
+    classTransactions.push({
+      semester_id: "SEM-2610",
+      lecturer_code: "D0001",
+      lecturer_name: "Ada",
+      course_code: "COMP6047",
+      course_name: "Algo",
+      class: "LA01",
+      location: "KMG",
+      import_batch_id: "earlier-batch",
+    });
+
+    const csv = [
+      txHeader,
+      "2610,D0001,Ada,CÖMP6047,Algo,LA01,KMG", // line 2: matches existing COMP6047 under utf8mb4_unicode_ci
+      "2610,D0002,Bob,COMP6500,SE,LA02,KMG", // line 3: created
+      "2610,D0002,Bob,CÖMP6500,SE,LA02,KMG", // line 4: in-file duplicate of line 3
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-transaction-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "tx.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.createdCount, 1);
+    assert.equal(response.body.data.skippedCount, 2);
+    assert.deepEqual(response.body.data.errors, [
+      { line: 2, errors: ["Class transaction already exists in the system"] },
+      { line: 4, errors: ["Duplicate record within the uploaded file"] },
+    ]);
+  });
+
+  it("aborts with 409 inside the transaction if deleteMany deletes more rows than expectedCount", async () => {
+    let rolledBack = false;
+    stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => {
+      try {
+        return await fn(prisma);
+      } catch (error) {
+        rolledBack = true;
+        throw error;
+      }
+    });
+    stub(prisma.classTransaction, "count", async () => 2);
+    // Simulate InnoDB DELETE seeing a 3rd row committed after the snapshot COUNT.
+    stub(prisma.classTransaction, "deleteMany", async () => ({ count: 3 }));
+
+    const response = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 2 });
+
+    assert.equal(response.status, 409);
+    assert.equal(rolledBack, true);
+    assert.match(response.body.errors, /Expected 2 matching rows, but found 3/);
   });
 });
 

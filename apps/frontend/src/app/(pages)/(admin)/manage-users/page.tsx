@@ -41,6 +41,7 @@ const Page = () => {
   const [selectedUserToUpdate, setSelectedUserToUpdate] = useState<Account>();
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
   const [lastBatchId, setLastBatchId] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -95,12 +96,10 @@ const Page = () => {
     return [...batches];
   }, [users, lastBatchId]);
 
-  const handleDownloadBatchBackup = (scope: RemovalScope) => {
-    const matching = users.filter(
-      (user) =>
-        scope.import_batch_id &&
-        user.import_batch_id === scope.import_batch_id,
-    );
+  const handleDownloadBatchBackup = (
+    scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => {
     downloadCsvBackup(
       `imported-accounts-${scope.import_batch_id ?? "batch"}.csv`,
       [
@@ -111,9 +110,12 @@ const Page = () => {
         "email",
         "binusian_id",
         "role",
+        "major_code",
+        "major_codes",
         "import_batch_id",
+        "created_at",
       ],
-      matching as unknown as Record<string, unknown>[],
+      rows,
     );
   };
 
@@ -226,6 +228,11 @@ const Page = () => {
           Remove Import Batch
         </button>
       </div>
+      {notice && (
+        <p role="status" className="mx-5 sm:mx-9 mb-3 text-green-700">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mx-5 sm:mx-9 mb-3 text-red-600">
           {error}{" "}
@@ -348,7 +355,12 @@ const Page = () => {
       {openPopUpConfirmation && (
         <PopUpConfirmation
           setOpenPopUpConfirmation={setOpenPopUpConfirmation}
-          onDeleted={refreshAccounts}
+          onDeleted={(deletedCount) => {
+            setNotice(
+              `Removed ${deletedCount} imported account${deletedCount === 1 ? "" : "s"}.`,
+            );
+            refreshAccounts();
+          }}
           availableBatches={availableBatches}
           defaultBatchId={lastBatchId}
           onDownloadBackup={handleDownloadBatchBackup}

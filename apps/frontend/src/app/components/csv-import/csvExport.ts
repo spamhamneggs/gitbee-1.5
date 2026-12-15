@@ -13,9 +13,13 @@ export function downloadCsvBackup(
 ) {
   const lines = [
     headers.map(escapeCsvCell).join(","),
-    ...rows.map((row) => headers.map((header) => escapeCsvCell(row[header])).join(",")),
+    ...rows.map((row) =>
+      headers.map((header) => escapeCsvCell(row[header])).join(","),
+    ),
   ];
-  const blob = new Blob([lines.join("\n") + "\n"], {
+  // Prepend a UTF-8 BOM so Excel opens accented characters (e.g. José) as UTF-8
+  // instead of ANSI.
+  const blob = new Blob(["\uFEFF" + lines.join("\n") + "\n"], {
     type: "text/csv;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);

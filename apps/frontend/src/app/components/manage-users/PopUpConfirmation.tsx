@@ -7,10 +7,13 @@ import { deleteImportedUsers } from "@/app/(pages)/(admin)/manage-users/actions"
 
 interface PopUpConfirmationProps {
   setOpenPopUpConfirmation: (value: boolean) => void;
-  onDeleted: () => void;
+  onDeleted: (deletedCount: number) => void;
   availableBatches: string[];
   defaultBatchId?: string;
-  onDownloadBackup?: (scope: RemovalScope) => void;
+  onDownloadBackup?: (
+    scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => void;
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
 
@@ -31,9 +34,14 @@ function PopUpConfirmation({
     const result = await deleteImportedUsers({
       import_batch_id: scope.import_batch_id,
       confirm: false,
+      includeRows: true,
     });
     if (result.success) {
-      return { success: true, matchingCount: result.data.matchingCount ?? 0 };
+      return {
+        success: true,
+        matchingCount: result.data.matchingCount ?? 0,
+        rows: Array.isArray(result.data.rows) ? result.data.rows : undefined,
+      };
     }
     return { success: false, message: result.message };
   };
@@ -67,7 +75,7 @@ function PopUpConfirmation({
       onConfirmDelete={handleConfirmDelete}
       onDownloadBackup={onDownloadBackup}
       onClose={() => setOpenPopUpConfirmation(false)}
-      onDeleted={() => onDeleted()}
+      onDeleted={onDeleted}
       restoreFocusRef={restoreFocusRef}
     />
   );

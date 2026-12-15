@@ -23,5 +23,6 @@ test("manage-transactions imports via CSV and drops all legacy Excel references"
   assert.match(page, /ImportCsv/, "renders ImportCsv");
   assert.match(page, /Remove Transactions/, "offers scoped removal trigger");
   assert.match(confirmDialog, /allowSemester=\{true\}/, "scopes removal by semester or batch");
+  assert.match(confirmDialog, /includeRows:\s*true/, "fetches full server-scoped rows for the backup CSV");
   assert.match(confirmDialog, /expectedCount/, "confirms matching count before deleting");
 });

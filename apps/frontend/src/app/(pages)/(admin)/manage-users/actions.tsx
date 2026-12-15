@@ -48,6 +48,7 @@ export const uploadUsersCsv = (
 export const deleteImportedUsers = (params: {
   import_batch_id: string;
   confirm?: boolean;
+  includeRows?: boolean;
   expectedCount?: number;
 }) =>
   apiFetch("user/admin/users", {

@@ -276,7 +276,7 @@ export default function DataDemo() {
       )}
       <footer className={styles.workspaceFooter}>
         <span>GitBee data workspace</span>
-        <span>CSV / XLSX → validation → account import → MySQL</span>
+        <span>CSV → validation → account import → MySQL</span>
       </footer>
     </div>
   );

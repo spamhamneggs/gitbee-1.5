@@ -42,7 +42,11 @@ export const uploadTransactionsCsv = (
 };
 
 export const deleteClassTransactions = (
-  params: RemovalScope & { confirm?: boolean; expectedCount?: number }
+  params: RemovalScope & {
+    confirm?: boolean;
+    includeRows?: boolean;
+    expectedCount?: number;
+  }
 ) =>
   apiFetch("user/admin/class-transactions", {
     method: "DELETE",

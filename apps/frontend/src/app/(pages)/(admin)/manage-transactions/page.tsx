@@ -38,6 +38,7 @@ const Page = () => {
   const [openImportCsv, setOpenImportCsv] = useState(false);
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
   const [lastBatchId, setLastBatchId] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const importCsvRef = useRef<HTMLButtonElement>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
@@ -108,13 +109,10 @@ const Page = () => {
     return [...batches];
   }, [transactions, lastBatchId]);
 
-  const handleDownloadBackup = (scope: RemovalScope) => {
-    const matching = transactions.filter(
-      (row) =>
-        (!scope.semester_id || row.semester_id === scope.semester_id) &&
-        (!scope.import_batch_id ||
-          row.import_batch_id === scope.import_batch_id),
-    );
+  const handleDownloadBackup = (
+    _scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => {
     downloadCsvBackup(
       "class-transactions-backup.csv",
       [
@@ -127,7 +125,7 @@ const Page = () => {
         "location",
         "import_batch_id",
       ],
-      matching as unknown as Record<string, unknown>[],
+      rows,
     );
   };
 
@@ -179,6 +177,11 @@ const Page = () => {
           Remove Transactions
         </button>
       </div>
+      {notice && (
+        <p role="status" className="mx-5 sm:mx-9 mb-2 text-sm text-green-700">
+          {notice}
+        </p>
+      )}
       <div className="w-auto bg-white shadow-md rounded-md mx-5 sm:mx-9">
         <Table>
           <TableHeader>
@@ -248,7 +251,12 @@ const Page = () => {
       {openPopUpConfirmation && (
         <PopUpConfirmation
           setOpenPopUpConfirmation={setOpenPopUpConfirmation}
-          onDeleted={() => void fetchData()}
+          onDeleted={(deletedCount) => {
+            setNotice(
+              `Removed ${deletedCount} class transaction${deletedCount === 1 ? "" : "s"}.`,
+            );
+            void fetchData();
+          }}
           availableSemesters={availableSemesters}
           availableBatches={availableBatches}
           defaultBatchId={lastBatchId}

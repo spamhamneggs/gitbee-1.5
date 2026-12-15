@@ -45,7 +45,7 @@ const optionalTrimmed = (max: number) =>
         .optional()
         .transform((value) => (value ? value : undefined));
 
-const confirmField = z
+const booleanFlagField = z
     .union([z.boolean(), z.enum(["true", "false"])])
     .optional()
     .transform((value) => (value === true || value === "true" ? true : false));
@@ -57,31 +57,35 @@ const expectedCountField = z
     ])
     .optional();
 
+// validateSchema formats each issue as "<path> is <message>", so keep messages
+// free of repeated field names and always attach a path to refinements.
 const batchRemovalSchema = z
     .object({
-        import_batch_id: z.string().trim().min(1, "import_batch_id is required").max(64),
-        confirm: confirmField,
+        import_batch_id: z.string().trim().min(1, "required").max(64),
+        confirm: booleanFlagField,
+        includeRows: booleanFlagField,
         expectedCount: expectedCountField,
     })
     .refine(
         (data) => !data.confirm || data.expectedCount !== undefined,
-        { message: "expectedCount is required when confirm is true", path: ["expectedCount"] }
+        { message: "required when confirm is true", path: ["expectedCount"] }
     );
 
 const rosterRemovalSchema = z
     .object({
         semester_id: optionalTrimmed(150),
         import_batch_id: optionalTrimmed(64),
-        confirm: confirmField,
+        confirm: booleanFlagField,
+        includeRows: booleanFlagField,
         expectedCount: expectedCountField,
     })
     .refine(
         (data) => Boolean(data.semester_id || data.import_batch_id),
-        { message: "A semester_id or import_batch_id is required." }
+        { message: "required (provide semester_id or import_batch_id)", path: ["scope"] }
     )
     .refine(
         (data) => !data.confirm || data.expectedCount !== undefined,
-        { message: "expectedCount is required when confirm is true", path: ["expectedCount"] }
+        { message: "required when confirm is true", path: ["expectedCount"] }
     );
 
 function removalInput(req: Request): unknown {
@@ -284,12 +288,13 @@ export default class UserHandler {
             if (validationResult.error) {
                 return sendErrorResponse(res, validationResult.details, 400);
             }
-            const { semester_id, import_batch_id, confirm, expectedCount } = validationResult.data;
+            const { semester_id, import_batch_id, confirm, includeRows, expectedCount } = validationResult.data;
             sendSuccessResponse(
                 res,
                 await ClassRosterService.deleteClassTransactions({
                     scope: { semester_id, import_batch_id },
                     confirm,
+                    includeRows,
                     expectedCount,
                 })
             );
@@ -328,12 +333,13 @@ export default class UserHandler {
             if (validationResult.error) {
                 return sendErrorResponse(res, validationResult.details, 400);
             }
-            const { semester_id, import_batch_id, confirm, expectedCount } = validationResult.data;
+            const { semester_id, import_batch_id, confirm, includeRows, expectedCount } = validationResult.data;
             sendSuccessResponse(
                 res,
                 await ClassRosterService.deleteStudentEnrolments({
                     scope: { semester_id, import_batch_id },
                     confirm,
+                    includeRows,
                     expectedCount,
                 })
             );

@@ -287,12 +287,14 @@ export default class UserService {
     /**
      * Removes only users belonging to a specific CSV `import_batch_id` (never
      * manually created accounts or other batches, and never the caller's own
-     * account). Requires server-verified count confirmation before deleting.
+     * account). Requires server-verified count confirmation before deleting,
+     * and rolls back if the actual deleted row count differs from expectedCount.
      */
     static async deleteUsersByBatch(params: {
         import_batch_id: string;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        includeRows?: boolean | undefined;
         excludeUserId?: number | undefined;
     }) {
         const where = {
@@ -304,6 +306,26 @@ export default class UserService {
         const scope = { import_batch_id: params.import_batch_id };
 
         if (!params.confirm) {
+            if (params.includeRows) {
+                const rows = await prisma.user.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        student_id: true,
+                        lecturer_code: true,
+                        name: true,
+                        email: true,
+                        binusian_id: true,
+                        role: true,
+                        major_code: true,
+                        major_codes: true,
+                        import_batch_id: true,
+                        created_at: true,
+                    },
+                    orderBy: [{ created_at: "desc" }, { id: "desc" }],
+                });
+                return { confirmed: false, matchingCount: rows.length, rows, scope };
+            }
             const matchingCount = await prisma.user.count({ where });
             return { confirmed: false, matchingCount, scope };
         }
@@ -320,7 +342,15 @@ export default class UserService {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
             const { count } = await tx.user.deleteMany({ where });
-            return { confirmed: true, matchingCount, deletedCount: count, scope };
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if the count shifted.
+            if (count !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
         }, pageSnapshot);
     }
 }

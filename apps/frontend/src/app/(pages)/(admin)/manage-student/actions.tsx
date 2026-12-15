@@ -41,8 +41,30 @@ export const uploadStudentRosterCsv = (
   });
 };
 
+export interface StudentEnrolmentRow {
+  id: number;
+  semester_id: string;
+  student_id: string;
+  student_name: string;
+  course_code: string;
+  class: string;
+  import_batch_id?: string | null;
+}
+
+export const getStudentEnrolments = (search = "") =>
+  apiFetch<StudentEnrolmentRow[]>("user/admin/get-student", {
+    params: search ? { search } : undefined,
+    emptyDataFallback: [],
+    fallbackMessage: "Fetch failed.",
+    networkErrorMessage: "Couldn't reach the server. Please try again.",
+  });
+
 export const deleteStudentEnrolments = (
-  params: RemovalScope & { confirm?: boolean; expectedCount?: number }
+  params: RemovalScope & {
+    confirm?: boolean;
+    includeRows?: boolean;
+    expectedCount?: number;
+  }
 ) =>
   apiFetch("user/admin/student-enrolments", {
     method: "DELETE",

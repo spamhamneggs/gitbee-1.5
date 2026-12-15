@@ -6,8 +6,13 @@ How an admin imports student and staff accounts from CSV, and the GET routes the
 | --- | --- | --- |
 | POST | `user/admin/upload-student-csv` | Creates student accounts from a CSV file |
 | POST | `user/admin/upload-staff-csv` | Creates staff accounts from a CSV file |
+| POST | `user/admin/upload-transaction-csv` | Imports class transactions from a CSV file (semester resolved per row) |
+| POST | `user/admin/upload-student-roster-csv` | Imports student lab enrolments from a CSV file (semester resolved per row) |
 | GET | `user/admin/get-student-accounts` | Lists student accounts, newest first, paged |
 | GET | `user/admin/get-staff-accounts` | Lists staff accounts, newest first, paged |
+| DELETE | `user/admin/users` | Scoped removal of accounts from one CSV `import_batch_id` (2-step count confirmation) |
+| DELETE | `user/admin/class-transactions` | Scoped removal of class transactions by `semester_id` and/or `import_batch_id` |
+| DELETE | `user/admin/student-enrolments` | Scoped removal of student lab enrolments by `semester_id` and/or `import_batch_id` |
 
 All four need an admin session: the session cookie (`COOKIE_NAME`, sent with `credentials: "include"`) or an `Authorization: Bearer <token>` header. Without a valid one they answer `401`; a session without the Admin role gets `403`. The GET routes use the same guard as `get-user` (`currentAdminMiddleware`), which reads the account from the database on every request, so a demoted or deleted admin is refused straight away. The two upload routes first refuse a request whose `Origin` header isn't `WEB_URL` with `403` (`errors: "Cross-origin request refused"`), before reading the file, so a page on another site or subdomain can't submit an upload with an admin's cookie ([auth-session.md](auth-session.md#cross-site-requests-login-csrf)). Every response uses the usual envelope, `{ message, status, data, errors }`.
 
@@ -53,6 +58,7 @@ Row rules:
   "createdCount": 25,
   "skippedCount": 2,
   "failedCount": 7,
+  "importBatchId": "c1f3c6a0-8f34-4a3e-9a4f-0123456789ab",
   "errors": [
     { "line": 4, "errors": ["nim: is required"] },
     { "line": 8, "errors": ["email: must be a valid email address"] }
@@ -60,7 +66,7 @@ Row rules:
 }
 ```
 
-`skippedCount` counts duplicates ("User with email or ID already exists in the system", "Duplicate record within the uploaded file"); `failedCount` counts rows that failed validation, HoP rows, and rows the database refused. One gap: if another import inserts the same user at the same moment, the row is counted in `skippedCount` with no entry in `errors` (issue #39).
+`importBatchId` is the UUID stamped onto every newly inserted row (`null` when `createdCount === 0`). `skippedCount` counts duplicates ("User with email or ID already exists in the system", "Duplicate record within the uploaded file", or "Skipped as duplicate during concurrent import" when two uploads race); `failedCount` counts rows that failed validation, HoP rows, and rows the database refused.
 
 **Errors.**
 
@@ -139,6 +145,32 @@ if (response.ok && result.status) {
 ```
 
 Manage Users and the demo use these paged student and staff routes. `get-user` remains available for clients that need staff grouped by role without pagination.
+
+## POST upload-transaction-csv / upload-student-roster-csv
+
+Both routes accept the same `multipart/form-data` UTF-8 CSV upload (with `trustedOriginMiddleware`, `currentAdminMiddleware`, and `uploadCsv`) and return the same report shape (`totalParsed`, `createdCount`, `skippedCount`, `failedCount`, `importBatchId`, `errors`).
+
+| Route | Required columns |
+| --- | --- |
+| `user/admin/upload-transaction-csv` | `term_code`, `lecturer_code`, `lecturer_name`, `course_code`, `course_name`, `class`, `location` |
+| `user/admin/upload-student-roster-csv` | `student_id`, `student_name`, `term_code`, `course_code`, `class` (must start with `"L"`) |
+
+- Each row's `term_code` (e.g. `2610` or `2620`) is resolved **per row** against Bluejack's semester list so a single CSV may span multiple semesters. If Bluejack is unavailable, the route answers `503`.
+- Duplicate detection uses MySQL's `utf8mb4_unicode_ci` collation keys so accent-equivalent and case-equivalent duplicates are reported accurately.
+- Non-lab classes (not starting with `"L"`), malformed/unknown `term_code`s, invalid fields, and race-dropped duplicates are reported by line number instead of silently dropped.
+
+## Scoped DELETE routes (count, backup, confirm, 409 rollback)
+
+Legacy `PATCH /user/admin/remove-*-excel` endpoints are retired (`404`). Removals require an admin session (`currentAdminMiddleware`), an explicit scope, and server-side count confirmation (JSON body or query parameters):
+
+- `DELETE user/admin/users`: requires `import_batch_id` (never removes manually created accounts with `import_batch_id IS NULL` or the caller's own account).
+- `DELETE user/admin/class-transactions`: requires `semester_id` and/or `import_batch_id`.
+- `DELETE user/admin/student-enrolments`: requires `semester_id` and/or `import_batch_id`.
+
+Two-step flow:
+
+1. **Preview (`confirm` omitted or `false`)**: returns `200` with `{ confirmed: false, matchingCount, scope }` without deleting anything. Passing `includeRows: true` also returns `rows` (using safe non-credential columns) so the UI can export a complete UTF-8 BOM CSV backup matching the exact server scope.
+2. **Confirm (`confirm: true`, `expectedCount: <integer>`)**: omits `expectedCount` → `400`. Inside a `REPEATABLE READ` transaction, verifies both the pre-delete count and `deleteMany`'s actual deleted count equal `expectedCount`; if either differs (for example due to a concurrent import committing a row), throws `409 Conflict` inside the transaction so the delete rolls back and zero rows are removed.
 
 ## JSON demo integration
 

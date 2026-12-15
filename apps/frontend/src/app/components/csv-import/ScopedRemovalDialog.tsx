@@ -13,7 +13,11 @@ export interface RemovalScope {
 }
 
 export type RemovalPreviewResult =
-  | { success: true; matchingCount: number }
+  | {
+      success: true;
+      matchingCount: number;
+      rows?: Record<string, unknown>[] | undefined;
+    }
   | { success: false; message: string };
 
 export type RemovalDeleteResult =
@@ -32,7 +36,9 @@ interface ScopedRemovalDialogProps {
     scope: RemovalScope,
     expectedCount: number,
   ) => Promise<RemovalDeleteResult>;
-  onDownloadBackup?: ((scope: RemovalScope) => void) | undefined;
+  onDownloadBackup?:
+    | ((scope: RemovalScope, rows: Record<string, unknown>[]) => void)
+    | undefined;
   onClose: () => void;
   onDeleted: (deletedCount: number) => void;
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
@@ -55,6 +61,9 @@ function ScopedRemovalDialog({
   const [semesterId, setSemesterId] = useState("");
   const [importBatchId, setImportBatchId] = useState(defaultBatchId);
   const [matchingCount, setMatchingCount] = useState<number | null>(null);
+  const [previewRows, setPreviewRows] = useState<Record<string, unknown>[]>(
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,10 +92,12 @@ function ScopedRemovalDialog({
     setBusy(true);
     setError(null);
     setMatchingCount(null);
+    setPreviewRows([]);
     const result = await onPreviewCount(buildScope());
     setBusy(false);
     if (result.success) {
       setMatchingCount(result.matchingCount);
+      setPreviewRows(result.rows ?? []);
     } else {
       setError(result.message);
     }
@@ -105,14 +116,26 @@ function ScopedRemovalDialog({
       // If the count changed (e.g. 409) or the request failed, require a fresh
       // count check before trying again.
       setMatchingCount(null);
+      setPreviewRows([]);
       setError(result.message);
     }
   };
 
   return (
-    <Dialog open={true} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open={true}
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
       <DialogContent
         className="max-w-[32rem] max-h-[90vh] overflow-y-auto"
+        onEscapeKeyDown={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onPointerDownOutside={(event) => {
+          if (busy) event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           if (restoreFocusRef?.current) {
             event.preventDefault();
@@ -144,6 +167,7 @@ function ScopedRemovalDialog({
                 onChange={(event) => {
                   setSemesterId(event.target.value);
                   setMatchingCount(null);
+                  setPreviewRows([]);
                   setError(null);
                 }}
                 className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
@@ -175,6 +199,7 @@ function ScopedRemovalDialog({
               onChange={(event) => {
                 setImportBatchId(event.target.value);
                 setMatchingCount(null);
+                setPreviewRows([]);
                 setError(null);
               }}
               className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
@@ -199,14 +224,21 @@ function ScopedRemovalDialog({
                 ? "No rows match this scope."
                 : `Found ${matchingCount} matching row${matchingCount === 1 ? "" : "s"} to remove.`}
             </p>
-            {matchingCount > 0 && onDownloadBackup && (
-              <button
-                type="button"
-                className="self-start text-primary-binus underline text-xs"
-                onClick={() => onDownloadBackup(buildScope())}
-              >
-                Download CSV backup before deleting
-              </button>
+            {matchingCount > 0 && onDownloadBackup && previewRows.length === matchingCount && (
+              <>
+                <button
+                  type="button"
+                  className="self-start text-primary-binus underline text-xs"
+                  onClick={() => onDownloadBackup(buildScope(), previewRows)}
+                >
+                  Download CSV backup before deleting ({previewRows.length} rows)
+                </button>
+                <p className="text-xs text-amber-800">
+                  Saved as a UTF-8 CSV audit record (contains database fields such
+                  as semester IDs and omits passwords, so it is not directly
+                  re-importable as-is).
+                </p>
+              </>
             )}
           </div>
         )}
