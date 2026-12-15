@@ -71,11 +71,16 @@ function pageHarness(getSession, bypass = false, overrides = {}) {
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => router },
-    "@azure/msal-browser": { InteractionRequiredAuthError },
     "@azure/msal-react": { useMsal: () => msal },
     "@/app/context/AuthContext": { useAuth: () => context },
     "@/lib/auth": {
       SSO_BYPASS_ENABLED: bypass,
+      MICROSOFT_SCOPES: ["openid", "profile", "email", "user.read"],
+      isInteractionRequired: (error) =>
+        typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        error.name === "InteractionRequiredAuthError",
       dashboardPathForRole: (role) => ({ Admin: "/dashboard-admin", Lecturer: "/dashboard-lecturer" })[role],
     },
     "../actions": {

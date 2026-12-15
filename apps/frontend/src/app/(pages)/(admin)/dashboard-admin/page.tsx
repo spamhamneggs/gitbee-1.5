@@ -88,18 +88,23 @@ const Page = () => {
 
 
   useEffect(() => {
+    const semesterId =
+      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+    if (!semesterId) return;
+    let cancelled = false;
     const fetchProjectData = async () => {
-      const semesterId =
-        currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
       const resultProject = await getAllProjects(
         search,
         selectedCategoryFilter,
         selectedMajorFilter,
         semesterId
       );
-      if (resultProject?.success) setProjects(resultProject.data);
+      if (!cancelled && resultProject?.success) setProjects(resultProject.data);
     };
     fetchProjectData();
+    return () => {
+      cancelled = true;
+    };
   }, [search, selectedCategoryFilter, selectedMajorFilter, currentSemester]);
 
 

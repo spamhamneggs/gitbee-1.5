@@ -129,6 +129,12 @@ const authContextMockUrl = toDataUrl(`
 const libAuthMockUrl = toDataUrl(`
   export let SSO_BYPASS_ENABLED = false;
   export const setBypassSso = (value) => { SSO_BYPASS_ENABLED = value; };
+  export const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
+  export const isInteractionRequired = (error) =>
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    error.name === "InteractionRequiredAuthError";
   export const dashboardPathForRole = (role) =>
     role === "Admin" ? "/dashboard-admin" : "/dashboard";
 `);
@@ -211,15 +217,6 @@ const jsxRuntimeSpyUrl = toDataUrl(`
   export { Fragment };
 `);
 
-const msalBrowserMockUrl = toDataUrl(`
-  export class InteractionRequiredAuthError extends Error {
-    constructor(message) {
-      super(message);
-      this.name = "InteractionRequiredAuthError";
-    }
-  }
-`);
-
 const formSource = await readFile(
   new URL("../src/app/(pages)/login/LocalLoginForm.tsx", import.meta.url),
   "utf8"
@@ -234,7 +231,6 @@ const compiledForm = ts
   .outputText.replaceAll('"react/jsx-runtime"', JSON.stringify(jsxRuntimeSpyUrl))
   .replaceAll('"react"', JSON.stringify(reactSpyUrl))
   .replaceAll('"next/navigation"', JSON.stringify(routerMockUrl))
-  .replaceAll('"@azure/msal-browser"', JSON.stringify(msalBrowserMockUrl))
   .replaceAll('"@azure/msal-react"', JSON.stringify(msalMockUrl))
   .replaceAll('"./actions"', JSON.stringify(actionsDataUrl))
   .replaceAll('"@/app/context/AuthContext"', JSON.stringify(authContextMockUrl))

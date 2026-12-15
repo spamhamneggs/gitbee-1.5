@@ -91,26 +91,27 @@ const Page = () => {
     fetchData();
   }, []);
 
-  const fetchHistroyData = async () => {
+  useEffect(() => {
     const lecturerId = session?.nim ?? "";
-    if (!lecturerId) return;
     const semesterId =
       currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
-    const resultHistoryOutstandingData = await getHistoryByLecturer(
-      semesterId,
-      lecturerId,
-      search
-    );
-    if (resultHistoryOutstandingData?.success) {
-      setHistoryOutstandingProject(resultHistoryOutstandingData.data);
-    }
-  };
-
-  /* eslint-disable @eslint-react/exhaustive-deps -- server fetch cannot be computed during render, and fetch timing must be preserved: depending on fetchHistroyData would refetch when its closure values change */
-  useEffect(() => {
+    if (!lecturerId || !semesterId) return;
+    let cancelled = false;
+    const fetchHistroyData = async () => {
+      const resultHistoryOutstandingData = await getHistoryByLecturer(
+        semesterId,
+        lecturerId,
+        search
+      );
+      if (!cancelled && resultHistoryOutstandingData?.success) {
+        setHistoryOutstandingProject(resultHistoryOutstandingData.data);
+      }
+    };
     fetchHistroyData();
+    return () => {
+      cancelled = true;
+    };
   }, [search, currentSemester, session?.nim]);
-  /* eslint-enable @eslint-react/exhaustive-deps */
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">

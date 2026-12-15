@@ -1,6 +1,7 @@
-import { apiFetch, buildApiUrl } from "@/lib/apiFetch";
+import { apiFetch } from "@/lib/apiFetch";
 
-export const base = `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/data-tools`;
+const apiBase = process.env.NEXT_PUBLIC_BACKEND_API ?? "";
+export const base = `${apiBase.endsWith("/") ? apiBase : `${apiBase}/`}user/admin/data-tools`;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const normalizedPath = `user/admin/data-tools${path.startsWith("/") ? path : `/${path}`}`;
@@ -29,9 +30,4 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
   return result.data;
-}
-
-export function dataToolsUrl(path: string, params?: Record<string, string | boolean | undefined>): string {
-  const normalizedPath = `user/admin/data-tools${path.startsWith("/") ? path : `/${path}`}`;
-  return buildApiUrl(normalizedPath, params).toString();
 }

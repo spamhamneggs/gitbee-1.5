@@ -1,21 +1,16 @@
 "use client";
-import { InteractionRequiredAuthError } from "@azure/msal-browser";
 import { useMsal } from "@azure/msal-react";
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getSession, login, loginDevBypass } from "../actions";
 import { useAuth } from "@/app/context/AuthContext";
-import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
-
-const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
-
-const isInteractionRequired = (error: unknown): boolean =>
-  error instanceof InteractionRequiredAuthError ||
-  (typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    error.name === "InteractionRequiredAuthError");
+import {
+  dashboardPathForRole,
+  isInteractionRequired,
+  MICROSOFT_SCOPES,
+  SSO_BYPASS_ENABLED,
+} from "@/lib/auth";
 
 const Page = () => {
   const { session, setSession, loading } = useAuth();

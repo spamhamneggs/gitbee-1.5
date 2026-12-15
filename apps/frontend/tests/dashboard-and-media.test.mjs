@@ -520,3 +520,45 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
   page.unmount();
 });
+
+test("admin dashboard and lecturer history wait for currentSemester before fetching filtered rows", async () => {
+  let resolveAdminSemester;
+  const adminProjectCalls = [];
+  const adminPage = await harness("(pages)/(admin)/dashboard-admin/page.tsx", {}, {
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [] }),
+      getAllSemester: async () => ({ success: true, data: semesters }),
+      getCurrentSemester: () => new Promise((resolve) => { resolveAdminSemester = resolve; }),
+      getAllProjects: async (...args) => {
+        adminProjectCalls.push(args);
+        return { success: true, data: { submitted: [], graded: [], reviewed: [], outstanding: [] } };
+      },
+    },
+  });
+  await adminPage.settle();
+  assert.equal(adminProjectCalls.length, 0);
+  resolveAdminSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
+  await adminPage.settle();
+  assert.deepEqual(adminProjectCalls, [["", "", "", "2026-1"]]);
+  adminPage.unmount();
+
+  let resolveLecturerSemester;
+  const historyCalls = [];
+  const historyPage = await harness("(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
+    "./action": {
+      getAllSemester: async () => ({ success: true, data: semesters }),
+      getCurrentSemester: () => new Promise((resolve) => { resolveLecturerSemester = resolve; }),
+      getHistoryByLecturer: async (...args) => {
+        historyCalls.push(args);
+        return { success: true, data: [] };
+      },
+    },
+  });
+  await historyPage.settle();
+  assert.equal(historyCalls.length, 0);
+  resolveLecturerSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
+  await historyPage.settle();
+  assert.deepEqual(historyCalls, [["2026-1", "001", ""]]);
+  historyPage.unmount();
+});

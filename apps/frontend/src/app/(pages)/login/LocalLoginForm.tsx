@@ -2,17 +2,15 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { InteractionRequiredAuthError } from "@azure/msal-browser";
 import { useMsal } from "@azure/msal-react";
 import { login, loginLocal } from "./actions";
 import { useAuth } from "@/app/context/AuthContext";
-import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
-
-const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
-
-const isInteractionRequired = (error: unknown): boolean =>
-  error instanceof InteractionRequiredAuthError ||
-  (error instanceof Error && error.name === "InteractionRequiredAuthError");
+import {
+  dashboardPathForRole,
+  isInteractionRequired,
+  MICROSOFT_SCOPES,
+  SSO_BYPASS_ENABLED,
+} from "@/lib/auth";
 
 export default function LocalLoginForm() {
   const router = useRouter();

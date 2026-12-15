@@ -79,12 +79,20 @@ const Page = () => {
     projectDetail.every((project) => project?.projectDetail?.status_id === 1);
 
   const handleDeleteGroup = async () => {
-    await deleteGroup(
+    const result = await deleteGroup(
       semester_id ? semester_id : "",
       course_code ? course_code : "",
       class_id ? class_id : "",
       groupDetail[0]?.group
     );
+    if (!result?.success) {
+      toast({
+        title: "Could not remove group",
+        description: result?.message ?? "Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     fetchData();
   };

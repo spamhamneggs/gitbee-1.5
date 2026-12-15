@@ -6,16 +6,6 @@ export const getAllMajor = () =>
     fallbackMessage: "Could not load majors. Please try again.",
   });
 
-export const getAllUsers = (search?: string, roleFilter?: string) =>
-  apiFetch("user/admin/get-user", {
-    params: {
-      search: search || undefined,
-      roleFilter: roleFilter || undefined,
-    },
-    emptyDataFallback: [],
-    fallbackMessage: "Could not load users. Please try again.",
-  });
-
 export const updateUserRole = (
   id: string,
   role: string,

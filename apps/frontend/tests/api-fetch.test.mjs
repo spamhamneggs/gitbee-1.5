@@ -199,7 +199,6 @@ test("every action file returns a failure object instead of undefined on network
     () => manageTransactions.uploadExcelTransactions(sampleFile),
     () => manageTransactions.deleteAllTransaction(),
     () => manageUsers.getAllMajor(),
-    () => manageUsers.getAllUsers("q", "Admin"),
     () => manageUsers.updateUserRole("1", "Admin"),
     () => manageUsers.uploadUsersCsv(sampleFile, "staff"),
     () => manageUsers.deleteAllUser(),
@@ -274,10 +273,9 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
     return Response.json({ status: true, message: "successful", data: [] });
   });
 
-  const [courseLecturer, studentCourse, manageUsers, dashboardAdmin] = await Promise.all([
+  const [courseLecturer, studentCourse, dashboardAdmin] = await Promise.all([
     loadActionModule("../src/app/(pages)/(lecturer)/course-lecturer/actions.tsx"),
     loadActionModule("../src/app/(pages)/(student)/course/actions.tsx"),
-    loadActionModule("../src/app/(pages)/(admin)/manage-users/actions.tsx"),
     loadActionModule("../src/app/(pages)/(admin)/dashboard-admin/actions.tsx"),
   ]);
 
@@ -312,12 +310,7 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
   assert.deepEqual(submitBody.gallery, []);
   assert.equal(submitBody.category_id, 5);
 
-  // 3. manage-users getAllUsers omits undefined search and forwards roleFilter
-  await manageUsers.getAllUsers(undefined, "HoP");
-  assert.equal(requests.at(-1).url.searchParams.has("search"), false);
-  assert.equal(requests.at(-1).url.searchParams.get("roleFilter"), "HoP");
-
-  // 4. dashboard-admin getAllProjects omits undefined semester_id
+  // 3. dashboard-admin getAllProjects omits undefined semester_id
   await dashboardAdmin.getAllProjects("hello & world", "", "", undefined);
   assert.equal(requests.at(-1).url.searchParams.get("search"), "hello & world");
   assert.equal(requests.at(-1).url.searchParams.has("semester_id"), false);

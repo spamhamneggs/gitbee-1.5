@@ -241,19 +241,22 @@ describe("admin local credentials", () => {
       new URL("../../frontend/src/app/(pages)/(admin)/manage-users/actions.tsx", import.meta.url),
       "utf8"
     );
+    const apiFetchSource = await readFile(
+      new URL("../../frontend/src/lib/apiFetch.ts", import.meta.url),
+      "utf8"
+    );
     const updateRoleAction = actions.slice(
       actions.indexOf("export const updateUserRole"),
       actions.indexOf("export type UserCsvType")
     );
-    const getUsersAction = actions.slice(
-      actions.indexOf("export const getAllUsers"),
-      actions.indexOf("export const updateUserRole")
-    );
     const deleteAction = actions.slice(actions.indexOf("export const deleteAllUser"));
 
-    assert.ok(updateRoleAction.includes('credentials: "include"'));
-    assert.ok(getUsersAction.includes('credentials: "include"'));
-    assert.ok(deleteAction.includes('credentials: "include"'));
+    assert.match(apiFetchSource, /credentials\s*=\s*"include"/);
+    assert.ok(actions.includes('from "@/lib/apiFetch"'));
+    assert.ok(updateRoleAction.includes("apiFetch("));
+    assert.ok(!/credentials\s*:\s*"(omit|same-origin)"/.test(updateRoleAction));
+    assert.ok(deleteAction.includes("apiFetch("));
+    assert.ok(!/credentials\s*:\s*"(omit|same-origin)"/.test(deleteAction));
   });
 
   it("requires current administrator authorization to delete every lecturer", async () => {
