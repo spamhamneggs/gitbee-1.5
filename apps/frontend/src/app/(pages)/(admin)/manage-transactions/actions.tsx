@@ -111,7 +111,11 @@ export const uploadTransactionsCsv = async (
 };
 
 export const deleteClassTransactions = async (
-  params: RemovalScope & { confirm?: boolean; expectedCount?: number }
+  params: RemovalScope & {
+    confirm?: boolean;
+    includeRows?: boolean;
+    expectedCount?: number;
+  }
 ) => {
   try {
     const response = await fetch(

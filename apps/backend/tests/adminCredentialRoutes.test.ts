@@ -279,7 +279,7 @@ describe("admin local credentials", () => {
     assert.equal(lecturer.status, 403);
     assert.equal(deletes, 0);
 
-    // Unscoped requests are refused.
+    // Unscoped requests are refused with a clean non-doubled message.
     const unscoped = await request(app)
       .delete("/api/user/admin/users")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -300,12 +300,41 @@ describe("admin local credentials", () => {
     });
     assert.equal(deletes, 0);
 
-    // Confirm without expectedCount is rejected.
+    // Preview with includeRows returns matching accounts without credentials.
+    stub(prisma.user, "findMany", async () => [
+      {
+        id: 20,
+        student_id: "2501959296",
+        lecturer_code: null,
+        name: "José",
+        email: "jose@example.com",
+        binusian_id: null,
+        role: "Student",
+        major_code: "CS",
+        major_codes: null,
+        import_batch_id: "batch-1",
+        created_at: new Date("2026-12-14T00:00:00Z"),
+      },
+    ]);
+    const previewWithRows = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: false, includeRows: true });
+    assert.equal(previewWithRows.status, 200);
+    assert.equal(previewWithRows.body.data.matchingCount, 1);
+    assert.equal(previewWithRows.body.data.rows.length, 1);
+    assert.ok(!("password" in previewWithRows.body.data.rows[0]));
+    assert.ok(!("credential_version" in previewWithRows.body.data.rows[0]));
+
+    // Confirm without expectedCount is rejected with a clean non-doubled message.
     const missingCount = await request(app)
       .delete("/api/user/admin/users")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ import_batch_id: "batch-1", confirm: true });
     assert.equal(missingCount.status, 400);
+    assert.deepEqual(missingCount.body.errors, [
+      "expectedCount is required when confirm is true",
+    ]);
     assert.equal(deletes, 0);
 
     // Mismatched expectedCount fails with 409 and deletes nothing.

@@ -49,6 +49,7 @@ describe(
         createdCount: 0,
         skippedCount: 1,
         failedCount: 0,
+        importBatchId: null,
         errors: [{ line: 2, errors: [alreadyExists] }],
       });
     });
@@ -76,6 +77,7 @@ describe(
         createdCount: 0,
         skippedCount: 1,
         failedCount: 0,
+        importBatchId: null,
         errors: [{ line: 2, errors: [alreadyExists] }],
       });
     });
@@ -86,11 +88,16 @@ describe(
         `"FILE-${run}\u00a0",Bob,file.again@${domain},,CS,secret`
       );
 
+      assert.match(
+        report.importBatchId ?? "",
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      );
       assert.deepEqual(report, {
         totalParsed: 2,
         createdCount: 1,
         skippedCount: 1,
         failedCount: 0,
+        importBatchId: report.importBatchId,
         errors: [{ line: 3, errors: ["Duplicate record within the uploaded file"] }],
       });
     });

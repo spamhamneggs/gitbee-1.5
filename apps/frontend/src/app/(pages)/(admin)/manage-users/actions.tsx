@@ -115,6 +115,7 @@ export const uploadUsersCsv = async (
 export const deleteImportedUsers = async (params: {
   import_batch_id: string;
   confirm?: boolean;
+  includeRows?: boolean;
   expectedCount?: number;
 }) => {
   try {

@@ -3,7 +3,11 @@ import { z } from "zod";
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { parseCsvBufferWithSchema } from "../../utils/csv/csvParser.js";
-import type { CsvImportError, CsvImportReport } from "../../utils/csv/csvUserImport.js";
+import {
+    prismaUserStore,
+    type CsvImportError,
+    type CsvImportReport,
+} from "../../utils/csv/csvUserImport.js";
 import { getErrorMessage, ServiceError } from "../../utils/response/response.js";
 import { semesterNameFromTermCode } from "../../utils/semester/termCode.js";
 import SemesterService, { type SemesterResult } from "../semester/semesterService.js";
@@ -22,6 +26,7 @@ export interface ScopedRemovalResult {
     confirmed: boolean;
     matchingCount: number;
     deletedCount?: number;
+    rows?: Record<string, unknown>[];
     scope: RosterRemovalScope;
 }
 
@@ -130,24 +135,33 @@ async function resolveSemestersByTermCode(termCodes: string[]): Promise<Map<stri
     return resolved;
 }
 
-const classTransactionKey = (row: {
-    semester_id: string;
-    lecturer_code: string;
-    course_code: string;
-    class: string;
-}) =>
+const collationPartKey = (keys: Map<string, string>, value: string) =>
+    keys.get(value) ?? value.trim().toLowerCase();
+
+const classTransactionKey = (
+    keys: Map<string, string>,
+    row: {
+        semester_id: string;
+        lecturer_code: string;
+        course_code: string;
+        class: string;
+    }
+) =>
     [row.semester_id, row.lecturer_code, row.course_code, row.class]
-        .map((part) => part.trim().toLowerCase())
+        .map((part) => collationPartKey(keys, part))
         .join("\0");
 
-const studentEnrolmentKey = (row: {
-    semester_id: string;
-    student_id: string;
-    course_code: string;
-    class: string;
-}) =>
+const studentEnrolmentKey = (
+    keys: Map<string, string>,
+    row: {
+        semester_id: string;
+        student_id: string;
+        course_code: string;
+        class: string;
+    }
+) =>
     [row.semester_id, row.student_id, row.course_code, row.class]
-        .map((part) => part.trim().toLowerCase())
+        .map((part) => collationPartKey(keys, part))
         .join("\0");
 
 function buildScopedWhere(scope: RosterRemovalScope) {
@@ -273,7 +287,12 @@ export default class ClassRosterService {
             return report();
         }
 
-        const existingKeys = new Set<string>();
+        const existingRows: {
+            semester_id: string;
+            lecturer_code: string;
+            course_code: string;
+            class: string;
+        }[] = [];
         for (let start = 0; start < resolvedRows.length; start += EXISTING_QUERY_CHUNK_SIZE) {
             const chunk = resolvedRows.slice(start, start + EXISTING_QUERY_CHUNK_SIZE);
             const existing = await prisma.classTransaction.findMany({
@@ -292,15 +311,33 @@ export default class ClassRosterService {
                     class: true,
                 },
             });
-            for (const row of existing) {
-                existingKeys.add(classTransactionKey(row));
-            }
+            existingRows.push(...existing);
         }
+
+        // Use MySQL's utf8mb4_unicode_ci sort keys so accent-equivalent values
+        // (e.g. CÖMP6500 vs COMP6500) match the unique index accurately.
+        const collationKeys = await prismaUserStore.collationKeys([
+            ...resolvedRows.flatMap(({ row }) => [
+                row.semester_id,
+                row.lecturer_code,
+                row.course_code,
+                row.class,
+            ]),
+            ...existingRows.flatMap((row) => [
+                row.semester_id,
+                row.lecturer_code,
+                row.course_code,
+                row.class,
+            ]),
+        ]);
+        const existingKeys = new Set(
+            existingRows.map((row) => classTransactionKey(collationKeys, row))
+        );
 
         const seenKeys = new Set<string>();
         const candidates: typeof resolvedRows = [];
         for (const candidate of resolvedRows) {
-            const key = classTransactionKey(candidate.row);
+            const key = classTransactionKey(collationKeys, candidate.row);
             if (existingKeys.has(key)) {
                 skippedCount += 1;
                 errors.push({
@@ -345,8 +382,12 @@ export default class ClassRosterService {
                         class: true,
                     },
                 });
-                const createdKeys = new Set(createdRows.map(classTransactionKey));
-                dropped = candidates.filter(({ row }) => !createdKeys.has(classTransactionKey(row)));
+                const createdKeys = new Set(
+                    createdRows.map((row) => classTransactionKey(collationKeys, row))
+                );
+                dropped = candidates.filter(
+                    ({ row }) => !createdKeys.has(classTransactionKey(collationKeys, row))
+                );
             }
             for (const { line } of dropped) {
                 errors.push({
@@ -363,11 +404,29 @@ export default class ClassRosterService {
         scope: RosterRemovalScope;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        includeRows?: boolean | undefined;
     }): Promise<ScopedRemovalResult> {
         const where = buildScopedWhere(params.scope);
         const scope = buildScopeSummary(params.scope);
 
         if (!params.confirm) {
+            if (params.includeRows) {
+                const rows = await prisma.classTransaction.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        semester_id: true,
+                        lecturer_code: true,
+                        lecturer_name: true,
+                        course_code: true,
+                        course_name: true,
+                        class: true,
+                        location: true,
+                        import_batch_id: true,
+                    },
+                });
+                return { confirmed: false, matchingCount: rows.length, rows, scope };
+            }
             const matchingCount = await prisma.classTransaction.count({ where });
             return { confirmed: false, matchingCount, scope };
         }
@@ -384,7 +443,15 @@ export default class ClassRosterService {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
             const { count } = await tx.classTransaction.deleteMany({ where });
-            return { confirmed: true, matchingCount, deletedCount: count, scope };
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if the count shifted.
+            if (count !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
         }, removalSnapshot);
     }
 
@@ -487,7 +554,12 @@ export default class ClassRosterService {
             return report();
         }
 
-        const existingKeys = new Set<string>();
+        const existingRows: {
+            semester_id: string;
+            student_id: string;
+            course_code: string;
+            class: string;
+        }[] = [];
         for (let start = 0; start < resolvedRows.length; start += EXISTING_QUERY_CHUNK_SIZE) {
             const chunk = resolvedRows.slice(start, start + EXISTING_QUERY_CHUNK_SIZE);
             const existing = await prisma.studentListTransaction.findMany({
@@ -506,15 +578,31 @@ export default class ClassRosterService {
                     class: true,
                 },
             });
-            for (const row of existing) {
-                existingKeys.add(studentEnrolmentKey(row));
-            }
+            existingRows.push(...existing);
         }
+
+        const collationKeys = await prismaUserStore.collationKeys([
+            ...resolvedRows.flatMap(({ row }) => [
+                row.semester_id,
+                row.student_id,
+                row.course_code,
+                row.class,
+            ]),
+            ...existingRows.flatMap((row) => [
+                row.semester_id,
+                row.student_id,
+                row.course_code,
+                row.class,
+            ]),
+        ]);
+        const existingKeys = new Set(
+            existingRows.map((row) => studentEnrolmentKey(collationKeys, row))
+        );
 
         const seenKeys = new Set<string>();
         const candidates: typeof resolvedRows = [];
         for (const candidate of resolvedRows) {
-            const key = studentEnrolmentKey(candidate.row);
+            const key = studentEnrolmentKey(collationKeys, candidate.row);
             if (existingKeys.has(key)) {
                 skippedCount += 1;
                 errors.push({
@@ -559,8 +647,12 @@ export default class ClassRosterService {
                         class: true,
                     },
                 });
-                const createdKeys = new Set(createdRows.map(studentEnrolmentKey));
-                dropped = candidates.filter(({ row }) => !createdKeys.has(studentEnrolmentKey(row)));
+                const createdKeys = new Set(
+                    createdRows.map((row) => studentEnrolmentKey(collationKeys, row))
+                );
+                dropped = candidates.filter(
+                    ({ row }) => !createdKeys.has(studentEnrolmentKey(collationKeys, row))
+                );
             }
             for (const { line } of dropped) {
                 errors.push({
@@ -577,11 +669,27 @@ export default class ClassRosterService {
         scope: RosterRemovalScope;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        includeRows?: boolean | undefined;
     }): Promise<ScopedRemovalResult> {
         const where = buildScopedWhere(params.scope);
         const scope = buildScopeSummary(params.scope);
 
         if (!params.confirm) {
+            if (params.includeRows) {
+                const rows = await prisma.studentListTransaction.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        semester_id: true,
+                        student_id: true,
+                        student_name: true,
+                        course_code: true,
+                        class: true,
+                        import_batch_id: true,
+                    },
+                });
+                return { confirmed: false, matchingCount: rows.length, rows, scope };
+            }
             const matchingCount = await prisma.studentListTransaction.count({ where });
             return { confirmed: false, matchingCount, scope };
         }
@@ -598,7 +706,15 @@ export default class ClassRosterService {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
             const { count } = await tx.studentListTransaction.deleteMany({ where });
-            return { confirmed: true, matchingCount, deletedCount: count, scope };
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if the count shifted.
+            if (count !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
         }, removalSnapshot);
     }
 }

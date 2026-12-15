@@ -58,6 +58,8 @@ const { default: AuthService } = await import("../api/services/auth/authService.
 const { default: semesterRoutes } = await import("../api/routes/semester/semesterRoutes.js");
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
 const { default: ClassRosterService } = await import("../api/services/class/classRosterService.js");
+const { prismaUserStore } = await import("../api/utils/csv/csvUserImport.js");
+const { createFakeUserStore } = await import("./fakeUserStore.js");
 const { prisma } = await import("../api/prisma/client.js");
 const { createToken } = await import("../api/utils/auth/auth.js");
 
@@ -105,6 +107,9 @@ type InsertModel = "classTransaction" | "studentListTransaction";
 /** Replaces both roster inserts and lookups with ones that record their rows. */
 function captureInserts(t: TestContext) {
     const inserted: Record<InsertModel, InsertedRows[]> = { classTransaction: [], studentListTransaction: [] };
+    const originalCollationKeys = prismaUserStore.collationKeys;
+    prismaUserStore.collationKeys = createFakeUserStore().collationKeys;
+    t.after(() => { prismaUserStore.collationKeys = originalCollationKeys; });
     for (const model of ["classTransaction", "studentListTransaction"] as const) {
         const delegate = prisma[model] as unknown as {
             createMany: (args: { data: InsertedRows }) => Promise<{ count: number }>;

@@ -85,8 +85,46 @@ export const uploadStudentRosterCsv = async (
   }
 };
 
+export interface StudentEnrolmentRow {
+  id: number;
+  semester_id: string;
+  student_id: string;
+  student_name: string;
+  course_code: string;
+  class: string;
+  import_batch_id?: string | null;
+}
+
+export const getStudentEnrolments = async (search = "") => {
+  try {
+    const query = search ? `?search=${encodeURIComponent(search)}` : "";
+    const response = await fetch(
+      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/get-student${query}`,
+      { credentials: "include" }
+    );
+    const result = await response.json();
+
+    if (response.ok && result.status && Array.isArray(result.data)) {
+      return { success: true as const, data: result.data as StudentEnrolmentRow[] };
+    }
+    return {
+      success: false as const,
+      message: formatError(result.errors, "Fetch failed."),
+    };
+  } catch {
+    return {
+      success: false as const,
+      message: "Couldn't reach the server. Please try again.",
+    };
+  }
+};
+
 export const deleteStudentEnrolments = async (
-  params: RemovalScope & { confirm?: boolean; expectedCount?: number }
+  params: RemovalScope & {
+    confirm?: boolean;
+    includeRows?: boolean;
+    expectedCount?: number;
+  }
 ) => {
   try {
     const response = await fetch(

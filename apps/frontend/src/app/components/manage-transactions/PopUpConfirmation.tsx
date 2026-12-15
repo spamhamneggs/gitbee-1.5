@@ -7,11 +7,14 @@ import { deleteClassTransactions } from "@/app/(pages)/(admin)/manage-transactio
 
 interface PopUpConfirmationProps {
   setOpenPopUpConfirmation: (value: boolean) => void;
-  onDeleted: () => void;
+  onDeleted: (deletedCount: number) => void;
   availableSemesters: string[];
   availableBatches: string[];
   defaultBatchId?: string;
-  onDownloadBackup?: (scope: RemovalScope) => void;
+  onDownloadBackup?: (
+    scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => void;
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
 
@@ -27,9 +30,17 @@ function PopUpConfirmation({
   const handlePreviewCount = async (
     scope: RemovalScope,
   ): Promise<RemovalPreviewResult> => {
-    const result = await deleteClassTransactions({ ...scope, confirm: false });
+    const result = await deleteClassTransactions({
+      ...scope,
+      confirm: false,
+      includeRows: true,
+    });
     if (result.success) {
-      return { success: true, matchingCount: result.data.matchingCount ?? 0 };
+      return {
+        success: true,
+        matchingCount: result.data.matchingCount ?? 0,
+        rows: Array.isArray(result.data.rows) ? result.data.rows : undefined,
+      };
     }
     return { success: false, message: result.message };
   };
@@ -61,7 +72,7 @@ function PopUpConfirmation({
       onConfirmDelete={handleConfirmDelete}
       onDownloadBackup={onDownloadBackup}
       onClose={() => setOpenPopUpConfirmation(false)}
-      onDeleted={() => onDeleted()}
+      onDeleted={onDeleted}
       restoreFocusRef={restoreFocusRef}
     />
   );

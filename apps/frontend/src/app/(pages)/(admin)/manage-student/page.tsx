@@ -17,7 +17,8 @@ import ScopedRemovalDialog, {
   type RemovalPreviewResult,
   type RemovalScope,
 } from "@/app/components/csv-import/ScopedRemovalDialog";
-import { deleteStudentEnrolments } from "./actions";
+import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
+import { deleteStudentEnrolments, getStudentEnrolments } from "./actions";
 import { getAccounts, type Account } from "@/lib/accountApi";
 import Loading from "@/app/components/Loading";
 
@@ -40,6 +41,9 @@ const Page = () => {
   const [openImportRoster, setOpenImportRoster] = useState(false);
   const [openRemoveRoster, setOpenRemoveRoster] = useState(false);
   const [lastRosterBatchId, setLastRosterBatchId] = useState("");
+  const [rosterSemesters, setRosterSemesters] = useState<string[]>([]);
+  const [rosterBatches, setRosterBatches] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -78,12 +82,38 @@ const Page = () => {
     setRevision((value) => value + 1);
   };
 
+  const openRemoveRosterDialog = async () => {
+    setOpenRemoveRoster(true);
+    const result = await getStudentEnrolments();
+    if (result.success) {
+      setRosterSemesters([
+        ...new Set(result.data.map((row) => row.semester_id).filter(Boolean)),
+      ]);
+      const batches = new Set<string>();
+      if (lastRosterBatchId) batches.add(lastRosterBatchId);
+      for (const row of result.data) {
+        if (row.import_batch_id) batches.add(row.import_batch_id);
+      }
+      setRosterBatches([...batches]);
+    } else if (lastRosterBatchId) {
+      setRosterBatches([lastRosterBatchId]);
+    }
+  };
+
   const handlePreviewRosterRemoval = async (
     scope: RemovalScope,
   ): Promise<RemovalPreviewResult> => {
-    const result = await deleteStudentEnrolments({ ...scope, confirm: false });
+    const result = await deleteStudentEnrolments({
+      ...scope,
+      confirm: false,
+      includeRows: true,
+    });
     if (result.success) {
-      return { success: true, matchingCount: result.data.matchingCount ?? 0 };
+      return {
+        success: true,
+        matchingCount: result.data.matchingCount ?? 0,
+        rows: Array.isArray(result.data.rows) ? result.data.rows : undefined,
+      };
     }
     return { success: false, message: result.message };
   };
@@ -101,6 +131,24 @@ const Page = () => {
       return { success: true, deletedCount: result.data.deletedCount ?? 0 };
     }
     return { success: false, message: result.message };
+  };
+
+  const handleDownloadRosterBackup = (
+    _scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => {
+    downloadCsvBackup(
+      "student-enrolments-backup.csv",
+      [
+        "semester_id",
+        "student_id",
+        "student_name",
+        "course_code",
+        "class",
+        "import_batch_id",
+      ],
+      rows,
+    );
   };
 
   useEffect(() => {
@@ -181,7 +229,7 @@ const Page = () => {
           <button
             ref={removeRosterRef}
             className="w-full whitespace-nowrap cursor-pointer text-xs sm:text-base py-1 px-2 md:py-2 md:px-3 relative text-red-600 rounded-sm"
-            onClick={() => setOpenRemoveRoster(true)}
+            onClick={() => void openRemoveRosterDialog()}
           >
             Remove Lab Roster
           </button>
@@ -195,6 +243,11 @@ const Page = () => {
         </div>
       </div>
 
+      {notice && (
+        <p role="status" className="mx-5 sm:mx-9 mb-3 text-green-700">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mx-5 sm:mx-9 mb-3 text-red-600">
           {error}{" "}
@@ -279,12 +332,24 @@ const Page = () => {
           title="Remove student lab enrolments"
           description="Remove student lab enrolments scoped to a semester and/or import batch. Check the matching row count before confirming."
           allowSemester={true}
-          availableBatches={lastRosterBatchId ? [lastRosterBatchId] : []}
+          availableSemesters={rosterSemesters}
+          availableBatches={
+            rosterBatches.length > 0
+              ? rosterBatches
+              : lastRosterBatchId
+                ? [lastRosterBatchId]
+                : []
+          }
           defaultBatchId={lastRosterBatchId}
           onPreviewCount={handlePreviewRosterRemoval}
           onConfirmDelete={handleConfirmRosterRemoval}
+          onDownloadBackup={handleDownloadRosterBackup}
           onClose={() => setOpenRemoveRoster(false)}
-          onDeleted={() => {}}
+          onDeleted={(deletedCount) =>
+            setNotice(
+              `Removed ${deletedCount} student enrolment${deletedCount === 1 ? "" : "s"}.`,
+            )
+          }
           restoreFocusRef={removeRosterRef}
         />
       )}
