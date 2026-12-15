@@ -7,11 +7,15 @@ const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 const importCsv = await read("../src/app/components/manage-student/ImportCsv.tsx");
 const roster = await read(
-  "../src/app/components/manage-student/ImportRosterExcel.tsx"
+  "../src/app/components/manage-student/ImportRosterCsv.tsx"
 );
 const shared = await read("../src/app/components/csv-import/CsvImporter.tsx");
+const scopedRemoval = await read(
+  "../src/app/components/csv-import/ScopedRemovalDialog.tsx"
+);
 const actions = await read("../src/app/(pages)/(admin)/manage-student/actions.tsx");
 const page = await read("../src/app/(pages)/(admin)/manage-student/page.tsx");
+const csvExport = await read("../src/app/components/csv-import/csvExport.ts");
 // The third dialog opener lives on the Manage Users page; it shares CsvImporter.
 const usersPage = await read("../src/app/(pages)/(admin)/manage-users/page.tsx");
 
@@ -43,25 +47,32 @@ test("files dropped onto the portal are validated before upload", () => {
   assert.match(selectionSource, /Please choose a CSV file/, "shows a reason for a rejected file");
 });
 
-test("accounts import through CSV while the roster keeps its Excel endpoint", () => {
+test("both student accounts and lab rosters use the CSV pipeline with zero Excel endpoints", () => {
   assert.doesNotMatch(actions, /upload-student-excel/, "the account action no longer calls the Excel endpoint");
   assert.doesNotMatch(actions, /uploadExcelStudents/, "the Excel account-import action is gone");
   assert.match(actions, /upload-student-csv/, "the portal posts accounts to the tested CSV importer");
-  // The roster workbook is a separate import. Assert its dialog is actually
-  // present and still posts to the restored endpoint, instead of only relying
-  // on a regex that happens to miss the component name.
-  assert.match(page, /ImportRosterExcel/, "the roster importer is rendered");
+  assert.match(actions, /upload-student-roster-csv/, "the roster action posts to the CSV roster endpoint");
+  assert.match(actions, /user\/admin\/student-enrolments/, "roster removal calls the scoped DELETE route");
+  assert.match(actions, /method:\s*"DELETE"/, "roster removal uses HTTP DELETE");
+  assert.match(page, /ImportRosterCsv/, "the CSV roster importer is rendered");
+  assert.doesNotMatch(page, /ImportRosterExcel/, "the legacy Excel roster importer is gone");
   assert.match(page, /Import Lab Roster/, "the roster importer has its own labelled button");
-  assert.match(roster, /upload-student-excel/, "the roster dialog posts to the roster endpoint");
-  assert.match(roster, /Header Student\.xlsx/, "the roster dialog links its template");
-  assert.match(roster, /\.csv/, "the roster picker also accepts CSV");
+  assert.match(page, /Remove Lab Roster/, "the scoped roster removal button is rendered");
+  assert.match(roster, /uploadStudentRosterCsv/, "the roster dialog uses the CSV upload action");
+  assert.match(roster, /student-roster-template\.csv/, "the roster dialog links its CSV template");
+  assert.doesNotMatch(roster, /Header Student\.xlsx/, "the Excel template link is removed");
 });
 
 test("the page reads student accounts through the paged account route", () => {
   assert.match(page, /getAccounts\(\s*"student"/, "lists students through getAccounts");
-  assert.doesNotMatch(actions, /get-student\?/, "the roster list action is gone");
-  assert.doesNotMatch(actions, /remove-student-excel/, "the roster delete action is gone");
-  assert.doesNotMatch(page, /Delete All Students/, "the roster delete button is gone");
+  assert.match(actions, /getStudentEnrolments/, "loads enrolments on demand for scoped removal suggestions");
+  assert.match(page, /handleDownloadRosterBackup/, "supports CSV backup before removing lab enrolments");
+  assert.match(page, /role="status"/, "confirms successful roster deletion on the page");
+  assert.match(csvExport, /\\uFEFF/, "prepends UTF-8 BOM for Excel compatibility");
+  assert.match(scopedRemoval, /if \(!open && !busy\) onClose\(\)/, "blocks closing the dialog while busy");
+  assert.match(scopedRemoval, /onEscapeKeyDown/, "prevents Escape from dismissing a running DELETE");
+  assert.doesNotMatch(actions, /remove-student-excel/, "the legacy roster delete action is gone");
+  assert.doesNotMatch(page, /Delete All Students/, "the unscoped roster delete button is gone");
 });
 
 test("the portal sends the last pick or drop, not an earlier one", () => {
@@ -203,17 +214,21 @@ test("portal messages are announced to assistive tech", () => {
 });
 
 test("every dialog opener returns focus to its trigger button", () => {
-  // Both dialogs intercept Radix's default focus restore and send focus back to
-  // the button that opened them, so keyboard users don't land back on the page.
-  for (const dialog of [shared, roster]) {
+  // Both shared dialogs intercept Radix's default focus restore and send focus
+  // back to the button that opened them, so keyboard users don't land back on
+  // the page.
+  for (const dialog of [shared, scopedRemoval]) {
     assert.match(dialog, /restoreFocusRef/, "the dialog accepts the opener's ref");
     assert.match(dialog, /onCloseAutoFocus/, "the dialog overrides Radix's focus restore");
   }
-  // All three openers pass their trigger's ref in: Manage Users CSV, Manage
-  // Students CSV, and Manage Students roster.
+  assert.match(roster, /restoreFocusRef/, "the roster CSV wrapper forwards restoreFocusRef");
+  // All openers pass their trigger's ref in: Manage Users CSV, Manage Students
+  // CSV, Manage Students roster import, and Manage Students roster removal.
   assert.match(usersPage, /restoreFocusRef=\{importCsvRef\}/, "the Manage Users CSV opener restores focus");
   assert.match(page, /restoreFocusRef=\{importCsvRef\}/, "the student CSV opener restores focus");
   assert.match(page, /restoreFocusRef=\{importRosterRef\}/, "the roster opener restores focus");
+  assert.match(page, /restoreFocusRef=\{removeRosterRef\}/, "the roster removal opener restores focus");
   assert.match(page, /ref=\{importCsvRef\}/, "the student CSV button holds a ref");
   assert.match(page, /ref=\{importRosterRef\}/, "the roster button holds a ref");
+  assert.match(page, /ref=\{removeRosterRef\}/, "the roster removal button holds a ref");
 });

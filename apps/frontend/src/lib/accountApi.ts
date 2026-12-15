@@ -12,6 +12,7 @@ export interface Account {
   major_code?: string | null;
   major_codes?: string | null;
   role?: StaffRole;
+  import_batch_id?: string | null;
   hop_major?: { id: number; name: string }[];
 }
 

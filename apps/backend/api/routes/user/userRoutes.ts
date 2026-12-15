@@ -1,5 +1,4 @@
 import express from "express";
-import multer from "multer";
 import UserHandler from "../../handlers/user/userHandler.js";
 import { AuthMiddleware } from "../../middlewares/authMiddleware.js";
 import { RoleMiddleware } from "../../middlewares/roleMiddleware.js";
@@ -7,8 +6,6 @@ import { currentAdminMiddleware } from "../../middlewares/currentAdminMiddleware
 import { uploadCsv } from "../../middlewares/uploadMiddleware.js";
 import { trustedOriginMiddleware } from "../../middlewares/trustedOriginMiddleware.js";
 import dataToolsRoutes from "./admin/dataToolsRoutes.js";
-
-const uploadExcel = multer({ storage: multer.memoryStorage() }).single("file");
 
 const userRoutes = express.Router();
 const adminAuth = [currentAdminMiddleware];
@@ -33,18 +30,18 @@ userRoutes.post("/admin/upload-staff-csv", uploadOrigin, AuthMiddleware(), RoleM
 // Read back the accounts the CSV imports create (paged; ?search=&page=&pageSize=)
 userRoutes.get("/admin/get-student-accounts", ...adminAuth, UserHandler.listStudentAccounts);
 userRoutes.get("/admin/get-staff-accounts", ...adminAuth, UserHandler.listStaffAccounts);
-userRoutes.patch("/admin/remove-user-excel", ...adminAuth, UserHandler.deleteAllLecturers);
+userRoutes.delete("/admin/users", ...adminAuth, UserHandler.deleteImportedUsers);
 
 // Class transactions (which lecturer teaches which class)
 userRoutes.get("/admin/get-transaction", ...adminAuth, UserHandler.listClassTransactions);
-userRoutes.post("/admin/upload-transaction-excel", uploadOrigin, ...adminAuth, uploadExcel, UserHandler.importClassTransactionsExcel);
-userRoutes.patch("/admin/remove-transaction-excel", ...adminAuth, UserHandler.deleteAllClassTransactions);
+userRoutes.post("/admin/upload-transaction-csv", uploadOrigin, ...adminAuth, uploadCsv, UserHandler.importClassTransactionsCsv);
+userRoutes.delete("/admin/class-transactions", ...adminAuth, UserHandler.deleteClassTransactions);
 
 // Student enrolments (class rosters). These rows drive My Courses and project
-// group eligibility, and the removal route wipes every enrolment, so all three
-// require an admin.
+// group eligibility, so all three routes require an admin and removal is scoped
+// to a semester or import batch with server-side count confirmation.
 userRoutes.get("/admin/get-student", ...adminAuth, UserHandler.listStudentEnrolments);
-userRoutes.post("/admin/upload-student-excel", uploadOrigin, ...adminAuth, uploadExcel, UserHandler.importStudentEnrolmentsExcel);
-userRoutes.patch("/admin/remove-student-excel", ...adminAuth, UserHandler.deleteAllStudentEnrolments);
+userRoutes.post("/admin/upload-student-roster-csv", uploadOrigin, ...adminAuth, uploadCsv, UserHandler.importStudentEnrolmentsCsv);
+userRoutes.delete("/admin/student-enrolments", ...adminAuth, UserHandler.deleteStudentEnrolments);
 
 export default userRoutes;

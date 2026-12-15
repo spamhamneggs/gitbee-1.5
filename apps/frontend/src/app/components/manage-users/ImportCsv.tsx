@@ -11,7 +11,7 @@ import CsvImporter, {
 
 interface ImportCsvProps {
   setOpenImportCsv: (value: boolean) => void;
-  fetchData: (type: UserCsvType) => void;
+  fetchData: (type: UserCsvType, report?: CsvReport) => void;
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
 
@@ -45,7 +45,7 @@ function ImportCsv(props: ImportCsvProps) {
       defaultOption="staff"
       uploadFn={uploadFn}
       onClose={() => props.setOpenImportCsv(false)}
-      onImported={(type) => props.fetchData(type as UserCsvType)}
+      onImported={(type, report) => props.fetchData(type as UserCsvType, report)}
       restoreFocusRef={props.restoreFocusRef}
     />
   );

@@ -4,7 +4,7 @@ import { after, it } from "node:test";
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import * as xlsx from "xlsx";
+import { parse } from "csv-parse/sync";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 process.env.DATABASE_URL =
@@ -33,7 +33,7 @@ after(async () => {
 });
 
 it(
-  "round trips four CSV/Excel payloads through JSON routes and real ORM reads",
+  "round trips CSV payloads through JSON routes and real ORM reads",
   {
     skip: !databaseUrl && "set TEST_DATABASE_URL to a migrated test database",
   },
@@ -48,15 +48,12 @@ it(
     const cookie = "roundtrip_test=" + createLocalToken(admin).token;
     const files = [];
     for (const type of ["student", "staff"] as const) {
-      for (const format of ["csv", "xlsx"] as const) {
-        const buffer = sampleFile(type, format);
-        const workbook = xlsx.read(buffer, { type: "buffer", raw: true });
-        const values = xlsx.utils.sheet_to_json<string[]>(workbook.Sheets[workbook.SheetNames[0]!]!, {
-          header: 1, raw: false, defval: "",
-        });
-        const headers = values[0]!;
+      const buffer = sampleFile(type, "csv");
+      const values = parse(buffer, { bom: true, skip_empty_lines: true }) as string[][];
+      const headers = values[0]!;
+      for (const copy of ["first", "duplicate"] as const) {
         const parsed = {
-          name: type + "." + format,
+          name: `${type}-${copy}.csv`,
           type,
           rows: values.slice(1).map((row, index) => ({
             line: index + 2,

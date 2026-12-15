@@ -73,6 +73,16 @@ export function createFakeUserStore(existing: Partial<NewCsvUser>[] = []) {
       }
       return count;
     },
+    async findCreatedByBatch(importBatchId) {
+      return users
+        .filter((user) => user.import_batch_id === importBatchId)
+        .map((candidate) => ({
+          email: candidate.email,
+          binusian_id: candidate.binusian_id,
+          student_id: candidate.student_id,
+          lecturer_code: candidate.lecturer_code,
+        }));
+    },
   };
   return store;
 }

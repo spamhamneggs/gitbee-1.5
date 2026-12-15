@@ -1,7 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../prisma/client.js";
-import { readFirstSheetRows, semesterNameFromTermCode } from "../../utils/excel/excelSheet.js";
-import { ServiceError } from "../../utils/response/response.js";
+import { Prisma } from "../../prisma/generated/prisma/client.js";
+import { parseCsvBufferWithSchema } from "../../utils/csv/csvParser.js";
+import {
+    prismaUserStore,
+    type CsvImportError,
+    type CsvImportReport,
+} from "../../utils/csv/csvUserImport.js";
+import { getErrorMessage, ServiceError } from "../../utils/response/response.js";
+import { semesterNameFromTermCode } from "../../utils/semester/termCode.js";
 import SemesterService, { type SemesterResult } from "../semester/semesterService.js";
 
 interface BluejackSemester {
@@ -9,7 +17,58 @@ interface BluejackSemester {
     SemesterID: string;
 }
 
+export interface RosterRemovalScope {
+    semester_id?: string | undefined;
+    import_batch_id?: string | undefined;
+}
+
+export interface ScopedRemovalResult {
+    confirmed: boolean;
+    matchingCount: number;
+    deletedCount?: number;
+    rows?: Record<string, unknown>[];
+    scope: RosterRemovalScope;
+}
+
 const MAX_REASON_LENGTH = 200;
+const EXISTING_QUERY_CHUNK_SIZE = 250;
+
+const requiredText = (max: number) =>
+    z
+        .string()
+        .min(1, "is required")
+        .max(max, `must be at most ${max} characters`);
+
+const termCodeField = z
+    .string()
+    .min(1, "is required")
+    .refine(
+        (value) => semesterNameFromTermCode(value) !== "",
+        "must be a valid BINUS term code (e.g. 2610 or 2620)"
+    );
+
+export const classTransactionCsvRowSchema = z.object({
+    term_code: termCodeField,
+    lecturer_code: requiredText(50),
+    lecturer_name: requiredText(150),
+    course_code: requiredText(50),
+    course_name: requiredText(100),
+    class: requiredText(50),
+    location: requiredText(50),
+});
+
+export const studentRosterCsvRowSchema = z.object({
+    student_id: requiredText(50),
+    student_name: requiredText(150),
+    term_code: termCodeField,
+    course_code: requiredText(50),
+    class: requiredText(50).refine(
+        (value) => value.startsWith("L"),
+        'must be a lab class starting with "L"'
+    ),
+});
+
+const removalSnapshot = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
 
 /**
  * A 503 for a semester list that couldn't be loaded. `errors` is the raw
@@ -28,44 +87,100 @@ function bluejackUnavailable(lookup: SemesterResult) {
 }
 
 /**
- * The Bluejack semester whose description matches the term code. A term that
- * isn't in Bluejack's list is a 400; a list that couldn't be loaded is a 503,
- * since the file may well be fine.
+ * Resolves every distinct valid term code in a CSV against Bluejack's semester
+ * list in at most one cached lookup plus one fresh retry if any term wasn't in
+ * the cached list. Unresolvable term codes are omitted from the returned map so
+ * callers can report them per row; an unreachable Bluejack throws 503.
  */
-async function findSemesterByTermCode(raw: unknown) {
-    const semesterName = semesterNameFromTermCode(raw);
-    if (!semesterName) {
-        throw new ServiceError("Invalid semester information.");
+async function resolveSemestersByTermCode(termCodes: string[]): Promise<Map<string, string>> {
+    const distinct = [...new Set(termCodes)];
+    if (distinct.length === 0) {
+        return new Map();
     }
-    const findIn = (lookup: SemesterResult) => lookup.usable && Array.isArray(lookup.data)
-        ? (lookup.data as BluejackSemester[]).find((candidate) => candidate.Description === semesterName)
-        : undefined;
+
+    const descriptionByCode = new Map(
+        distinct.map((code) => [code, semesterNameFromTermCode(code)])
+    );
+    const mapFrom = (lookup: SemesterResult) => {
+        const result = new Map<string, string>();
+        if (!lookup.usable || !Array.isArray(lookup.data)) {
+            return result;
+        }
+        const byDescription = new Map(
+            (lookup.data as BluejackSemester[]).map((candidate) => [
+                candidate.Description,
+                candidate.SemesterID,
+            ])
+        );
+        for (const [code, description] of descriptionByCode) {
+            const semesterId = byDescription.get(description);
+            if (semesterId) {
+                result.set(code, semesterId);
+            }
+        }
+        return result;
+    };
+
     let lookup = await SemesterService.getAllSemesterData();
-    let semester = findIn(lookup);
-    // The semester list is cached for an hour, so a semester Bluejack added
-    // since then gets one fresh look before the file is rejected. A list that
-    // was just fetched for this import is already fresh.
-    if (!semester && lookup.fromCache) {
+    let resolved = mapFrom(lookup);
+    // The semester list is cached for an hour, so if any term code wasn't in
+    // the cached list, refresh once before marking those rows unknown.
+    if (lookup.usable && resolved.size < distinct.length && lookup.fromCache) {
         lookup = await SemesterService.getAllSemesterData({ fresh: true });
-        semester = findIn(lookup);
+        resolved = mapFrom(lookup);
     }
-    if (!semester) {
-        throw lookup.usable ? new ServiceError("Invalid semester information.") : bluejackUnavailable(lookup);
+    if (!lookup.usable) {
+        throw bluejackUnavailable(lookup);
     }
-    return semester;
+    return resolved;
 }
 
-function firstDataRow(rows: unknown[][]) {
-    const firstRow = rows[0];
-    if (!firstRow) {
-        throw new ServiceError("Excel file is empty.");
+const collationPartKey = (keys: Map<string, string>, value: string) =>
+    keys.get(value) ?? value.trim().toLowerCase();
+
+const classTransactionKey = (
+    keys: Map<string, string>,
+    row: {
+        semester_id: string;
+        lecturer_code: string;
+        course_code: string;
+        class: string;
     }
-    return firstRow;
+) =>
+    [row.semester_id, row.lecturer_code, row.course_code, row.class]
+        .map((part) => collationPartKey(keys, part))
+        .join("\0");
+
+const studentEnrolmentKey = (
+    keys: Map<string, string>,
+    row: {
+        semester_id: string;
+        student_id: string;
+        course_code: string;
+        class: string;
+    }
+) =>
+    [row.semester_id, row.student_id, row.course_code, row.class]
+        .map((part) => collationPartKey(keys, part))
+        .join("\0");
+
+function buildScopedWhere(scope: RosterRemovalScope) {
+    return {
+        ...(scope.semester_id ? { semester_id: scope.semester_id } : {}),
+        ...(scope.import_batch_id ? { import_batch_id: scope.import_batch_id } : {}),
+    };
+}
+
+function buildScopeSummary(scope: RosterRemovalScope): RosterRemovalScope {
+    const summary: RosterRemovalScope = {};
+    if (scope.semester_id) summary.semester_id = scope.semester_id;
+    if (scope.import_batch_id) summary.import_batch_id = scope.import_batch_id;
+    return summary;
 }
 
 /**
- * The class lists an admin imports from BINUS's Excel exports: class
- * transactions (which lecturer teaches which class) and student enrolments.
+ * The class lists an admin imports from CSV exports: class transactions (which
+ * lecturer teaches which class) and student lab enrolments.
  */
 export default class ClassRosterService {
     static listClassTransactions(search?: string) {
@@ -78,64 +193,266 @@ export default class ClassRosterService {
                         { course_code: { contains: search } },
                         { course_name: { contains: search } },
                         { class: { contains: search } },
+                        { semester_id: { contains: search } },
+                        { import_batch_id: { contains: search } },
                     ],
                 }),
             },
         });
     }
 
-    /** Columns: term code, lecturer name, lecturer code, course code, course name, class, location. */
-    static async importClassTransactionsFromExcel(buffer: Buffer) {
-        const schema = z.object({
-            semester_id: z.string(),
-            lecturer_code: z.string(),
-            lecturer_name: z.string(),
-            course_code: z.string(),
-            course_name: z.string(),
-            class: z.string(),
-            location: z.string(),
-        });
-
-        const rows = readFirstSheetRows(buffer);
-        // The semester comes from the first row only (AR-09).
-        const semester = await findSemesterByTermCode(firstDataRow(rows)[0]);
-
-        const uniqueCombinations = new Set<string>();
-        const validatedTransactions = rows
-            .map((row) => ({
-                semester_id: semester.SemesterID,
-                lecturer_code: row[2],
-                lecturer_name: row[1],
-                course_code: row[3],
-                course_name: row[4],
-                class: row[5],
-                location: row[6],
-            }))
-            .filter((row) => {
-                const uniqueKey = `${row.semester_id}|${String(row.lecturer_code)}|${String(row.course_code)}|${String(row.class)}|${String(row.location)}`;
-                if (uniqueCombinations.has(uniqueKey)) {
-                    return false;
-                }
-                uniqueCombinations.add(uniqueKey);
-                return true;
-            })
-            .flatMap((row) => {
-                const parsed = schema.safeParse(row);
-                return parsed.success ? [parsed.data] : [];
-            });
-
-        if (validatedTransactions.length === 0) {
-            throw new ServiceError("No valid rows found in the file.");
+    /**
+     * Imports class transactions from a CSV buffer. Resolves the semester from
+     * each row's `term_code`, reports invalid/unknown/duplicate rows by line
+     * number instead of silently dropping them, and stamps an `import_batch_id`
+     * on every inserted row.
+     */
+    static async importClassTransactionsFromCsv(buffer: Buffer): Promise<CsvImportReport> {
+        let validation;
+        try {
+            validation = await parseCsvBufferWithSchema(
+                buffer,
+                classTransactionCsvRowSchema,
+                "lecturer_code"
+            );
+        } catch (error) {
+            throw new ServiceError(getErrorMessage(error, "Failed to parse CSV file."), 400);
+        }
+        if (validation.totalRows === 0) {
+            throw new ServiceError("CSV file has no data rows.", 400);
         }
 
-        return prisma.classTransaction.createMany({
-            data: validatedTransactions,
+        const importBatchId = randomUUID();
+        const errors: CsvImportError[] = validation.failedRows.map((row) => ({
+            line: row.row_number,
+            errors: [row.error],
+        }));
+        let failedCount = validation.failedRows.length;
+        let skippedCount = 0;
+        let createdCount = 0;
+
+        const report = (): CsvImportReport => ({
+            totalParsed: validation.totalRows,
+            createdCount,
+            skippedCount,
+            failedCount,
+            importBatchId: createdCount > 0 ? importBatchId : null,
+            errors: [...errors].sort((left, right) => left.line - right.line),
+        });
+
+        const semesterByTermCode = await resolveSemestersByTermCode(
+            validation.validRows.map((row) => row.data.term_code)
+        );
+
+        const resolvedRows: {
+            line: number;
+            row: {
+                semester_id: string;
+                lecturer_code: string;
+                lecturer_name: string;
+                course_code: string;
+                course_name: string;
+                class: string;
+                location: string;
+                import_batch_id: string;
+            };
+        }[] = [];
+
+        for (const validRow of validation.validRows) {
+            const semesterId = semesterByTermCode.get(validRow.data.term_code);
+            if (!semesterId) {
+                failedCount += 1;
+                errors.push({
+                    line: validRow.row_number,
+                    errors: [`term_code: unknown semester "${validRow.data.term_code}"`],
+                });
+                continue;
+            }
+            resolvedRows.push({
+                line: validRow.row_number,
+                row: {
+                    semester_id: semesterId,
+                    lecturer_code: validRow.data.lecturer_code,
+                    lecturer_name: validRow.data.lecturer_name,
+                    course_code: validRow.data.course_code,
+                    course_name: validRow.data.course_name,
+                    class: validRow.data.class,
+                    location: validRow.data.location,
+                    import_batch_id: importBatchId,
+                },
+            });
+        }
+
+        if (resolvedRows.length === 0) {
+            return report();
+        }
+
+        const existingRows: {
+            semester_id: string;
+            lecturer_code: string;
+            course_code: string;
+            class: string;
+        }[] = [];
+        for (let start = 0; start < resolvedRows.length; start += EXISTING_QUERY_CHUNK_SIZE) {
+            const chunk = resolvedRows.slice(start, start + EXISTING_QUERY_CHUNK_SIZE);
+            const existing = await prisma.classTransaction.findMany({
+                where: {
+                    OR: chunk.map(({ row }) => ({
+                        semester_id: row.semester_id,
+                        lecturer_code: row.lecturer_code,
+                        course_code: row.course_code,
+                        class: row.class,
+                    })),
+                },
+                select: {
+                    semester_id: true,
+                    lecturer_code: true,
+                    course_code: true,
+                    class: true,
+                },
+            });
+            existingRows.push(...existing);
+        }
+
+        // Use MySQL's utf8mb4_unicode_ci sort keys so accent-equivalent values
+        // (e.g. CÖMP6500 vs COMP6500) match the unique index accurately.
+        const collationKeys = await prismaUserStore.collationKeys([
+            ...resolvedRows.flatMap(({ row }) => [
+                row.semester_id,
+                row.lecturer_code,
+                row.course_code,
+                row.class,
+            ]),
+            ...existingRows.flatMap((row) => [
+                row.semester_id,
+                row.lecturer_code,
+                row.course_code,
+                row.class,
+            ]),
+        ]);
+        const existingKeys = new Set(
+            existingRows.map((row) => classTransactionKey(collationKeys, row))
+        );
+
+        const seenKeys = new Set<string>();
+        const candidates: typeof resolvedRows = [];
+        for (const candidate of resolvedRows) {
+            const key = classTransactionKey(collationKeys, candidate.row);
+            if (existingKeys.has(key)) {
+                skippedCount += 1;
+                errors.push({
+                    line: candidate.line,
+                    errors: ["Class transaction already exists in the system"],
+                });
+                continue;
+            }
+            if (seenKeys.has(key)) {
+                skippedCount += 1;
+                errors.push({
+                    line: candidate.line,
+                    errors: ["Duplicate record within the uploaded file"],
+                });
+                continue;
+            }
+            seenKeys.add(key);
+            candidates.push(candidate);
+        }
+
+        if (candidates.length === 0) {
+            return report();
+        }
+
+        const result = await prisma.classTransaction.createMany({
+            data: candidates.map(({ row }) => row),
             skipDuplicates: true,
         });
+        createdCount = result.count;
+
+        const raceSkipped = candidates.length - createdCount;
+        if (raceSkipped > 0) {
+            skippedCount += raceSkipped;
+            let dropped = candidates;
+            if (createdCount > 0) {
+                const createdRows = await prisma.classTransaction.findMany({
+                    where: { import_batch_id: importBatchId },
+                    select: {
+                        semester_id: true,
+                        lecturer_code: true,
+                        course_code: true,
+                        class: true,
+                    },
+                });
+                const createdKeys = new Set(
+                    createdRows.map((row) => classTransactionKey(collationKeys, row))
+                );
+                dropped = candidates.filter(
+                    ({ row }) => !createdKeys.has(classTransactionKey(collationKeys, row))
+                );
+            }
+            for (const { line } of dropped) {
+                errors.push({
+                    line,
+                    errors: ["Skipped as duplicate during concurrent import"],
+                });
+            }
+        }
+
+        return report();
     }
 
-    static deleteAllClassTransactions() {
-        return prisma.classTransaction.deleteMany({});
+    static async deleteClassTransactions(params: {
+        scope: RosterRemovalScope;
+        confirm?: boolean | undefined;
+        expectedCount?: number | undefined;
+        includeRows?: boolean | undefined;
+    }): Promise<ScopedRemovalResult> {
+        const where = buildScopedWhere(params.scope);
+        const scope = buildScopeSummary(params.scope);
+
+        if (!params.confirm) {
+            if (params.includeRows) {
+                const rows = await prisma.classTransaction.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        semester_id: true,
+                        lecturer_code: true,
+                        lecturer_name: true,
+                        course_code: true,
+                        course_name: true,
+                        class: true,
+                        location: true,
+                        import_batch_id: true,
+                    },
+                });
+                return { confirmed: false, matchingCount: rows.length, rows, scope };
+            }
+            const matchingCount = await prisma.classTransaction.count({ where });
+            return { confirmed: false, matchingCount, scope };
+        }
+
+        return prisma.$transaction(async (tx) => {
+            const matchingCount = await tx.classTransaction.count({ where });
+            if (matchingCount !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            if (matchingCount === 0) {
+                return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
+            }
+            const { count } = await tx.classTransaction.deleteMany({ where });
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if the count shifted.
+            if (count !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
+        }, removalSnapshot);
     }
 
     static listStudentEnrolments(search?: string) {
@@ -147,53 +464,257 @@ export default class ClassRosterService {
                         { student_name: { contains: search } },
                         { course_code: { contains: search } },
                         { class: { contains: search } },
+                        { semester_id: { contains: search } },
+                        { import_batch_id: { contains: search } },
                     ],
                 }),
             },
         });
     }
 
-    /** Columns: NIM, name, term code, course code, class. Only lab classes (class starting with "L") are kept. */
-    static async importStudentEnrolmentsFromExcel(buffer: Buffer) {
-        const schema = z.object({
-            semester_id: z.string(),
-            student_id: z.string(),
-            student_name: z.string(),
-            course_code: z.string(),
-            class: z.string(),
-        });
-
-        const rows = readFirstSheetRows(buffer);
-        const semester = await findSemesterByTermCode(firstDataRow(rows)[2]);
-
-        const validatedTransactions = rows
-            .map((row) => ({
-                semester_id: semester.SemesterID,
-                student_id:
-                    typeof row[0] === "string" || typeof row[0] === "number"
-                        ? String(row[0])
-                        : row[0],
-                student_name: row[1],
-                course_code: row[3],
-                class: row[4],
-            }))
-            .flatMap((row) => {
-                const parsed = schema.safeParse(row);
-                return parsed.success ? [parsed.data] : [];
-            })
-            .filter((row) => row.class.startsWith("L"));
-
-        if (validatedTransactions.length === 0) {
-            throw new ServiceError("No valid rows found in the file.");
+    /**
+     * Imports student lab enrolments from a CSV buffer. Resolves the semester
+     * per row from `term_code`, reports non-lab classes (not starting with "L"),
+     * invalid rows, unknown semesters, and duplicates by line number, and stamps
+     * an `import_batch_id` on every inserted row.
+     */
+    static async importStudentEnrolmentsFromCsv(buffer: Buffer): Promise<CsvImportReport> {
+        let validation;
+        try {
+            validation = await parseCsvBufferWithSchema(
+                buffer,
+                studentRosterCsvRowSchema,
+                "student_id"
+            );
+        } catch (error) {
+            throw new ServiceError(getErrorMessage(error, "Failed to parse CSV file."), 400);
+        }
+        if (validation.totalRows === 0) {
+            throw new ServiceError("CSV file has no data rows.", 400);
         }
 
-        return prisma.studentListTransaction.createMany({
-            data: validatedTransactions,
+        const importBatchId = randomUUID();
+        const errors: CsvImportError[] = validation.failedRows.map((row) => ({
+            line: row.row_number,
+            errors: [row.error],
+        }));
+        let failedCount = validation.failedRows.length;
+        let skippedCount = 0;
+        let createdCount = 0;
+
+        const report = (): CsvImportReport => ({
+            totalParsed: validation.totalRows,
+            createdCount,
+            skippedCount,
+            failedCount,
+            importBatchId: createdCount > 0 ? importBatchId : null,
+            errors: [...errors].sort((left, right) => left.line - right.line),
+        });
+
+        const semesterByTermCode = await resolveSemestersByTermCode(
+            validation.validRows.map((row) => row.data.term_code)
+        );
+
+        const resolvedRows: {
+            line: number;
+            row: {
+                semester_id: string;
+                student_id: string;
+                student_name: string;
+                course_code: string;
+                class: string;
+                import_batch_id: string;
+            };
+        }[] = [];
+
+        for (const validRow of validation.validRows) {
+            const semesterId = semesterByTermCode.get(validRow.data.term_code);
+            if (!semesterId) {
+                failedCount += 1;
+                errors.push({
+                    line: validRow.row_number,
+                    errors: [`term_code: unknown semester "${validRow.data.term_code}"`],
+                });
+                continue;
+            }
+            resolvedRows.push({
+                line: validRow.row_number,
+                row: {
+                    semester_id: semesterId,
+                    student_id: validRow.data.student_id,
+                    student_name: validRow.data.student_name,
+                    course_code: validRow.data.course_code,
+                    class: validRow.data.class,
+                    import_batch_id: importBatchId,
+                },
+            });
+        }
+
+        if (resolvedRows.length === 0) {
+            return report();
+        }
+
+        const existingRows: {
+            semester_id: string;
+            student_id: string;
+            course_code: string;
+            class: string;
+        }[] = [];
+        for (let start = 0; start < resolvedRows.length; start += EXISTING_QUERY_CHUNK_SIZE) {
+            const chunk = resolvedRows.slice(start, start + EXISTING_QUERY_CHUNK_SIZE);
+            const existing = await prisma.studentListTransaction.findMany({
+                where: {
+                    OR: chunk.map(({ row }) => ({
+                        semester_id: row.semester_id,
+                        student_id: row.student_id,
+                        course_code: row.course_code,
+                        class: row.class,
+                    })),
+                },
+                select: {
+                    semester_id: true,
+                    student_id: true,
+                    course_code: true,
+                    class: true,
+                },
+            });
+            existingRows.push(...existing);
+        }
+
+        const collationKeys = await prismaUserStore.collationKeys([
+            ...resolvedRows.flatMap(({ row }) => [
+                row.semester_id,
+                row.student_id,
+                row.course_code,
+                row.class,
+            ]),
+            ...existingRows.flatMap((row) => [
+                row.semester_id,
+                row.student_id,
+                row.course_code,
+                row.class,
+            ]),
+        ]);
+        const existingKeys = new Set(
+            existingRows.map((row) => studentEnrolmentKey(collationKeys, row))
+        );
+
+        const seenKeys = new Set<string>();
+        const candidates: typeof resolvedRows = [];
+        for (const candidate of resolvedRows) {
+            const key = studentEnrolmentKey(collationKeys, candidate.row);
+            if (existingKeys.has(key)) {
+                skippedCount += 1;
+                errors.push({
+                    line: candidate.line,
+                    errors: ["Student enrolment already exists in the system"],
+                });
+                continue;
+            }
+            if (seenKeys.has(key)) {
+                skippedCount += 1;
+                errors.push({
+                    line: candidate.line,
+                    errors: ["Duplicate record within the uploaded file"],
+                });
+                continue;
+            }
+            seenKeys.add(key);
+            candidates.push(candidate);
+        }
+
+        if (candidates.length === 0) {
+            return report();
+        }
+
+        const result = await prisma.studentListTransaction.createMany({
+            data: candidates.map(({ row }) => row),
             skipDuplicates: true,
         });
+        createdCount = result.count;
+
+        const raceSkipped = candidates.length - createdCount;
+        if (raceSkipped > 0) {
+            skippedCount += raceSkipped;
+            let dropped = candidates;
+            if (createdCount > 0) {
+                const createdRows = await prisma.studentListTransaction.findMany({
+                    where: { import_batch_id: importBatchId },
+                    select: {
+                        semester_id: true,
+                        student_id: true,
+                        course_code: true,
+                        class: true,
+                    },
+                });
+                const createdKeys = new Set(
+                    createdRows.map((row) => studentEnrolmentKey(collationKeys, row))
+                );
+                dropped = candidates.filter(
+                    ({ row }) => !createdKeys.has(studentEnrolmentKey(collationKeys, row))
+                );
+            }
+            for (const { line } of dropped) {
+                errors.push({
+                    line,
+                    errors: ["Skipped as duplicate during concurrent import"],
+                });
+            }
+        }
+
+        return report();
     }
 
-    static deleteAllStudentEnrolments() {
-        return prisma.studentListTransaction.deleteMany({});
+    static async deleteStudentEnrolments(params: {
+        scope: RosterRemovalScope;
+        confirm?: boolean | undefined;
+        expectedCount?: number | undefined;
+        includeRows?: boolean | undefined;
+    }): Promise<ScopedRemovalResult> {
+        const where = buildScopedWhere(params.scope);
+        const scope = buildScopeSummary(params.scope);
+
+        if (!params.confirm) {
+            if (params.includeRows) {
+                const rows = await prisma.studentListTransaction.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        semester_id: true,
+                        student_id: true,
+                        student_name: true,
+                        course_code: true,
+                        class: true,
+                        import_batch_id: true,
+                    },
+                });
+                return { confirmed: false, matchingCount: rows.length, rows, scope };
+            }
+            const matchingCount = await prisma.studentListTransaction.count({ where });
+            return { confirmed: false, matchingCount, scope };
+        }
+
+        return prisma.$transaction(async (tx) => {
+            const matchingCount = await tx.studentListTransaction.count({ where });
+            if (matchingCount !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            if (matchingCount === 0) {
+                return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
+            }
+            const { count } = await tx.studentListTransaction.deleteMany({ where });
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if the count shifted.
+            if (count !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
+        }, removalSnapshot);
     }
 }

@@ -1,6 +1,6 @@
 // The CORS preflight lets the frontend at WEB_URL use only the methods the API
-// routes use: GET, POST, PUT and PATCH, not cors's default list, which adds
-// HEAD and DELETE.
+// routes use: GET, POST, PUT, PATCH and DELETE, not cors's default list, which
+// adds HEAD.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
@@ -14,7 +14,7 @@ process.env.WEB_URL = "https://gitbee.example";
 const { corsOptions } = await import("../api/utils/http/corsOptions.js");
 const { resourceRoutes } = await import("../api/routes/Routes.js");
 
-const allowedMethods = ["GET", "POST", "PUT", "PATCH"];
+const allowedMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const app = express();
 app.use(cors(corsOptions()));
 
@@ -25,8 +25,8 @@ const preflight = (method: string) => request(app)
     .set("Access-Control-Request-Headers", "content-type");
 
 describe("CORS preflight", () => {
-    it("allows only GET, POST, PUT and PATCH, whatever method is asked for", async () => {
-        for (const method of [...allowedMethods, "DELETE", "HEAD", "OPTIONS", "TRACE"]) {
+    it("allows only GET, POST, PUT, PATCH and DELETE, whatever method is asked for", async () => {
+        for (const method of [...allowedMethods, "HEAD", "OPTIONS", "TRACE"]) {
             const response = await preflight(method);
             assert.equal(response.status, 200, method);
             assert.equal(response.headers["access-control-allow-methods"], allowedMethods.join(","), method);

@@ -43,6 +43,7 @@ beforeEach(() => {
     mock.method(prismaUserStore, "findExistingUsers", fakeStore.findExistingUsers);
     mock.method(prismaUserStore, "collationKeys", fakeStore.collationKeys);
     mock.method(prismaUserStore, "createMany", fakeStore.createMany);
+    mock.method(prismaUserStore, "findCreatedByBatch", fakeStore.findCreatedByBatch!);
 });
 afterEach(() => {
     mock.restoreAll();
@@ -58,8 +59,8 @@ const studentCsv = "nim,name,email,binusian_id,major_code,password\n2501959296,A
 const uploads = [
     { path: "/admin/upload-student-csv", file: studentCsv, filename: "students.csv", type: "text/csv" },
     { path: "/admin/upload-staff-csv", file: studentCsv, filename: "staff.csv", type: "text/csv" },
-    { path: "/admin/upload-transaction-excel", file: "not-a-workbook", filename: "classes.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-    { path: "/admin/upload-student-excel", file: "not-a-workbook", filename: "roster.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+    { path: "/admin/upload-transaction-csv", file: studentCsv, filename: "classes.csv", type: "text/csv" },
+    { path: "/admin/upload-student-roster-csv", file: studentCsv, filename: "roster.csv", type: "text/csv" },
 ];
 const upload = (route: typeof uploads[number], origin?: string) => {
     const call = request(app).post(`/api/user${route.path}`).set("Cookie", adminCookie);
@@ -85,11 +86,12 @@ describe("admin upload origin", () => {
             fakeStore = createFakeUserStore();
             mock.method(prismaUserStore, "findExistingUsers", fakeStore.findExistingUsers);
             mock.method(prismaUserStore, "createMany", fakeStore.createMany);
+            mock.method(prismaUserStore, "findCreatedByBatch", fakeStore.findCreatedByBatch!);
             const response = await upload(uploads[0]!, origin);
             assert.equal(response.status, 200, `${origin ?? "no Origin"}: ${JSON.stringify(response.body)}`);
             assert.equal(fakeStore.users[0]?.student_id, "2501959296");
         }
-        // The Excel routes reach their parser, which rejects a file that isn't a workbook.
+        // The class transaction & roster CSV routes reach their parser, which rejects wrong headers with 400 (not 403).
         for (const route of uploads.slice(2)) {
             const response = await upload(route, "https://gitbee.example");
             assert.notEqual(response.status, 403, `${route.path}: ${JSON.stringify(response.body)}`);
@@ -108,8 +110,9 @@ describe("admin upload origin", () => {
         const walk = (path: string, stack: Layer[], checked: boolean, inRoute = false) => {
             for (const layer of stack) {
                 if (layer.handle === trustedOriginMiddleware && (inRoute || layer.slash)) checked = true;
-                // uploadCsv, or a multer middleware such as the Excel routes' .single("file").
-                if (layer.handle === uploadCsv || layer.handle.name === "multerMiddleware") {
+                // Every upload route must use uploadCsv; raw multerMiddleware is retired.
+                assert.notEqual(layer.handle.name, "multerMiddleware", `${path} still uses raw multerMiddleware`);
+                if (layer.handle === uploadCsv) {
                     assert.ok(checked, `${path} parses an upload without checking the origin first`);
                     guarded.push(path);
                 }
