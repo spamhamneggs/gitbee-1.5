@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { test } from "node:test";
-import ts from "typescript";
+import { afterEach, beforeEach, test } from "node:test";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(new URL("../src/app/(pages)/(student)/course/actions.tsx", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { insertProject } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { insertProject } = await loadActionModule(
+  "../src/app/(pages)/(student)/course/actions.tsx"
+);
+
+let previousApi;
+beforeEach(() => {
+  previousApi = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+});
+afterEach(() => {
+  if (previousApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+  else process.env.NEXT_PUBLIC_BACKEND_API = previousApi;
+});
 
 test("project submission includes the student session cookie", async (t) => {
   let submitted;

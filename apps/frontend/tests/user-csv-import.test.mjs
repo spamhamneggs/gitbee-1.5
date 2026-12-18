@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(new URL("../src/app/(pages)/(admin)/manage-users/actions.tsx", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { uploadUsersCsv } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { uploadUsersCsv } = await loadActionModule(
+  "../src/app/(pages)/(admin)/manage-users/actions.tsx"
+);
 
 test("user CSV imports post the file with the admin session to the matching endpoint", async (t) => {
   const previous = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -20,7 +19,7 @@ test("user CSV imports post the file with the admin session to the matching endp
     const file = new File(["lecturer_code,name\n"], "staff.csv", { type: "text/csv" });
     for (const type of ["staff", "student"]) {
       const result = await uploadUsersCsv(file, type);
-      assert.deepEqual(result, { success: true, data: report });
+      assert.deepEqual(result, { success: true, data: report, status: 200 });
       assert.equal(calls.at(-1).url, `http://localhost:5001/api/user/admin/upload-${type}-csv`);
       assert.equal(calls.at(-1).method, "POST");
       assert.equal(calls.at(-1).credentials, "include");
@@ -33,17 +32,24 @@ test("user CSV imports post the file with the admin session to the matching endp
 });
 
 test("user CSV imports surface the backend's reason, or a reachability error", async (t) => {
+  const previous = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previous;
+  });
+  t.mock.method(console, "warn", () => {});
   let response = Response.json({ status: false, errors: "Only CSV files are allowed." }, { status: 400 });
   t.mock.method(globalThis, "fetch", async () => {
     if (response instanceof Error) throw response;
     return response;
   });
   const file = new File(["x"], "staff.xlsx");
-  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Only CSV files are allowed." });
+  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Only CSV files are allowed.", status: 400 });
 
-  response = Response.json({ status: false, errors: ["unexpected shape"] }, { status: 400 });
-  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Import failed." });
+  response = Response.json({ status: false, errors: { unexpected: true } }, { status: 400 });
+  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Import failed.", status: 400 });
 
   response = new TypeError("fetch failed");
-  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Couldn't reach the server. Please try again." });
+  assert.deepEqual(await uploadUsersCsv(file, "staff"), { success: false, message: "Couldn't reach the server. Please try again.", status: 0 });
 });

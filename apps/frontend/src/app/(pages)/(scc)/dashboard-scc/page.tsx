@@ -47,10 +47,13 @@ const Page = () => {
 
 
   const fetchProjectData = useCallback(async () => {
+    const semesterId =
+      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+    if (!semesterId) return;
     const resultProject = await getAllProjects(
       search,
       selectedMajorFilter,
-      currentSemester?.data?.SemesterId
+      semesterId
     );
 
     if (resultProject?.success) {

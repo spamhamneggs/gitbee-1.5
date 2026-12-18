@@ -1,3 +1,5 @@
+import { apiFetch } from "@/lib/apiFetch";
+
 const fileToBase64 = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -7,39 +9,17 @@ const fileToBase64 = (file: File): Promise<string> => {
   });
 };
 
-export const getAllCategory = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/all`
-    );
-    const result = await response.json();
+export const getAllCategory = () =>
+  apiFetch("category/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load categories. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getAllTech = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}technology/all`
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllTech = () =>
+  apiFetch("technology/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load technologies. Please try again.",
+  });
 
 export const insertProject = async ({
   lecturerId,
@@ -75,7 +55,7 @@ export const insertProject = async ({
   documentation?: File | undefined;
   gallery: File[];
   categoryId: string;
-  selectedTechnologies: string[];
+  selectedTechnologies: (string | number)[];
   majorId: number;
   groupMembersId: string[];
   group: number;
@@ -85,9 +65,14 @@ export const insertProject = async ({
     const documentationBase64 = documentation
       ? await fileToBase64(documentation)
       : "";
-    const galleryBase64 = gallery
+    const galleryBase64 = Array.isArray(gallery)
       ? await Promise.all(gallery.map(fileToBase64))
-      : "";
+      : [];
+
+    const technologyIds = selectedTechnologies
+      .filter((id) => id !== "" && id !== null && id !== undefined)
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id));
 
     const payload = {
       lecturer_id: lecturerId,
@@ -107,41 +92,29 @@ export const insertProject = async ({
       major_id: majorId,
       gallery: galleryBase64,
       group_members: groupMembersId,
-      technology_ids: selectedTechnologies,
-      group: group,
+      technology_ids: technologyIds,
+      group: Number(group),
     };
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      }
+    return await apiFetch("project/insert", {
+      method: "POST",
+      body: payload,
+      fallbackMessage: "Your project could not be submitted. Please try again.",
+    });
+  } catch (error) {
+    console.warn(
+      "API request failed (project/insert):",
+      error instanceof Error ? error.message : error
     );
-
-    const result = await response.json();
-
-    if (response.ok && result.status) {
-      return { success: true, data: result.data || "" };
-    } else {
-      const reason = Array.isArray(result.errors) ? result.errors.join(", ") : result.errors;
-      return {
-        success: false,
-        message: typeof reason === "string" && reason.trim()
-          ? reason
-          : "Your project could not be submitted. Please try again.",
-      };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
+    return {
+      success: false as const,
+      message: "Your project could not be submitted. Please try again.",
+      status: 0,
+    };
   }
 };
 
-export const createGroup = async ({
+export const createGroup = ({
   semester_id,
   course_id,
   student_ids,
@@ -151,152 +124,65 @@ export const createGroup = async ({
   course_id: string;
   class_id: string;
   student_ids: string[];
-}) => {
-  try {
-    const groupData = {
+}) =>
+  apiFetch("group/student/insert", {
+    method: "POST",
+    body: {
       semester_id,
       course_id,
       class: class_id,
       student_ids,
-    };
+    },
+    fallbackMessage: "Failed to create group",
+  });
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}group/student/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(groupData),
-      }
-    );
-
-    const result = await response.json();
-
-    if (response.ok && result.status) {
-      return { success: true, data: result.data || "" };
-    } else {
-      // The backend puts the reason in `errors` (a string, or a list of
-      // validation messages); `message` is always just "failed".
-      const reason = Array.isArray(result.errors)
-        ? result.errors.join(", ")
-        : result.errors;
-      return {
-        success: false,
-        message:
-          typeof reason === "string" && reason !== ""
-            ? reason
-            : "Failed to create group",
-      };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const deleteGroup = async (
+export const deleteGroup = (
   semester_id: string,
   course_id: string,
   class_id: string,
-  group: string
-) => {
-  try {
-    const groupData = {
+  group: string | number
+) =>
+  apiFetch("group/lecturer/remove", {
+    method: "PATCH",
+    body: {
       semester_id,
       course_id,
       class: class_id,
-      group,
-    };
+      group: Number(group),
+    },
+    fallbackMessage: "Could not remove group. Please try again.",
+  });
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}group/lecturer/remove`,
-      {
-        method: "PATCH",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(groupData),
-      }
-    );
-
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getProjectDetail = async (
+export const getProjectDetail = (
   semester_id: string,
   course_id: string,
   class_id: string,
   student_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/student/history?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+) =>
+  apiFetch("project/student/history", {
+    params: { semester_id, course_id, class: class_id, student_id },
+    fallbackMessage: "Could not load your submissions. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getGroupDetail = async (
+export const getGroupDetail = (
   semester_id: string,
   course_id: string,
   class_id: string,
   student_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}group/student/current?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}&student_id=${student_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+) =>
+  apiFetch("group/student/current", {
+    params: { semester_id, course_id, class: class_id, student_id },
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load your project group. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getStudentDataInClass = async (
+export const getStudentDataInClass = (
   semester_id: string,
   course_id: string,
   class_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/student/list?semester_id=${semester_id}&course_id=${course_id}&class=${class_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+) =>
+  apiFetch("class/student/list", {
+    params: { semester_id, course_id, class: class_id },
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load class students. Please try again.",
+  });

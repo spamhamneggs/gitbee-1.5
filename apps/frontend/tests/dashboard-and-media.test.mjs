@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function elements(node) {
@@ -213,9 +214,7 @@ test("project cards omit an absent thumbnail and preserve valid media", async ()
 });
 
 test("student dashboard requests preserve session credentials and cancellation for the protected APIs", async (t) => {
-  const source = await readFile(new URL("../src/app/(pages)/(student)/dashboard/action.tsx", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-  const actions = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  const actions = await loadActionModule("../src/app/(pages)/(student)/dashboard/action.tsx");
   const previousApi = process.env.NEXT_PUBLIC_BACKEND_API;
   process.env.NEXT_PUBLIC_BACKEND_API = "http://dashboard.example/api/";
   t.after(() => {
@@ -224,7 +223,7 @@ test("student dashboard requests preserve session credentials and cancellation f
   });
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    requests.push({ url, options });
+    requests.push({ url: new URL(url), options });
     return Response.json({ status: true, data: [] });
   });
   const controller = new AbortController();
@@ -520,4 +519,46 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
   assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
   page.unmount();
+});
+
+test("admin dashboard and lecturer history wait for currentSemester before fetching filtered rows", async () => {
+  let resolveAdminSemester;
+  const adminProjectCalls = [];
+  const adminPage = await harness("(pages)/(admin)/dashboard-admin/page.tsx", {}, {
+    "./actions": {
+      getAllCategory: async () => ({ success: true, data: [] }),
+      getAllMajor: async () => ({ success: true, data: [] }),
+      getAllSemester: async () => ({ success: true, data: semesters }),
+      getCurrentSemester: () => new Promise((resolve) => { resolveAdminSemester = resolve; }),
+      getAllProjects: async (...args) => {
+        adminProjectCalls.push(args);
+        return { success: true, data: { submitted: [], graded: [], reviewed: [], outstanding: [] } };
+      },
+    },
+  });
+  await adminPage.settle();
+  assert.equal(adminProjectCalls.length, 0);
+  resolveAdminSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
+  await adminPage.settle();
+  assert.deepEqual(adminProjectCalls, [["", "", "", "2026-1"]]);
+  adminPage.unmount();
+
+  let resolveLecturerSemester;
+  const historyCalls = [];
+  const historyPage = await harness("(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
+    "./action": {
+      getAllSemester: async () => ({ success: true, data: semesters }),
+      getCurrentSemester: () => new Promise((resolve) => { resolveLecturerSemester = resolve; }),
+      getHistoryByLecturer: async (...args) => {
+        historyCalls.push(args);
+        return { success: true, data: [] };
+      },
+    },
+  });
+  await historyPage.settle();
+  assert.equal(historyCalls.length, 0);
+  resolveLecturerSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
+  await historyPage.settle();
+  assert.deepEqual(historyCalls, [["2026-1", "001", ""]]);
+  historyPage.unmount();
 });

@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
+import { apiFetch } from "@/lib/apiFetch";
 import { dashboardPathForRole } from "@/lib/auth";
 import styles from "../data-demo/demo.module.css";
 
@@ -12,34 +13,25 @@ export default function DemoLogin() {
     event.preventDefault();
     setBusy(true);
     setError("");
-    try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_BACKEND_API}auth/login-local`,
-        {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password }),
-        },
-      );
-      const result = await response.json();
-      if (!response.ok || !result.status)
-        throw new Error(
-          typeof result.errors === "string"
-            ? result.errors
-            : "Login failed. Check your credentials.",
-        );
-      window.location.assign(
-        result.data.Role?.includes("Admin")
-          ? "/data-demo"
-          : (dashboardPathForRole(result.data.ActiveRole) ?? "/"),
-      );
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Unable to reach the backend.",
-      );
+    const result = await apiFetch<{ Role?: string[]; ActiveRole?: string }>(
+      "auth/login-local",
+      {
+        method: "POST",
+        body: { email, password },
+        fallbackMessage: "Login failed. Check your credentials.",
+        networkErrorMessage: "Unable to reach the backend.",
+      },
+    );
+    if (!result.success) {
+      setError(result.message);
       setBusy(false);
+      return;
     }
+    window.location.assign(
+      result.data?.Role?.includes("Admin")
+        ? "/data-demo"
+        : (dashboardPathForRole(result.data?.ActiveRole ?? "") ?? "/"),
+    );
   }
   return (
     <div className={styles.root}>

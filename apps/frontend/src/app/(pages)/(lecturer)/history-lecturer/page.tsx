@@ -85,30 +85,33 @@ const Page = () => {
 
     const resultCurrentSemester = await getCurrentSemester();
     setCurrentSemester(resultCurrentSemester);
-
-    fetchHistroyData();
   };
 
-  /* eslint-disable @eslint-react/exhaustive-deps -- chained fetch timing must be preserved: depending on fetchData would alter the request pattern, and the semester list can only be populated asynchronously after mount */
   useEffect(() => {
     fetchData();
   }, []);
-  /* eslint-enable @eslint-react/exhaustive-deps */
 
-  const fetchHistroyData = async () => {
-    const resultHistoryOutstandingData = await getHistoryByLecturer(
-      currentSemester?.data?.SemesterId,
-      session?.nim ? session.nim : "",
-      search
-    );
-    setHistoryOutstandingProject(resultHistoryOutstandingData?.data);
-  };
-
-  /* eslint-disable @eslint-react/exhaustive-deps -- server fetch cannot be computed during render, and fetch timing must be preserved: depending on fetchHistroyData would refetch when its closure values change */
   useEffect(() => {
+    const lecturerId = session?.nim ?? "";
+    const semesterId =
+      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+    if (!lecturerId || !semesterId) return;
+    let cancelled = false;
+    const fetchHistroyData = async () => {
+      const resultHistoryOutstandingData = await getHistoryByLecturer(
+        semesterId,
+        lecturerId,
+        search
+      );
+      if (!cancelled && resultHistoryOutstandingData?.success) {
+        setHistoryOutstandingProject(resultHistoryOutstandingData.data);
+      }
+    };
     fetchHistroyData();
-  }, [search, currentSemester]);
-  /* eslint-enable @eslint-react/exhaustive-deps */
+    return () => {
+      cancelled = true;
+    };
+  }, [search, currentSemester, session?.nim]);
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">

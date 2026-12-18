@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
-import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(
-  new URL("../src/app/(pages)/explore/actions.tsx", import.meta.url),
-  "utf8"
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext },
-});
-const actions = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const actions = await loadActionModule("../src/app/(pages)/explore/actions.tsx");
 
 test("Explore requests survive an API failure after successful requests", async (t) => {
   const originalApi = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -34,6 +24,7 @@ test("Explore requests survive an API failure after successful requests", async 
     assert.deepEqual(await actions.getAllProjects(search, "1", "2", "3"), {
       success: true,
       data: projects,
+      status: 200,
     });
     assert.equal(requests.at(-1).pathname, "/api/project/all");
     assert.equal(requests.at(-1).searchParams.get("search"), search);
@@ -86,7 +77,7 @@ test("Explore requests survive an API failure after successful requests", async 
 
     process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
     response = Response.json({ status: true, data: projects });
-    assert.deepEqual(await calls[3](), { success: true, data: projects });
+    assert.deepEqual(await calls[3](), { success: true, data: projects, status: 200 });
   } finally {
     if (originalApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
     else process.env.NEXT_PUBLIC_BACKEND_API = originalApi;

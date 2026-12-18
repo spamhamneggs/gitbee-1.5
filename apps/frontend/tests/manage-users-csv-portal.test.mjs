@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -206,19 +207,40 @@ test("portal messages are announced to assistive tech", () => {
   assert.match(shared, /role="alert"/, "the validation error is exposed as an alert");
 });
 
-test("a denied bulk deletion is surfaced and does not refresh the list", () => {
-  const deleteAction = actions.slice(actions.indexOf("export const deleteAllUser"));
+test("a denied bulk deletion is surfaced and does not refresh the list", async (t) => {
+  const { deleteAllUser } = await loadActionModule(
+    "../src/app/(pages)/(admin)/manage-users/actions.tsx"
+  );
+  const previous = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previous;
+  });
+  t.mock.method(console, "warn", () => {});
 
-  assert.match(
-    deleteAction,
-    /return \{\s*success: false,\s*message: "Couldn't reach the server/,
-    "the action returns a failure instead of nothing"
+  let response = Response.json(
+    { status: false, message: "failed", errors: "Unauthorized", data: null },
+    { status: 401 }
   );
-  assert.match(
-    deleteAction,
-    /typeof result\.errors === "string"/,
-    "the failure message surfaces the API's error, not the generic \\\"failed\\\""
-  );
+  t.mock.method(globalThis, "fetch", async () => {
+    if (response instanceof Error) throw response;
+    return response;
+  });
+
+  assert.deepEqual(await deleteAllUser(), {
+    success: false,
+    message: "Unauthorized",
+    status: 401,
+  });
+
+  response = new TypeError("fetch failed");
+  assert.deepEqual(await deleteAllUser(), {
+    success: false,
+    message: "Couldn't reach the server. Please try again.",
+    status: 0,
+  });
+
   assert.match(page, /const result = await deleteAllUser\(\)/, "the page reads the deletion result");
   assert.match(
     page,

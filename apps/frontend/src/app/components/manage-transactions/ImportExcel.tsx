@@ -28,18 +28,14 @@ function ImportExcel(props: ImportExcelProps) {
     }
 
     setUploadStatus("Uploading...");
-    try {
-      const result = await uploadExcelTransactions(selectedFile);
-      if (result?.success) {
-        setUploadStatus("File uploaded successfully.");
-      } else {
-        setUploadStatus(`Upload failed: ${result?.message}`);
-      }
-    } catch (error) {
-      setUploadStatus("An error occurred while uploading the file.");
+    const result = await uploadExcelTransactions(selectedFile);
+    if (result.success) {
+      setUploadStatus("File uploaded successfully.");
+      props.fetchData();
+      props.setOpenImportExcel(false);
+    } else {
+      setUploadStatus(`Upload failed: ${result.message}`);
     }
-    props.fetchData();
-    props.setOpenImportExcel(false);
   };
 
   return (

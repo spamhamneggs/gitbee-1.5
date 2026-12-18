@@ -5,7 +5,12 @@ import { useRouter } from "next/navigation";
 import { useMsal } from "@azure/msal-react";
 import { login, loginLocal } from "./actions";
 import { useAuth } from "@/app/context/AuthContext";
-import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
+import {
+  dashboardPathForRole,
+  isInteractionRequired,
+  MICROSOFT_SCOPES,
+  SSO_BYPASS_ENABLED,
+} from "@/lib/auth";
 
 export default function LocalLoginForm() {
   const router = useRouter();
@@ -49,11 +54,29 @@ export default function LocalLoginForm() {
 
         let idToken = redirectResult.idToken ?? "";
         if (!idToken) {
-          const tokenResponse = await instance.acquireTokenSilent({
-            account: selectedAccount,
-            scopes: ["openid", "profile", "email", "user.read"],
-          });
-          idToken = tokenResponse?.idToken || selectedAccount.idToken || "";
+          try {
+            const tokenResponse = await instance.acquireTokenSilent({
+              account: selectedAccount,
+              scopes: MICROSOFT_SCOPES,
+            });
+            idToken = tokenResponse?.idToken || "";
+          } catch (tokenError: unknown) {
+            if (isInteractionRequired(tokenError)) {
+              if (typeof instance.acquireTokenRedirect === "function") {
+                await instance.acquireTokenRedirect({
+                  account: selectedAccount,
+                  scopes: MICROSOFT_SCOPES,
+                });
+              } else {
+                await instance.loginRedirect({
+                  account: selectedAccount,
+                  scopes: MICROSOFT_SCOPES,
+                });
+              }
+              return;
+            }
+            throw tokenError;
+          }
         }
 
         if (!idToken) {
@@ -62,9 +85,17 @@ export default function LocalLoginForm() {
 
         const result = await login(idToken);
         if (result?.success) {
+          const destination = dashboardPathForRole(result.data.activeRole);
+          if (!destination) {
+            setIsCompletingCallback(false);
+            setError(
+              `Your account role "${result.data.activeRole}" does not have a dashboard assigned. Please contact an administrator.`
+            );
+            return;
+          }
           setSession(result.data);
 
-          router.replace(dashboardPathForRole(result.data.activeRole) ?? "/");
+          router.replace(destination);
         } else {
           setIsCompletingCallback(false);
           setError(
@@ -102,9 +133,18 @@ export default function LocalLoginForm() {
       return;
     }
 
+    const destination = dashboardPathForRole(result.data.activeRole);
+    if (!destination) {
+      setError(
+        `Your account role "${result.data.activeRole}" does not have a dashboard assigned. Please contact an administrator.`
+      );
+      setIsSubmitting(false);
+      return;
+    }
+
     setSession(result.data);
 
-    router.replace(dashboardPathForRole(result.data.activeRole) ?? "/");
+    router.replace(destination);
   };
 
   const loginMicrosoft = async () => {

@@ -166,7 +166,9 @@ const Page = () => {
     } else {
       toast({
         title: "Oops! Something went wrong!",
-        description: `${payloadData.class} hasn't successfully finalized. You can try again later`,
+        description:
+          resultFinalize?.message ||
+          `${payloadData.class} hasn't successfully finalized. You can try again later`,
       });
     }
 
@@ -215,12 +217,20 @@ const Page = () => {
   }, [scrollYProgress]);
 
   const handleDeleteGroup = async (group: string) => {
-    await deleteGroup(
+    const result = await deleteGroup(
       semester_id ? semester_id : "",
       course_code ? course_code : "",
       class_id ? class_id : "",
       group
     );
+    if (!result?.success) {
+      toast({
+        title: "Could not remove group",
+        description: result?.message ?? "Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     fetchData();
   };

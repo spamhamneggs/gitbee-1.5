@@ -26,6 +26,7 @@ const Page = () => {
     []
   );
   const [search, setSearch] = useState("");
+  const prevSearchRef = useRef("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
@@ -35,12 +36,14 @@ const Page = () => {
   const [selectedProjectId, setSelectedProjectId] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchData = async () => {
       const [resultCategory, resultMajor, resultTech] = await Promise.all([
-        getAllCategory(),
-        getAllMajor(),
-        getAllTech(),
+        getAllCategory(controller.signal),
+        getAllMajor(controller.signal),
+        getAllTech(controller.signal),
       ]);
+      if (controller.signal.aborted) return;
       if (resultCategory.success) setCategories(resultCategory.data);
       if (resultMajor.success) setMajors(resultMajor.data);
       if (resultTech.success) setTechs(resultTech.data);
@@ -51,25 +54,45 @@ const Page = () => {
         toast({ title: "Could not load filters", description: failure.message });
       }
     };
-    fetchData();
+    void fetchData();
+    return () => controller.abort();
   }, [toast]);
 
 
   useEffect(() => {
+    const controller = new AbortController();
+    const searchChanged = prevSearchRef.current !== search;
+    prevSearchRef.current = search;
+
     const fetchProjectData = async () => {
       const resultProject = await getAllProjects(
         search,
         selectedCategoryFilter,
         selectedMajorFilter,
-        selectedTechnologyFilter
+        selectedTechnologyFilter,
+        controller.signal
       );
+      if (controller.signal.aborted) return;
       if (resultProject.success) {
         setProjects(resultProject.data);
       } else {
         toast({ title: "Could not load projects", description: resultProject.message });
       }
     };
-    fetchProjectData();
+
+    if (!searchChanged) {
+      void fetchProjectData();
+      return () => controller.abort();
+    }
+
+    const timer = setTimeout(() => {
+      void fetchProjectData();
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [
     search,
     selectedCategoryFilter,

@@ -11,8 +11,26 @@ const { outputText } = ts.transpileModule(source, {
 const storedSession = { nim: "D5001", activeRole: "Admin", authMethod: "local" };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+class InteractionRequiredAuthError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "InteractionRequiredAuthError";
+  }
+}
+
+function elements(node) {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== "object") return [];
+  return [node, ...elements(node.props?.children)];
+}
+function text(node) {
+  if (Array.isArray(node)) return node.map(text).join("");
+  if (!node || typeof node === "boolean") return "";
+  return typeof node === "object" ? text(node.props?.children) : String(node);
+}
+
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
-function pageHarness(getSession, bypass = false) {
+function pageHarness(getSession, bypass = false, overrides = {}) {
   const state = [];
   const paths = [];
   const updates = [];
@@ -22,10 +40,16 @@ function pageHarness(getSession, bypass = false) {
   let cleanup;
   let bypassCalls = 0;
   const context = {
-    session: storedSession, loading: false,
+    session: "session" in overrides ? overrides.session : storedSession,
+    loading: false,
     setSession(next) { context.session = next; updates.push(next); },
   };
-  const msal = { inProgress: "none", accounts: [], instance: {} };
+  const msal = {
+    inProgress: "none",
+    accounts: [],
+    instance: {},
+    ...(overrides.msal ?? {}),
+  };
   const router = { push: (path) => paths.push(path) };
   function nextState(initial) {
     const index = cursor++;
@@ -51,12 +75,18 @@ function pageHarness(getSession, bypass = false) {
     "@/app/context/AuthContext": { useAuth: () => context },
     "@/lib/auth": {
       SSO_BYPASS_ENABLED: bypass,
+      MICROSOFT_SCOPES: ["openid", "profile", "email", "user.read"],
+      isInteractionRequired: (error) =>
+        typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        error.name === "InteractionRequiredAuthError",
       dashboardPathForRole: (role) => ({ Admin: "/dashboard-admin", Lecturer: "/dashboard-lecturer" })[role],
     },
     "../actions": {
       getSession,
       async loginDevBypass() { bypassCalls += 1; return { success: true, data: storedSession }; },
-      login() { throw new Error("Unexpected Microsoft login"); },
+      login: overrides.login ?? (() => { throw new Error("Unexpected Microsoft login"); }),
     },
   };
   const exports = {};
@@ -156,4 +186,98 @@ test("session validation waits for provider bootstrap", async () => {
   assert.equal(checks, 1);
   assert.deepEqual(page.paths, ["/dashboard-admin"]);
   page.unmount();
+});
+
+test("Microsoft SSO uses fresh response.idToken and falls back to interactive login on InteractionRequiredAuthError", async () => {
+  const interactiveCalls = [];
+  const account = { homeAccountId: "acc-1", idToken: "stale-cached-token" };
+  const page = pageHarness(async () => null, false, {
+    session: null,
+    msal: {
+      inProgress: "none",
+      accounts: [account],
+      instance: {
+        async acquireTokenSilent() {
+          throw new InteractionRequiredAuthError("consent_required");
+        },
+        async acquireTokenRedirect(request) {
+          interactiveCalls.push(request);
+        },
+      },
+    },
+  });
+  page.render();
+  await settle();
+  assert.equal(interactiveCalls.length, 1);
+  assert.equal(interactiveCalls[0].account, account);
+  assert.deepEqual(page.paths, []);
+  page.unmount();
+});
+
+test("Microsoft SSO shows an error state for failed login, unhandled roles, and token errors", async () => {
+  const account = { homeAccountId: "acc-1", idToken: "stale-cached-token" };
+  const sentTokens = [];
+
+  // 1. Backend login failure renders an alert instead of silently redirecting to /
+  const failedLogin = pageHarness(async () => null, false, {
+    session: null,
+    msal: {
+      inProgress: "none",
+      accounts: [account],
+      instance: {
+        async acquireTokenSilent() { return { idToken: "fresh-id-token" }; },
+      },
+    },
+    async login(token) {
+      sentTokens.push(token);
+      return { success: false, message: "Microsoft account is not linked.", status: 403 };
+    },
+  });
+  failedLogin.render();
+  await settle();
+  const failedTree = failedLogin.render();
+  assert.deepEqual(sentTokens, ["fresh-id-token"]);
+  assert.deepEqual(failedLogin.paths, []);
+  assert.match(text(elements(failedTree).find((n) => n.props?.role === "alert")), /not linked/);
+  failedLogin.unmount();
+
+  // 2. Unhandled ActiveRole shows an error state instead of a blank page
+  const unknownRole = pageHarness(async () => null, false, {
+    session: null,
+    msal: {
+      inProgress: "none",
+      accounts: [account],
+      instance: {
+        async acquireTokenSilent() { return { idToken: "fresh-id-token" }; },
+      },
+    },
+    async login() {
+      return { success: true, data: { ...storedSession, activeRole: "MysteryRole" }, status: 200 };
+    },
+  });
+  unknownRole.render();
+  await settle();
+  const unknownTree = unknownRole.render();
+  assert.deepEqual(unknownRole.paths, []);
+  assert.deepEqual(unknownRole.updates, []);
+  assert.match(text(elements(unknownTree).find((n) => n.props?.role === "alert")), /MysteryRole/);
+  unknownRole.unmount();
+
+  // 3. Unexpected token acquisition error shows an error state instead of spinning forever
+  const tokenError = pageHarness(async () => null, false, {
+    session: null,
+    msal: {
+      inProgress: "none",
+      accounts: [account],
+      instance: {
+        async acquireTokenSilent() { throw new Error("Network timeout"); },
+      },
+    },
+  });
+  tokenError.render();
+  await settle();
+  const errorTree = tokenError.render();
+  assert.deepEqual(tokenError.paths, []);
+  assert.match(text(elements(errorTree).find((n) => n.props?.role === "alert")), /Network timeout/);
+  tokenError.unmount();
 });

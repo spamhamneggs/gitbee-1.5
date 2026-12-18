@@ -33,3 +33,27 @@ const DASHBOARD_BY_ROLE: Record<string, string> = {
 
 export const dashboardPathForRole = (role: string | undefined) =>
   role ? DASHBOARD_BY_ROLE[role.toLowerCase()] : undefined;
+
+export const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
+
+const INTERACTION_REQUIRED_CODES = new Set([
+  "interaction_required",
+  "consent_required",
+  "login_required",
+  "no_tokens_found",
+]);
+
+export const isInteractionRequired = (error: unknown): boolean => {
+  if (typeof error !== "object" || error === null) return false;
+  if ("name" in error && error.name === "InteractionRequiredAuthError") {
+    return true;
+  }
+  if (
+    "errorCode" in error &&
+    typeof error.errorCode === "string" &&
+    INTERACTION_REQUIRED_CODES.has(error.errorCode)
+  ) {
+    return true;
+  }
+  return false;
+};

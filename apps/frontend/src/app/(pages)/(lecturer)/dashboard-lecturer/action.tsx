@@ -1,46 +1,42 @@
-export const getTranscationByLecturer = async (
+import { apiFetch } from "@/lib/apiFetch";
+
+export const getTranscationByLecturer = (
   semester_id: string,
   lecturer_id: string,
   course_id: string,
   signal?: AbortSignal
 ) => {
-  if (!semester_id || !lecturer_id) return { success: false, message: "Select a semester." };
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/lecturer/transaction?${new URLSearchParams({ semester_id, lecturer_id, course_id })}`,
-      { credentials: "include", ...(signal ? { signal } : {}) }
-    );
-    const result = await response.json();
-
-    if (response.ok && result.status) {
-      return { success: true, data: result.data ?? [] };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    if (!signal?.aborted) console.error("API call failed:", error.message);
+  if (!semester_id || !lecturer_id) {
+    return Promise.resolve({
+      success: false as const,
+      message: "Select a semester.",
+      status: 0,
+    });
   }
+  return apiFetch("class/lecturer/transaction", {
+    params: { semester_id, lecturer_id, course_id },
+    signal,
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load classes. Please try again.",
+  });
 };
 
-export const getCoursesByLecturer = async (
+export const getCoursesByLecturer = (
   semester_id: string,
   lecturer_id: string,
   signal?: AbortSignal
 ) => {
-  if (!semester_id || !lecturer_id) return { success: false, message: "Select a semester." };
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}class/lecturer/list-course?${new URLSearchParams({ semester_id, lecturer_id })}`,
-      { credentials: "include", ...(signal ? { signal } : {}) }
-    );
-    const result = await response.json();
-
-    if (response.ok && result.status) {
-      return { success: true, data: result.data ?? [] };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    if (!signal?.aborted) console.error("API call failed:", error.message);
+  if (!semester_id || !lecturer_id) {
+    return Promise.resolve({
+      success: false as const,
+      message: "Select a semester.",
+      status: 0,
+    });
   }
+  return apiFetch("class/lecturer/list-course", {
+    params: { semester_id, lecturer_id },
+    signal,
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load courses. Please try again.",
+  });
 };

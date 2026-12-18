@@ -1,66 +1,21 @@
-export const getAllMajor = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}major/all`
-    );
-    const result = await response.json();
+import { apiFetch, type ApiResult } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllMajor = () =>
+  apiFetch("major/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load majors. Please try again.",
+  });
 
-export const getAllUsers = async (search?: string, roleFilter?: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/get-user?search=${search}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const updateUserRole = async (
+export const updateUserRole = (
   id: string,
   role: string,
   major_ids?: string[]
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/update-role`,
-      {
-        method: "PATCH",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ id, role, major_ids }),
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+) =>
+  apiFetch("user/admin/update-role", {
+    method: "PATCH",
+    body: { id: String(id), role, major_ids },
+    fallbackMessage: "Could not update this user. Please try again.",
+  });
 
 export type UserCsvType = "staff" | "student";
 
@@ -72,69 +27,26 @@ export interface UserCsvReport {
   errors: { line: number; errors: string[] }[];
 }
 
-type UserCsvResult =
-  | { success: true; data: UserCsvReport }
-  | { success: false; message: string };
-
 // Imports staff or student accounts from a CSV file. The response reports
 // every rejected row, so the caller can show what to fix.
-export const uploadUsersCsv = async (
+export const uploadUsersCsv = (
   file: File,
   type: UserCsvType
-): Promise<UserCsvResult> => {
-  try {
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/upload-${type}-csv`,
-      {
-        method: "POST",
-        credentials: "include",
-        body: formData,
-      }
-    );
-    const result = await response.json();
-
-    if (response.ok && result.status && result.data) {
-      return { success: true, data: result.data as UserCsvReport };
-    }
-    return {
-      success: false,
-      message:
-        typeof result.errors === "string" ? result.errors : "Import failed.",
-    };
-  } catch {
-    return {
-      success: false,
-      message: "Couldn't reach the server. Please try again.",
-    };
-  }
+): Promise<ApiResult<UserCsvReport>> => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<UserCsvReport>(`user/admin/upload-${type}-csv`, {
+    method: "POST",
+    body: formData,
+    requireData: true,
+    fallbackMessage: "Import failed.",
+    networkErrorMessage: "Couldn't reach the server. Please try again.",
+  });
 };
 
-export const deleteAllUser = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/remove-user-excel`,
-      {
-        method: "PATCH",
-        credentials: "include",
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    }
-    return {
-      success: false,
-      message:
-        typeof result.errors === "string" ? result.errors : "Delete failed.",
-    };
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-    return {
-      success: false,
-      message: "Couldn't reach the server. Please try again.",
-    };
-  }
-};
+export const deleteAllUser = () =>
+  apiFetch("user/admin/remove-user-excel", {
+    method: "PATCH",
+    fallbackMessage: "Delete failed.",
+    networkErrorMessage: "Couldn't reach the server. Please try again.",
+  });

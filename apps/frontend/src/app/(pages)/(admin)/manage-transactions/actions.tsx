@@ -1,113 +1,42 @@
-export const getAllCategory = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/all`
-    );
-    const result = await response.json();
+import { apiFetch } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
+export const getAllCategory = () =>
+  apiFetch("category/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load categories. Please try again.",
+  });
+
+export const getAllMajor = () =>
+  apiFetch("major/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load majors. Please try again.",
+  });
+
+export const getAllTech = () =>
+  apiFetch("technology/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load technologies. Please try again.",
+  });
+
+export const getAllTransactions = (search: string) =>
+  apiFetch("user/admin/get-transaction", {
+    params: { search },
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load transactions. Please try again.",
+  });
+
+export const uploadExcelTransactions = (file: File) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch("user/admin/upload-transaction-excel", {
+    method: "POST",
+    body: formData,
+    fallbackMessage: "Import failed.",
+  });
 };
 
-export const getAllMajor = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}major/all`
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getAllTech = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}technology/all`
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getAllTransactions = async (search: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/get-transaction?search=${search}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const uploadExcelTransactions = async (file: File) => {
-  try {
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/upload-transaction-excel`,
-      {
-        method: "POST",
-        credentials: "include",
-        body: formData,
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const deleteAllTransaction = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}user/admin/remove-transaction-excel`,
-      {
-        method: "PATCH",
-        credentials: "include",
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const deleteAllTransaction = () =>
+  apiFetch("user/admin/remove-transaction-excel", {
+    method: "PATCH",
+    fallbackMessage: "Delete failed.",
+  });

@@ -1,133 +1,41 @@
-export const getAllCategory = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/all`
-    );
-    const result = await response.json();
+import { apiFetch } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllCategory = () =>
+  apiFetch("category/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load categories. Please try again.",
+  });
 
-export const getAllTech = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}technology/all`
-    );
-    const result = await response.json();
+export const getAllTech = () =>
+  apiFetch("technology/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load technologies. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const AddCategory = (name: string) =>
+  apiFetch("category/admin/insert", {
+    method: "POST",
+    body: { name },
+    fallbackMessage: "Could not add category. Please try again.",
+  });
 
-export const AddCategory = async (name: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/admin/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ name }),
-      }
-    );
-    const result = await response.json();
+export const AddTech = (name: string) =>
+  apiFetch("technology/admin/insert", {
+    method: "POST",
+    body: { name },
+    fallbackMessage: "Could not add technology. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const UpdateCategory = (id: string, name: string) =>
+  apiFetch("category/admin/update", {
+    method: "PATCH",
+    body: { id: String(id), name },
+    fallbackMessage: "Could not update category. Please try again.",
+  });
 
-export const AddTech = async (name: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}technology/admin/insert`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ name }),
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const UpdateCategory = async (id: string, name: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/admin/update`,
-      {
-        method: "PATCH",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ id, name }),
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const UpdateTechnologies = async (id: string, name: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}technology/admin/update`,
-      {
-        method: "PATCH",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ id, name }),
-      }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const UpdateTechnologies = (id: string, name: string) =>
+  apiFetch("technology/admin/update", {
+    method: "PATCH",
+    body: { id: String(id), name },
+    fallbackMessage: "Could not update technology. Please try again.",
+  });

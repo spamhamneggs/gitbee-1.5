@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(
-  new URL("../src/lib/accountApi.ts", import.meta.url),
-  "utf8",
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext },
-});
-const { getAccounts } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const { getAccounts } = await loadActionModule("../src/lib/accountApi.ts");
 
 test("student/staff requests carry the session, search, role and server pagination", async (t) => {
   const previous = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -63,8 +53,15 @@ test("student/staff requests carry the session, search, role and server paginati
 });
 
 test("failed account fetches surface session, access, validation and server errors", async (t) => {
+  const previous = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api/";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previous;
+  });
   let status = 401;
   let errors = "internal detail";
+  t.mock.method(console, "warn", () => {});
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ status: false, errors }, { status }),
   );

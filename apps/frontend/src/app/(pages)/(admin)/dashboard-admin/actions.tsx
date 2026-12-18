@@ -1,113 +1,54 @@
-export const getAllCategory = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}category/all`
-    );
-    const result = await response.json();
+import { apiFetch } from "@/lib/apiFetch";
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllCategory = () =>
+  apiFetch("category/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load categories. Please try again.",
+  });
 
-export const getAllMajor = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}major/all`
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getAllMajor = () =>
+  apiFetch("major/all", {
+    emptyDataFallback: [],
+    fallbackMessage: "Could not load majors. Please try again.",
+  });
 
 export const getAllSemester = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/all`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return {
-        success: true,
-        data: result.data ? result.data.reverse().slice(0, 7) : "",
+  const result = await apiFetch<unknown[]>("semester/all", {
+    fallbackMessage: "Could not load semesters. Please try again.",
+  });
+  if (!result.success) return result;
+  return Array.isArray(result.data)
+    ? { ...result, data: [...result.data].reverse().slice(0, 7) }
+    : {
+        success: false as const,
+        message: "Could not load semesters. Please try again.",
+        status: result.status,
       };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
 };
 
-export const getCurrentSemester = async () => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}semester/current`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+export const getCurrentSemester = () =>
+  apiFetch("semester/current", {
+    fallbackMessage: "Could not load current semester. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getAllProjects = async (
+export const getAllProjects = (
   search: string,
   categoryFilter: string,
   majorFilter: string,
-  semester_id: string
-) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/admin/dashboard?search=${search}&categoryFilter=${categoryFilter}&majorFilter=${majorFilter}&semester_id=${semester_id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
+  semester_id?: string
+) =>
+  apiFetch("project/admin/dashboard", {
+    params: {
+      search,
+      categoryFilter,
+      majorFilter,
+      semester_id: semester_id || undefined,
+    },
+    fallbackMessage: "Could not load projects. Please try again.",
+  });
 
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
-
-export const getProjectById = async (id: string) => {
-  try {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_BACKEND_API}project/admin/detail?id=${id}`,
-      { credentials: "include" }
-    );
-    const result = await response.json();
-
-    if (result.status) {
-      return { success: true, data: result.data ? result.data : "" };
-    } else {
-      return { success: false, message: result.message };
-    }
-  } catch (error: any) {
-    console.error("API call failed:", error.message);
-  }
-};
+export const getProjectById = (id: string) =>
+  apiFetch("project/admin/detail", {
+    params: { id },
+    fallbackMessage: "Could not load project detail. Please try again.",
+  });

@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, test } from "node:test";
-import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
-const source = await readFile(new URL("../src/app/(pages)/login/actions.tsx", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { getSession, login, loginDevBypass, logout, switchRole } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
-);
+const { getSession, login, loginDevBypass, logout, switchRole } =
+  await loadActionModule("../src/app/(pages)/login/actions.tsx");
 const session = {
   nim: "D5001", name: "STAFF", email: "staff@example.com",
   activeRole: "Admin", roles: ["Admin", "Lecturer"], authMethod: "local",
@@ -59,13 +55,13 @@ test("SSO and bypass logins use the session in the cookie-setting response witho
       session: { ...session, authMethod: method },
     } });
   });
-  assert.deepEqual(await login("fresh-msal-token"), { success: true, data: { ...session, authMethod: "sso" } });
+  assert.deepEqual(await login("fresh-msal-token"), { success: true, data: { ...session, authMethod: "sso" }, status: 200 });
   assert.equal(calls[0].url, "http://localhost:5001/api/auth/login");
   assert.deepEqual(JSON.parse(calls[0].body), { microsoft_token: "fresh-msal-token" });
   assert.equal(calls.length, 1);
 
   method = "local";
-  assert.deepEqual(await loginDevBypass(), { success: true, data: session });
+  assert.deepEqual(await loginDevBypass(), { success: true, data: session, status: 200 });
   assert.equal(calls[1].url, "http://localhost:5001/api/auth/login-dev");
   assert.equal(calls.length, 2);
   assert.ok(calls.every((call) => call.credentials === "include"));
