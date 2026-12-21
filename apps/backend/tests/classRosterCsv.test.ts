@@ -89,6 +89,9 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
   return Object.entries(where).every(([key, expected]) => {
     if (expected === undefined) return true;
     const actual = row[key];
+    if (expected && typeof expected === "object" && "not" in expected) {
+      return actual !== (expected as { not: unknown }).not;
+    }
     return typeof actual === "string" && typeof expected === "string"
       ? collationKey(actual) === collationKey(expected)
       : actual === expected;
@@ -488,6 +491,63 @@ describe("Student lab roster CSV import and scoped removal (AR-09, AR-10)", () =
     assert.deepEqual(
       studentEnrolments.map((row) => row.import_batch_id),
       ["batch-keep"]
+    );
+  });
+
+  it("returns distinct student enrolment semester and import batch scopes without fetching full rows", async () => {
+    studentEnrolments.push(
+      {
+        semester_id: "SEM-2610",
+        student_id: "2501959296",
+        student_name: "Ada",
+        course_code: "COMP6100",
+        class: "LA01",
+        import_batch_id: "batch-1",
+      },
+      {
+        semester_id: "SEM-2610",
+        student_id: "2501959297",
+        student_name: "Bob",
+        course_code: "COMP6100",
+        class: "LA01",
+        import_batch_id: "batch-1",
+      },
+      {
+        semester_id: "SEM-2620",
+        student_id: "2501959298",
+        student_name: "Cy",
+        course_code: "COMP6100",
+        class: "LB01",
+        import_batch_id: null,
+      }
+    );
+
+    const findManyCalls: unknown[] = [];
+    const originalFindMany = prisma.studentListTransaction.findMany;
+    stub(prisma.studentListTransaction, "findMany", async (args?: Record<string, unknown>) => {
+      findManyCalls.push(args);
+      return originalFindMany(args as never);
+    });
+
+    const response = await request(app)
+      .get("/api/user/admin/student-enrolment-scopes")
+      .set("Cookie", adminCookie);
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.data, {
+      semesterIds: ["SEM-2610", "SEM-2620"],
+      importBatchIds: ["batch-1"],
+    });
+    assert.equal(findManyCalls.length, 2);
+    assert.ok(
+      findManyCalls.every(
+        (args) =>
+          typeof args === "object" &&
+          args !== null &&
+          Array.isArray((args as { distinct?: unknown }).distinct) &&
+          typeof (args as { select?: unknown }).select === "object"
+      ),
+      "uses distinct + select projections instead of loading full enrolment rows"
     );
   });
 });

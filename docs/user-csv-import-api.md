@@ -10,6 +10,7 @@ How an admin imports student and staff accounts from CSV, and the GET routes the
 | POST | `user/admin/upload-student-roster-csv` | Imports student lab enrolments from a CSV file (semester resolved per row) |
 | GET | `user/admin/get-student-accounts` | Lists student accounts, newest first, paged |
 | GET | `user/admin/get-staff-accounts` | Lists staff accounts, newest first, paged |
+| GET | `user/admin/student-enrolment-scopes` | Lists distinct `semesterIds` and `importBatchIds` present in student enrolments |
 | DELETE | `user/admin/users` | Scoped removal of accounts from one CSV `import_batch_id` (2-step count confirmation) |
 | DELETE | `user/admin/class-transactions` | Scoped removal of class transactions by `semester_id` and/or `import_batch_id` |
 | DELETE | `user/admin/student-enrolments` | Scoped removal of student lab enrolments by `semester_id` and/or `import_batch_id` |
@@ -169,8 +170,10 @@ Legacy `PATCH /user/admin/remove-*-excel` endpoints are retired (`404`). Removal
 
 Two-step flow:
 
-1. **Preview (`confirm` omitted or `false`)**: returns `200` with `{ confirmed: false, matchingCount, scope }` without deleting anything. Passing `includeRows: true` also returns `rows` (using safe non-credential columns) so the UI can export a complete UTF-8 BOM CSV backup matching the exact server scope.
+1. **Preview (`confirm` omitted or `false`)**: returns `200` with `{ confirmed: false, matchingCount, scope }` without deleting anything or transferring row payloads. Passing `includeRows: true` (used lazily when the admin clicks **Download CSV backup**) also returns `rows` (using safe non-credential columns) so the UI can export a complete UTF-8 BOM CSV backup matching the exact server scope.
 2. **Confirm (`confirm: true`, `expectedCount: <integer>`)**: omits `expectedCount` → `400`. Inside a `REPEATABLE READ` transaction, verifies both the pre-delete count and `deleteMany`'s actual deleted count equal `expectedCount`; if either differs (for example due to a concurrent import committing a row), throws `409 Conflict` inside the transaction so the delete rolls back and zero rows are removed.
+
+For Manage Students, `GET user/admin/student-enrolment-scopes` returns `{ semesterIds, importBatchIds }` via distinct column projections so the removal dialog can populate scope suggestions without loading full enrolment tables.
 
 ## JSON demo integration
 

@@ -13,11 +13,11 @@ export interface RemovalScope {
 }
 
 export type RemovalPreviewResult =
-  | {
-      success: true;
-      matchingCount: number;
-      rows?: Record<string, unknown>[] | undefined;
-    }
+  | { success: true; matchingCount: number }
+  | { success: false; message: string };
+
+export type RemovalBackupResult =
+  | { success: true; matchingCount?: number | undefined }
   | { success: false; message: string };
 
 export type RemovalDeleteResult =
@@ -31,13 +31,14 @@ interface ScopedRemovalDialogProps {
   availableSemesters?: string[] | undefined;
   availableBatches?: string[] | undefined;
   defaultBatchId?: string | undefined;
+  backupNote?: string | undefined;
   onPreviewCount: (scope: RemovalScope) => Promise<RemovalPreviewResult>;
   onConfirmDelete: (
     scope: RemovalScope,
     expectedCount: number,
   ) => Promise<RemovalDeleteResult>;
   onDownloadBackup?:
-    | ((scope: RemovalScope, rows: Record<string, unknown>[]) => void)
+    | ((scope: RemovalScope) => Promise<RemovalBackupResult>)
     | undefined;
   onClose: () => void;
   onDeleted: (deletedCount: number) => void;
@@ -51,6 +52,7 @@ function ScopedRemovalDialog({
   availableSemesters = [],
   availableBatches = [],
   defaultBatchId = "",
+  backupNote,
   onPreviewCount,
   onConfirmDelete,
   onDownloadBackup,
@@ -61,11 +63,18 @@ function ScopedRemovalDialog({
   const [semesterId, setSemesterId] = useState("");
   const [importBatchId, setImportBatchId] = useState(defaultBatchId);
   const [matchingCount, setMatchingCount] = useState<number | null>(null);
-  const [previewRows, setPreviewRows] = useState<Record<string, unknown>[]>(
-    [],
-  );
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<
+    null | "checking" | "downloading" | "deleting"
+  >(null);
   const [error, setError] = useState<string | null>(null);
+
+  const busy = busyAction !== null;
+
+  const resolvedBackupNote =
+    backupNote ??
+    (allowSemester
+      ? "Saved as a UTF-8 CSV audit record (contains database semester IDs instead of term codes, so it cannot be re-imported directly as a template)."
+      : "Saved as a UTF-8 CSV audit record (omits passwords, so it cannot be re-imported directly as a template).");
 
   const buildScope = (): RemovalScope => ({
     ...(allowSemester && semesterId.trim()
@@ -89,15 +98,30 @@ function ScopedRemovalDialog({
       );
       return;
     }
-    setBusy(true);
+    setBusyAction("checking");
     setError(null);
     setMatchingCount(null);
-    setPreviewRows([]);
     const result = await onPreviewCount(buildScope());
-    setBusy(false);
+    setBusyAction(null);
     if (result.success) {
       setMatchingCount(result.matchingCount);
-      setPreviewRows(result.rows ?? []);
+    } else {
+      setError(result.message);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    if (!onDownloadBackup || matchingCount === null || matchingCount <= 0) {
+      return;
+    }
+    setBusyAction("downloading");
+    setError(null);
+    const result = await onDownloadBackup(buildScope());
+    setBusyAction(null);
+    if (result.success) {
+      if (typeof result.matchingCount === "number") {
+        setMatchingCount(result.matchingCount);
+      }
     } else {
       setError(result.message);
     }
@@ -105,10 +129,10 @@ function ScopedRemovalDialog({
 
   const handleConfirmDelete = async () => {
     if (matchingCount === null || matchingCount <= 0) return;
-    setBusy(true);
+    setBusyAction("deleting");
     setError(null);
     const result = await onConfirmDelete(buildScope(), matchingCount);
-    setBusy(false);
+    setBusyAction(null);
     if (result.success) {
       onDeleted(result.deletedCount);
       onClose();
@@ -116,7 +140,6 @@ function ScopedRemovalDialog({
       // If the count changed (e.g. 409) or the request failed, require a fresh
       // count check before trying again.
       setMatchingCount(null);
-      setPreviewRows([]);
       setError(result.message);
     }
   };
@@ -167,7 +190,6 @@ function ScopedRemovalDialog({
                 onChange={(event) => {
                   setSemesterId(event.target.value);
                   setMatchingCount(null);
-                  setPreviewRows([]);
                   setError(null);
                 }}
                 className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
@@ -199,7 +221,6 @@ function ScopedRemovalDialog({
               onChange={(event) => {
                 setImportBatchId(event.target.value);
                 setMatchingCount(null);
-                setPreviewRows([]);
                 setError(null);
               }}
               className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
@@ -224,20 +245,19 @@ function ScopedRemovalDialog({
                 ? "No rows match this scope."
                 : `Found ${matchingCount} matching row${matchingCount === 1 ? "" : "s"} to remove.`}
             </p>
-            {matchingCount > 0 && onDownloadBackup && previewRows.length === matchingCount && (
+            {matchingCount > 0 && onDownloadBackup && (
               <>
                 <button
                   type="button"
-                  className="self-start text-primary-binus underline text-xs"
-                  onClick={() => onDownloadBackup(buildScope(), previewRows)}
+                  disabled={busy}
+                  className="self-start text-primary-binus underline text-xs disabled:opacity-50"
+                  onClick={() => void handleDownloadBackup()}
                 >
-                  Download CSV backup before deleting ({previewRows.length} rows)
+                  {busyAction === "downloading"
+                    ? "Downloading backup..."
+                    : `Download CSV backup before deleting (${matchingCount} row${matchingCount === 1 ? "" : "s"})`}
                 </button>
-                <p className="text-xs text-amber-800">
-                  Saved as a UTF-8 CSV audit record (contains database fields such
-                  as semester IDs and omits passwords, so it is not directly
-                  re-importable as-is).
-                </p>
+                <p className="text-xs text-amber-800">{resolvedBackupNote}</p>
               </>
             )}
           </div>
@@ -261,19 +281,21 @@ function ScopedRemovalDialog({
           <button
             type="button"
             disabled={busy || !hasScope}
-            onClick={handleCheckCount}
+            onClick={() => void handleCheckCount()}
             className="px-4 py-2 rounded border border-primary-binus text-primary-binus hover:bg-blue-50 disabled:opacity-50"
           >
-            {busy && matchingCount === null ? "Checking..." : "Check count"}
+            {busyAction === "checking" ? "Checking..." : "Check count"}
           </button>
           {matchingCount !== null && matchingCount > 0 && (
             <button
               type="button"
               disabled={busy}
-              onClick={handleConfirmDelete}
+              onClick={() => void handleConfirmDelete()}
               className="px-4 py-2 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
             >
-              {busy ? "Deleting..." : `Confirm delete (${matchingCount})`}
+              {busyAction === "deleting"
+                ? "Deleting..."
+                : `Confirm delete (${matchingCount})`}
             </button>
           )}
         </div>

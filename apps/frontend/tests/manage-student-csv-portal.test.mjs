@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
+import { loadActionModule } from "./helpers/loadModule.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -63,16 +64,64 @@ test("both student accounts and lab rosters use the CSV pipeline with zero Excel
   assert.doesNotMatch(roster, /Header Student\.xlsx/, "the Excel template link is removed");
 });
 
-test("the page reads student accounts through the paged account route", () => {
+test("the page reads student accounts through the paged account route", async (t) => {
   assert.match(page, /getAccounts\(\s*"student"/, "lists students through getAccounts");
-  assert.match(actions, /getStudentEnrolments/, "loads enrolments on demand for scoped removal suggestions");
+  assert.match(actions, /getStudentEnrolmentScopes/, "loads only distinct scopes for removal suggestions");
+  assert.match(actions, /user\/admin\/student-enrolment-scopes/, "calls the lightweight scopes endpoint");
+  assert.doesNotMatch(actions, /user\/admin\/get-student["`?]/, "no longer loads every enrolment row on dialog open");
   assert.match(page, /handleDownloadRosterBackup/, "supports CSV backup before removing lab enrolments");
   assert.match(page, /role="status"/, "confirms successful roster deletion on the page");
   assert.match(csvExport, /\\uFEFF/, "prepends UTF-8 BOM for Excel compatibility");
   assert.match(scopedRemoval, /if \(!open && !busy\) onClose\(\)/, "blocks closing the dialog while busy");
   assert.match(scopedRemoval, /onEscapeKeyDown/, "prevents Escape from dismissing a running DELETE");
+  assert.match(
+    scopedRemoval,
+    /allowSemester\s*\?[\s\S]*?semester IDs[\s\S]*?:\s*"[^"]*omits passwords/,
+    "tailors the backup audit note so Manage Users does not mention semester IDs"
+  );
+  const previewFn = page.slice(
+    page.indexOf("const handlePreviewRosterRemoval"),
+    page.indexOf("const handleConfirmRosterRemoval")
+  );
+  const backupFn = page.slice(
+    page.indexOf("const handleDownloadRosterBackup"),
+    page.indexOf("useEffect(")
+  );
+  assert.doesNotMatch(previewFn, /includeRows/, "count preview does not transfer backup rows");
+  assert.match(backupFn, /includeRows:\s*true/, "backup download fetches rows lazily on click");
   assert.doesNotMatch(actions, /remove-student-excel/, "the legacy roster delete action is gone");
   assert.doesNotMatch(page, /Delete All Students/, "the unscoped roster delete button is gone");
+
+  // Verify apiFetch URL normalization when NEXT_PUBLIC_BACKEND_API has no trailing slash.
+  const { getStudentEnrolmentScopes, deleteStudentEnrolments } = await loadActionModule(
+    "../src/app/(pages)/(admin)/manage-student/actions.tsx"
+  );
+  const previous = process.env.NEXT_PUBLIC_BACKEND_API;
+  process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
+    else process.env.NEXT_PUBLIC_BACKEND_API = previous;
+  });
+
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(String(url));
+    return Response.json({
+      status: true,
+      message: "success",
+      data: { semesterIds: ["SEM-1"], importBatchIds: ["b-1"], matchingCount: 1 },
+      errors: null,
+    });
+  });
+
+  const scopesRes = await getStudentEnrolmentScopes();
+  assert.equal(scopesRes.success, true);
+  const delRes = await deleteStudentEnrolments({ semester_id: "SEM-1", confirm: false });
+  assert.equal(delRes.success, true);
+  assert.deepEqual(urls, [
+    "http://localhost:5001/api/user/admin/student-enrolment-scopes",
+    "http://localhost:5001/api/user/admin/student-enrolments",
+  ]);
 });
 
 test("the portal sends the last pick or drop, not an earlier one", () => {

@@ -13,12 +13,13 @@ import {
 import ImportCsv from "@/app/components/manage-student/ImportCsv";
 import ImportRosterCsv from "@/app/components/manage-student/ImportRosterCsv";
 import ScopedRemovalDialog, {
+  type RemovalBackupResult,
   type RemovalDeleteResult,
   type RemovalPreviewResult,
   type RemovalScope,
 } from "@/app/components/csv-import/ScopedRemovalDialog";
 import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
-import { deleteStudentEnrolments, getStudentEnrolments } from "./actions";
+import { deleteStudentEnrolments, getStudentEnrolmentScopes } from "./actions";
 import { getAccounts, type Account } from "@/lib/accountApi";
 import Loading from "@/app/components/Loading";
 
@@ -84,15 +85,13 @@ const Page = () => {
 
   const openRemoveRosterDialog = async () => {
     setOpenRemoveRoster(true);
-    const result = await getStudentEnrolments();
+    const result = await getStudentEnrolmentScopes();
     if (result.success) {
-      setRosterSemesters([
-        ...new Set(result.data.map((row) => row.semester_id).filter(Boolean)),
-      ]);
+      setRosterSemesters(result.data.semesterIds ?? []);
       const batches = new Set<string>();
       if (lastRosterBatchId) batches.add(lastRosterBatchId);
-      for (const row of result.data) {
-        if (row.import_batch_id) batches.add(row.import_batch_id);
+      for (const batchId of result.data.importBatchIds ?? []) {
+        if (batchId) batches.add(batchId);
       }
       setRosterBatches([...batches]);
     } else if (lastRosterBatchId) {
@@ -106,13 +105,11 @@ const Page = () => {
     const result = await deleteStudentEnrolments({
       ...scope,
       confirm: false,
-      includeRows: true,
     });
     if (result.success) {
       return {
         success: true,
         matchingCount: result.data.matchingCount ?? 0,
-        rows: Array.isArray(result.data.rows) ? result.data.rows : undefined,
       };
     }
     return { success: false, message: result.message };
@@ -133,22 +130,36 @@ const Page = () => {
     return { success: false, message: result.message };
   };
 
-  const handleDownloadRosterBackup = (
-    _scope: RemovalScope,
-    rows: Record<string, unknown>[],
-  ) => {
-    downloadCsvBackup(
-      "student-enrolments-backup.csv",
-      [
-        "semester_id",
-        "student_id",
-        "student_name",
-        "course_code",
-        "class",
-        "import_batch_id",
-      ],
-      rows,
-    );
+  const handleDownloadRosterBackup = async (
+    scope: RemovalScope,
+  ): Promise<RemovalBackupResult> => {
+    const result = await deleteStudentEnrolments({
+      ...scope,
+      confirm: false,
+      includeRows: true,
+    });
+    if (!result.success) {
+      return { success: false, message: result.message };
+    }
+    const rows = Array.isArray(result.data.rows) ? result.data.rows : [];
+    if (rows.length > 0) {
+      downloadCsvBackup(
+        "student-enrolments-backup.csv",
+        [
+          "semester_id",
+          "student_id",
+          "student_name",
+          "course_code",
+          "class",
+          "import_batch_id",
+        ],
+        rows,
+      );
+    }
+    return {
+      success: true,
+      matchingCount: result.data.matchingCount ?? rows.length,
+    };
   };
 
   useEffect(() => {

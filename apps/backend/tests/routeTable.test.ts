@@ -89,6 +89,7 @@ describe("API route table", () => {
       "GET /user/admin/get-user",
       "POST /user/admin/insert-user",
       "POST /user/admin/set-password",
+      "GET /user/admin/student-enrolment-scopes",
       "DELETE /user/admin/student-enrolments",
       "PATCH /user/admin/update-role",
       "POST /user/admin/upload-staff-csv",

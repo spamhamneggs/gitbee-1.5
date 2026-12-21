@@ -255,7 +255,16 @@ test("user removal is scoped to an import batch with DELETE + count confirmation
   assert.match(deleteAction, /user\/admin\/users/, "uses the scoped DELETE /user/admin/users route");
   assert.match(deleteAction, /method:\s*"DELETE"/, "uses HTTP DELETE");
   assert.match(confirmDialog, /deleteImportedUsers/, "the confirmation dialog calls deleteImportedUsers");
-  assert.match(confirmDialog, /includeRows:\s*true/, "fetches full server-scoped rows for the backup CSV");
+  const previewFn = confirmDialog.slice(
+    confirmDialog.indexOf("const handlePreviewCount"),
+    confirmDialog.indexOf("const handleDownloadBackup")
+  );
+  const backupFn = confirmDialog.slice(
+    confirmDialog.indexOf("const handleDownloadBackup"),
+    confirmDialog.indexOf("const handleConfirmDelete")
+  );
+  assert.doesNotMatch(previewFn, /includeRows/, "count preview does not transfer backup rows");
+  assert.match(backupFn, /includeRows:\s*true/, "backup download fetches full server-scoped rows lazily");
   assert.match(confirmDialog, /expectedCount/, "the confirmation dialog sends expectedCount");
   assert.match(scopedRemoval, /onDeleted\(result\.deletedCount\)/, "only refreshes after confirmed deletion");
   assert.match(scopedRemoval, /setError\(result\.message\)/, "surfaces deletion errors in the dialog");

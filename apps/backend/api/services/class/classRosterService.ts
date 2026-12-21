@@ -472,6 +472,41 @@ export default class ClassRosterService {
         });
     }
 
+    static async listStudentEnrolmentScopes(): Promise<{
+        semesterIds: string[];
+        importBatchIds: string[];
+    }> {
+        const [semesters, batches] = await Promise.all([
+            prisma.studentListTransaction.findMany({
+                distinct: ["semester_id"],
+                select: { semester_id: true },
+                orderBy: { semester_id: "asc" },
+            }),
+            prisma.studentListTransaction.findMany({
+                where: { import_batch_id: { not: null } },
+                distinct: ["import_batch_id"],
+                select: { import_batch_id: true },
+                orderBy: { import_batch_id: "asc" },
+            }),
+        ]);
+        return {
+            semesterIds: [
+                ...new Set(
+                    semesters
+                        .map((row) => row.semester_id)
+                        .filter((id): id is string => Boolean(id))
+                ),
+            ],
+            importBatchIds: [
+                ...new Set(
+                    batches
+                        .map((row) => row.import_batch_id)
+                        .filter((id): id is string => Boolean(id))
+                ),
+            ],
+        };
+    }
+
     /**
      * Imports student lab enrolments from a CSV buffer. Resolves the semester
      * per row from `term_code`, reports non-lab classes (not starting with "L"),

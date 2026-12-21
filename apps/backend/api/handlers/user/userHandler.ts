@@ -316,6 +316,14 @@ export default class UserHandler {
         }
     }
 
+    static async listStudentEnrolmentScopes(_req: Request, res: Response) {
+        try {
+            sendSuccessResponse(res, await ClassRosterService.listStudentEnrolmentScopes());
+        } catch (error) {
+            sendServiceError(res, error, "Fetch Failed");
+        }
+    }
+
     static async importStudentEnrolmentsCsv(req: Request, res: Response) {
         try {
             if (!req.file) {

@@ -1,4 +1,5 @@
 import ScopedRemovalDialog, {
+  type RemovalBackupResult,
   type RemovalDeleteResult,
   type RemovalPreviewResult,
   type RemovalScope,
@@ -33,17 +34,36 @@ function PopUpConfirmation({
     const result = await deleteClassTransactions({
       ...scope,
       confirm: false,
-      includeRows: true,
     });
     if (result.success) {
       return {
         success: true,
         matchingCount: result.data.matchingCount ?? 0,
-        rows: Array.isArray(result.data.rows) ? result.data.rows : undefined,
       };
     }
     return { success: false, message: result.message };
   };
+
+  const handleDownloadBackup = onDownloadBackup
+    ? async (scope: RemovalScope): Promise<RemovalBackupResult> => {
+        const result = await deleteClassTransactions({
+          ...scope,
+          confirm: false,
+          includeRows: true,
+        });
+        if (!result.success) {
+          return { success: false, message: result.message };
+        }
+        const rows = Array.isArray(result.data.rows) ? result.data.rows : [];
+        if (rows.length > 0) {
+          onDownloadBackup(scope, rows);
+        }
+        return {
+          success: true,
+          matchingCount: result.data.matchingCount ?? rows.length,
+        };
+      }
+    : undefined;
 
   const handleConfirmDelete = async (
     scope: RemovalScope,
@@ -70,7 +90,7 @@ function PopUpConfirmation({
       defaultBatchId={defaultBatchId}
       onPreviewCount={handlePreviewCount}
       onConfirmDelete={handleConfirmDelete}
-      onDownloadBackup={onDownloadBackup}
+      onDownloadBackup={handleDownloadBackup}
       onClose={() => setOpenPopUpConfirmation(false)}
       onDeleted={onDeleted}
       restoreFocusRef={restoreFocusRef}

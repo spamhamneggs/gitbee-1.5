@@ -38,9 +38,10 @@ userRoutes.post("/admin/upload-transaction-csv", uploadOrigin, ...adminAuth, upl
 userRoutes.delete("/admin/class-transactions", ...adminAuth, UserHandler.deleteClassTransactions);
 
 // Student enrolments (class rosters). These rows drive My Courses and project
-// group eligibility, so all three routes require an admin and removal is scoped
+// group eligibility, so all routes require an admin and removal is scoped
 // to a semester or import batch with server-side count confirmation.
 userRoutes.get("/admin/get-student", ...adminAuth, UserHandler.listStudentEnrolments);
+userRoutes.get("/admin/student-enrolment-scopes", ...adminAuth, UserHandler.listStudentEnrolmentScopes);
 userRoutes.post("/admin/upload-student-roster-csv", uploadOrigin, ...adminAuth, uploadCsv, UserHandler.importStudentEnrolmentsCsv);
 userRoutes.delete("/admin/student-enrolments", ...adminAuth, UserHandler.deleteStudentEnrolments);
 

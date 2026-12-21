@@ -41,21 +41,15 @@ export const uploadStudentRosterCsv = (
   });
 };
 
-export interface StudentEnrolmentRow {
-  id: number;
-  semester_id: string;
-  student_id: string;
-  student_name: string;
-  course_code: string;
-  class: string;
-  import_batch_id?: string | null;
+export interface StudentEnrolmentScopes {
+  semesterIds: string[];
+  importBatchIds: string[];
 }
 
-export const getStudentEnrolments = (search = "") =>
-  apiFetch<StudentEnrolmentRow[]>("user/admin/get-student", {
-    params: search ? { search } : undefined,
-    emptyDataFallback: [],
-    fallbackMessage: "Fetch failed.",
+export const getStudentEnrolmentScopes = () =>
+  apiFetch<StudentEnrolmentScopes>("user/admin/student-enrolment-scopes", {
+    emptyDataFallback: { semesterIds: [], importBatchIds: [] },
+    fallbackMessage: "Could not load roster scopes. Please try again.",
     networkErrorMessage: "Couldn't reach the server. Please try again.",
   });
 
