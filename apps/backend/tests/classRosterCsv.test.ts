@@ -12,6 +12,9 @@ const { prisma } = await import("../api/prisma/client.js");
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
 const { default: SemesterService } = await import("../api/services/semester/semesterService.js");
 const { prismaUserStore } = await import("../api/utils/csv/csvUserImport.js");
+const { computeRemovalSnapshotToken, deleteByIdChunks } = await import(
+  "../api/utils/removal/snapshotToken.js"
+);
 const { createFakeUserStore } = await import("./fakeUserStore.js");
 const { createToken } = await import("../api/utils/auth/auth.js");
 
@@ -339,17 +342,32 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     const noCount = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
-      .send({ semester_id: "SEM-2610", confirm: true });
+      .send({ semester_id: "SEM-2610", confirm: true, expectedSnapshotToken: snapshotToken });
     assert.equal(noCount.status, 400);
     assert.deepEqual(noCount.body.errors, [
       "expectedCount is required when confirm is true",
+    ]);
+
+    // Confirm without expectedSnapshotToken rejected with 400.
+    const noToken = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 1 });
+    assert.equal(noToken.status, 400);
+    assert.deepEqual(noToken.body.errors, [
+      "expectedSnapshotToken is required when confirm is true",
     ]);
 
     // Mismatched expectedCount returns 409 and deletes nothing.
     const mismatch = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
-      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 2 });
+      .send({
+        semester_id: "SEM-2610",
+        confirm: true,
+        expectedCount: 2,
+        expectedSnapshotToken: snapshotToken,
+      });
     assert.equal(mismatch.status, 409);
     assert.equal(classTransactions.length, 2);
 
@@ -443,11 +461,35 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     const response = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
-      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 2 });
+      .send({
+        semester_id: "SEM-2610",
+        confirm: true,
+        expectedCount: 2,
+        expectedSnapshotToken: computeRemovalSnapshotToken([1, 2]),
+      });
 
     assert.equal(response.status, 409);
     assert.equal(rolledBack, true);
     assert.match(response.body.errors, /Expected 2 matching rows, but found 3/);
+  });
+
+  it("chunks large ID lists in deleteByIdChunks to stay below MySQL's parameter limit", async () => {
+    const chunks: number[][] = [];
+    const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+    const total = await deleteByIdChunks(
+      ids,
+      async (chunk) => {
+        chunks.push(chunk);
+        return { count: chunk.length };
+      },
+      5
+    );
+    assert.equal(total, 12);
+    assert.deepEqual(chunks, [
+      [1, 2, 3, 4, 5],
+      [6, 7, 8, 9, 10],
+      [11, 12],
+    ]);
   });
 
   it("keeps cached semester matches and reports unverified term codes per line when a fresh Bluejack refresh fails", async () => {
@@ -580,7 +622,12 @@ describe("Student lab roster CSV import and scoped removal (AR-09, AR-10)", () =
     const confirmed = await request(app)
       .delete("/api/user/admin/student-enrolments")
       .set("Cookie", adminCookie)
-      .send({ import_batch_id: "batch-drop", confirm: true, expectedCount: 1 });
+      .send({
+        import_batch_id: "batch-drop",
+        confirm: true,
+        expectedCount: 1,
+        expectedSnapshotToken: preview.body.data.snapshotToken,
+      });
     assert.equal(confirmed.status, 200);
     assert.equal(confirmed.body.data.deletedCount, 1);
     assert.deepEqual(

@@ -172,9 +172,9 @@ Legacy `PATCH /user/admin/remove-*-excel` endpoints are retired (`404`). Removal
 Two-step flow:
 
 1. **Preview (`confirm` omitted or `false`)**: returns `200` with `{ confirmed: false, matchingCount, snapshotToken, scope }` (plus `roleCounts` and `excludedPrivilegedCounts` on `user/admin/users`) without deleting anything or transferring row payloads. Passing `includeRows: true` (used lazily when the admin clicks **Download CSV backup**) also returns `rows` (using safe non-credential columns) so the UI can export a complete UTF-8 BOM CSV backup (with spreadsheet formula neutralization) matching the exact server scope.
-2. **Confirm (`confirm: true`, `expectedCount: <integer>`, optional `expectedSnapshotToken: <string>`)**: omits `expectedCount` → `400`. Inside a `REPEATABLE READ` transaction, verifies that the matching row count equals `expectedCount`, that the matched row ID set still matches `expectedSnapshotToken` (catching ABA add/delete swaps between preview and confirm), and that `deleteMany` removes exactly those rows with no concurrent additions; if anything shifted, throws `409 Conflict` inside the transaction so InnoDB rolls back and zero rows are removed.
+2. **Confirm (`confirm: true`, `expectedCount: <integer>`, `expectedSnapshotToken: <string>`)**: omitting `expectedCount` or `expectedSnapshotToken` returns `400`. Inside a `REPEATABLE READ` transaction, verifies that the matching row count equals `expectedCount`, that the matched row ID set still matches `expectedSnapshotToken` (catching ABA add/delete swaps between preview and confirm), and deletes matched IDs in bounded chunks of 5,000 before verifying zero remaining matching rows; if anything shifted, throws `409 Conflict` inside the transaction so InnoDB rolls back and zero rows are removed.
 
-For suggestion lists without loading full tables, `GET user/admin/user-import-batches` returns `{ importBatchIds }` for Manage Users and `GET user/admin/student-enrolment-scopes` returns `{ semesterIds, importBatchIds }` for Manage Students.
+For suggestion lists without loading full tables, `GET user/admin/user-import-batches` returns up to the 50 most recent `{ importBatchIds }` (newest first) for Manage Users and `GET user/admin/student-enrolment-scopes` returns `{ semesterIds, importBatchIds }` for Manage Students.
 
 ## JSON demo integration
 

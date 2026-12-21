@@ -70,6 +70,10 @@ const batchRemovalSchema = z
     .refine(
         (data) => !data.confirm || data.expectedCount !== undefined,
         { message: "required when confirm is true", path: ["expectedCount"] }
+    )
+    .refine(
+        (data) => !data.confirm || Boolean(data.expectedSnapshotToken),
+        { message: "required when confirm is true", path: ["expectedSnapshotToken"] }
     );
 
 const rosterRemovalSchema = z
@@ -88,6 +92,10 @@ const rosterRemovalSchema = z
     .refine(
         (data) => !data.confirm || data.expectedCount !== undefined,
         { message: "required when confirm is true", path: ["expectedCount"] }
+    )
+    .refine(
+        (data) => !data.confirm || Boolean(data.expectedSnapshotToken),
+        { message: "required when confirm is true", path: ["expectedSnapshotToken"] }
     );
 
 function removalInput(req: Request): unknown {

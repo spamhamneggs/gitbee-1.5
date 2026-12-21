@@ -381,10 +381,21 @@ describe("admin local credentials", () => {
     const missingCount = await request(app)
       .delete("/api/user/admin/users")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ import_batch_id: "batch-1", confirm: true });
+      .send({ import_batch_id: "batch-1", confirm: true, expectedSnapshotToken: snapshotToken });
     assert.equal(missingCount.status, 400);
     assert.deepEqual(missingCount.body.errors, [
       "expectedCount is required when confirm is true",
+    ]);
+    assert.equal(deletes, 0);
+
+    // Confirm without expectedSnapshotToken is also rejected with 400.
+    const missingToken = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 3 });
+    assert.equal(missingToken.status, 400);
+    assert.deepEqual(missingToken.body.errors, [
+      "expectedSnapshotToken is required when confirm is true",
     ]);
     assert.equal(deletes, 0);
 
@@ -392,7 +403,12 @@ describe("admin local credentials", () => {
     const mismatch = await request(app)
       .delete("/api/user/admin/users")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 2 });
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 2,
+        expectedSnapshotToken: snapshotToken,
+      });
     assert.equal(mismatch.status, 409);
     assert.equal(deletes, 0);
 
@@ -442,27 +458,60 @@ describe("admin local credentials", () => {
     });
     assert.deepEqual(batchRows.map((row) => row.role), ["Admin"]);
 
-    // Attempting to confirm-delete a batch containing only privileged accounts returns 403.
+    // If previewed Lecturers were deleted concurrently and only Admin remains,
+    // confirming with the stale count returns 409 (refresh count) rather than 403.
+    const staleAfterConcurrentDelete = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 3,
+        expectedSnapshotToken: snapshotToken,
+      });
+    assert.equal(staleAfterConcurrentDelete.status, 409);
+    assert.match(staleAfterConcurrentDelete.body.errors, /Expected 3 matching rows, but found 0/);
+
+    // Attempting to confirm-delete a batch containing only privileged accounts (expectedCount: 0) returns 403.
+    const emptyPreview = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1" });
+    assert.equal(emptyPreview.status, 200);
+    assert.equal(emptyPreview.body.data.matchingCount, 0);
     const privilegedOnly = await request(app)
       .delete("/api/user/admin/users")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 0 });
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 0,
+        expectedSnapshotToken: emptyPreview.body.data.snapshotToken,
+      });
     assert.equal(privilegedOnly.status, 403);
     assert.match(privilegedOnly.body.errors, /Privileged accounts/);
 
-    // GET /user/admin/user-import-batches returns distinct batch IDs with removable accounts.
-    batchRows = [
-      { id: 30, role: "Lecturer", import_batch_id: "batch-a" },
-      { id: 31, role: "Student", import_batch_id: "batch-b" },
-      { id: 32, role: "Admin", import_batch_id: "batch-admin-only" },
-    ];
+    // GET /user/admin/user-import-batches uses groupBy ordered newest-first with a cap of 50.
+    let groupByArgs: Record<string, unknown> | undefined;
+    stub(prisma.user, "groupBy", async (args: Record<string, unknown>) => {
+      groupByArgs = args;
+      return [
+        { import_batch_id: "batch-newest" },
+        { import_batch_id: "batch-older" },
+      ];
+    });
     const batchesRes = await request(app)
       .get("/api/user/admin/user-import-batches")
       .set("Authorization", `Bearer ${adminToken}`);
     assert.equal(batchesRes.status, 200);
     assert.deepEqual(batchesRes.body.data, {
-      importBatchIds: ["batch-a", "batch-b"],
+      importBatchIds: ["batch-newest", "batch-older"],
     });
+    assert.equal(groupByArgs?.take, 50);
+    assert.deepEqual(groupByArgs?.orderBy, [
+      { _max: { created_at: "desc" } },
+      { _max: { id: "desc" } },
+    ]);
   });
 
   it("accepts only positive integer JSON numbers for the target user ID", async () => {

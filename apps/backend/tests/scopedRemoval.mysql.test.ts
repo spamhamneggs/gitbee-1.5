@@ -375,13 +375,70 @@ describe(
       assert.deepEqual(remaining, [{ email: `admin1@${domain}`, role: "Admin" }]);
 
       // Attempting to confirm-delete a batch containing only privileged accounts returns 403.
+      const privilegedPreview = await UserService.deleteUsersByBatch({
+        import_batch_id: batchId,
+        confirm: false,
+      });
+      assert.equal(privilegedPreview.matchingCount, 0);
+      assert.deepEqual(privilegedPreview.excludedPrivilegedCounts, { Admin: 1 });
       await assert.rejects(
         UserService.deleteUsersByBatch({
           import_batch_id: batchId,
           confirm: true,
           expectedCount: 0,
+          expectedSnapshotToken: privilegedPreview.snapshotToken,
         }),
         (error: unknown) => error instanceof ServiceError && error.status === 403
+      );
+    });
+
+    it("handles case-variant roles consistently between count preview, backup preview, and confirm in MySQL", async () => {
+      const caseBatchId = `${batchPrefix}-case-roles`;
+      await prisma.user.createMany({
+        data: [
+          {
+            email: `upper@${domain}`,
+            name: "Upper Role",
+            role: "Lecturer",
+            lecturer_code: `U${run}1`,
+            import_batch_id: caseBatchId,
+          },
+          {
+            email: `lower@${domain}`,
+            name: "Lower Role",
+            role: "lecturer",
+            lecturer_code: `L${run}9`,
+            import_batch_id: caseBatchId,
+          },
+        ],
+      });
+
+      const countPreview = await UserService.deleteUsersByBatch({
+        import_batch_id: caseBatchId,
+        confirm: false,
+      });
+      const rowsPreview = await UserService.deleteUsersByBatch({
+        import_batch_id: caseBatchId,
+        confirm: false,
+        includeRows: true,
+      });
+
+      assert.equal(countPreview.matchingCount, 2);
+      assert.equal(rowsPreview.matchingCount, 2);
+      assert.equal(countPreview.snapshotToken, rowsPreview.snapshotToken);
+      assert.deepEqual(countPreview.excludedPrivilegedCounts, {});
+      assert.deepEqual(rowsPreview.excludedPrivilegedCounts, {});
+
+      const deleted = await UserService.deleteUsersByBatch({
+        import_batch_id: caseBatchId,
+        confirm: true,
+        expectedCount: countPreview.matchingCount,
+        expectedSnapshotToken: countPreview.snapshotToken,
+      });
+      assert.equal(deleted.deletedCount, 2);
+      assert.equal(
+        await prisma.user.count({ where: { import_batch_id: caseBatchId } }),
+        0
       );
     });
   }

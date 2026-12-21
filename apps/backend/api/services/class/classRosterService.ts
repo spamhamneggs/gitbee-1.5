@@ -9,7 +9,10 @@ import {
     type CsvImportReport,
 } from "../../utils/csv/csvUserImport.js";
 import { getErrorMessage, ServiceError } from "../../utils/response/response.js";
-import { computeRemovalSnapshotToken } from "../../utils/removal/snapshotToken.js";
+import {
+    computeRemovalSnapshotToken,
+    deleteByIdChunks,
+} from "../../utils/removal/snapshotToken.js";
 import { semesterNameFromTermCode } from "../../utils/semester/termCode.js";
 import SemesterService, { type SemesterResult } from "../semester/semesterService.js";
 
@@ -476,6 +479,13 @@ export default class ClassRosterService {
             };
         }
 
+        if (!params.expectedSnapshotToken) {
+            throw new ServiceError(
+                "expectedSnapshotToken is required when confirm is true",
+                400
+            );
+        }
+
         return prisma.$transaction(async (tx) => {
             const matchingRows = await tx.classTransaction.findMany({
                 where,
@@ -488,10 +498,7 @@ export default class ClassRosterService {
                 );
             }
             const matchedIds = matchingRows.map((row) => row.id);
-            if (
-                params.expectedSnapshotToken &&
-                computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken
-            ) {
+            if (computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken) {
                 throw new ServiceError(
                     "Matching rows changed since preview. Refresh the count and confirm again.",
                     409
@@ -500,26 +507,28 @@ export default class ClassRosterService {
             if (matchedIds.length === 0) {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
-            const deleted = await tx.classTransaction.deleteMany({
-                where: { ...where, id: { in: matchedIds } },
-            });
+            const deletedCount = await deleteByIdChunks(matchedIds, (idChunk) =>
+                tx.classTransaction.deleteMany({
+                    where: { ...where, id: { in: idChunk } },
+                })
+            );
             // InnoDB DELETE reads latest committed rows rather than the
             // REPEATABLE READ snapshot; roll back if any previewed row disappeared
             // or a new matching row was committed concurrently.
-            if (deleted.count !== params.expectedCount) {
+            if (deletedCount !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount}. Refresh the count and confirm again.`,
                     409
                 );
             }
             const extra = await tx.classTransaction.deleteMany({ where });
             if (extra.count > 0) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count + extra.count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount + extra.count}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            return { confirmed: true, matchingCount: deleted.count, deletedCount: deleted.count, scope };
+            return { confirmed: true, matchingCount: deletedCount, deletedCount, scope };
         }, removalSnapshot);
     }
 
@@ -826,6 +835,13 @@ export default class ClassRosterService {
             };
         }
 
+        if (!params.expectedSnapshotToken) {
+            throw new ServiceError(
+                "expectedSnapshotToken is required when confirm is true",
+                400
+            );
+        }
+
         return prisma.$transaction(async (tx) => {
             const matchingRows = await tx.studentListTransaction.findMany({
                 where,
@@ -838,10 +854,7 @@ export default class ClassRosterService {
                 );
             }
             const matchedIds = matchingRows.map((row) => row.id);
-            if (
-                params.expectedSnapshotToken &&
-                computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken
-            ) {
+            if (computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken) {
                 throw new ServiceError(
                     "Matching rows changed since preview. Refresh the count and confirm again.",
                     409
@@ -850,26 +863,28 @@ export default class ClassRosterService {
             if (matchedIds.length === 0) {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
-            const deleted = await tx.studentListTransaction.deleteMany({
-                where: { ...where, id: { in: matchedIds } },
-            });
+            const deletedCount = await deleteByIdChunks(matchedIds, (idChunk) =>
+                tx.studentListTransaction.deleteMany({
+                    where: { ...where, id: { in: idChunk } },
+                })
+            );
             // InnoDB DELETE reads latest committed rows rather than the
             // REPEATABLE READ snapshot; roll back if any previewed row disappeared
             // or a new matching row was committed concurrently.
-            if (deleted.count !== params.expectedCount) {
+            if (deletedCount !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount}. Refresh the count and confirm again.`,
                     409
                 );
             }
             const extra = await tx.studentListTransaction.deleteMany({ where });
             if (extra.count > 0) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count + extra.count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount + extra.count}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            return { confirmed: true, matchingCount: deleted.count, deletedCount: deleted.count, scope };
+            return { confirmed: true, matchingCount: deletedCount, deletedCount, scope };
         }, removalSnapshot);
     }
 }
