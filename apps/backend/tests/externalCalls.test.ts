@@ -1,15 +1,14 @@
 // Bluejack (semesters) through the shared client, against a local stand-in
 // server: lookups are cached (AR-14) and kept while a refresh runs or fails,
 // failures and unusable answers aren't cached, a passing failure is retried
-// within the call, and Excel upload endpoints pick up new semesters and report
-// outages consistently.
+// within the call, and CSV roster upload endpoints pick up new semesters per
+// row and report outages consistently.
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, it, type TestContext } from "node:test";
 import express from "express";
 import request from "supertest";
-import xlsx from "xlsx";
 
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET ??= "external-calls-test-secret";
@@ -59,6 +58,8 @@ const { default: AuthService } = await import("../api/services/auth/authService.
 const { default: semesterRoutes } = await import("../api/routes/semester/semesterRoutes.js");
 const { default: userRoutes } = await import("../api/routes/user/userRoutes.js");
 const { default: ClassRosterService } = await import("../api/services/class/classRosterService.js");
+const { prismaUserStore } = await import("../api/utils/csv/csvUserImport.js");
+const { createFakeUserStore } = await import("./fakeUserStore.js");
 const { prisma } = await import("../api/prisma/client.js");
 const { createToken } = await import("../api/utils/auth/auth.js");
 
@@ -90,30 +91,41 @@ app.use((req, _res, next) => {
 app.use("/api/semester", semesterRoutes);
 app.use("/api/user", userRoutes);
 
-const workbook = (rows: unknown[][]) =>
-    xlsx.write({ SheetNames: ["S"], Sheets: { S: xlsx.utils.aoa_to_sheet(rows) } }, { type: "buffer", bookType: "xlsx" }) as Buffer;
-const classSheet = (term: number) => workbook([
-    ["term", "lecturer_name", "lecturer_code", "course_code", "course_name", "class", "location"],
-    [term, "Eka", "D5001", "COMP6100001", "Software Engineering", "LA01", "Kemanggisan"],
+const csvBuffer = (rows: (string | number)[][]) =>
+    Buffer.from(rows.map((row) => row.join(",")).join("\n") + "\n");
+const classCsv = (term: number | string) => csvBuffer([
+    ["term_code", "lecturer_code", "lecturer_name", "course_code", "course_name", "class", "location"],
+    [term, "D5001", "Eka", "COMP6100001", "Software Engineering", "LA01", "Kemanggisan"],
 ]);
-const studentSheet = (term: number) => workbook([
-    ["nim", "name", "term", "course_code", "class"],
+const studentCsv = (term: number | string) => csvBuffer([
+    ["student_id", "student_name", "term_code", "course_code", "class"],
     ["2702000001", "Student One", term, "COMP6100001", "LA01"],
 ]);
 
 type InsertedRows = { semester_id: string }[];
 type InsertModel = "classTransaction" | "studentListTransaction";
-/** Replaces both roster inserts with ones that record their rows. */
+/** Replaces both roster inserts and lookups with ones that record their rows. */
 function captureInserts(t: TestContext) {
     const inserted: Record<InsertModel, InsertedRows[]> = { classTransaction: [], studentListTransaction: [] };
+    const originalCollationKeys = prismaUserStore.collationKeys;
+    prismaUserStore.collationKeys = createFakeUserStore().collationKeys;
+    t.after(() => { prismaUserStore.collationKeys = originalCollationKeys; });
     for (const model of ["classTransaction", "studentListTransaction"] as const) {
-        const delegate = prisma[model] as unknown as { createMany: (args: { data: InsertedRows }) => Promise<{ count: number }> };
-        const original = delegate.createMany;
+        const delegate = prisma[model] as unknown as {
+            createMany: (args: { data: InsertedRows }) => Promise<{ count: number }>;
+            findMany: () => Promise<unknown[]>;
+        };
+        const originalCreateMany = delegate.createMany;
+        const originalFindMany = delegate.findMany;
         delegate.createMany = async (args) => {
             inserted[model].push(args.data);
             return { count: args.data.length };
         };
-        t.after(() => { delegate.createMany = original; });
+        delegate.findMany = async () => [];
+        t.after(() => {
+            delegate.createMany = originalCreateMany;
+            delegate.findMany = originalFindMany;
+        });
     }
     return inserted;
 }
@@ -146,7 +158,7 @@ describe("semester lookups", () => {
             assert.deepEqual(all.body.data, semesters);
             assert.deepEqual(current.body.data, activeSemester);
         }
-        // The Excel imports read the semester list through the same cache.
+        // The CSV roster imports read the semester list through the same cache.
         assert.deepEqual((await SemesterService.getAllSemesterData()).data, semesters);
 
         assert.deepEqual(hits, { [LIST]: 1, [ACTIVE]: 1 });
@@ -319,7 +331,7 @@ describe("semester lookups", () => {
         await request(app).get("/api/semester/all"); // caches the list
         failNext = 2; // the refresh and its retry both get a 503
         delayMs = 100;
-        const failedImport = ClassRosterService.importClassTransactionsFromExcel(classSheet(2620))
+        const failedImport = ClassRosterService.importClassTransactionsFromCsv(classCsv(2620))
             .then(() => null, (error: Error) => error);
         const during = await request(app).get("/api/semester/all");
         const failed = await failedImport;
@@ -349,40 +361,54 @@ describe("semester lookups", () => {
             error.status === 503 && detail.test(error.message);
 
         failNext = 2; // nothing cached, and Bluejack is down
-        await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(2610)),
+        await assert.rejects(ClassRosterService.importClassTransactionsFromCsv(classCsv(2610)),
             unavailable(/^Couldn't load the semester list from Bluejack \(Bluejack is down\)\. Please try again/));
         rawAnswer = { status: 200, body: "<html>Please sign in to the proxy</html>", type: "text/html" };
-        await assert.rejects(ClassRosterService.importStudentEnrolmentsFromExcel(studentSheet(2610)),
+        await assert.rejects(ClassRosterService.importStudentEnrolmentsFromCsv(studentCsv(2610)),
             unavailable(/^Couldn't load the semester list from Bluejack\. Please try again/));
 
         // Only a short, one-line JSON message is shown as the reason.
         for (const message of ["x".repeat(201), "Bluejack is down\n    at SemesterController.Active"]) {
             rawAnswer = { status: 503, body: JSON.stringify({ message }) };
-            await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(2610)),
+            await assert.rejects(ClassRosterService.importClassTransactionsFromCsv(classCsv(2610)),
                 unavailable(/^Couldn't load the semester list from Bluejack\. Please try again in a few minutes\.$/));
         }
         rawAnswer = null;
 
-        // A term code that can't be read is the file's fault either way, and needs no lookup.
+        // A term code that can't be read is reported per row and needs no Bluejack lookup.
         hits = {};
-        await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(1999)),
-            (error: { status?: number; message: string }) => error.status === 400 && /Invalid semester information/.test(error.message));
+        const invalidReport = await ClassRosterService.importClassTransactionsFromCsv(classCsv(1999));
+        assert.equal(invalidReport.createdCount, 0);
+        assert.equal(invalidReport.failedCount, 1);
+        assert.equal(invalidReport.errors[0]?.line, 2);
+        assert.match(invalidReport.errors[0]?.errors[0] ?? "", /term_code/);
         assert.equal(hits[LIST], undefined);
     });
 
-    it("let an Excel import use a semester Bluejack added after the list was cached", async (t) => {
+    it("let a CSV import resolve semesters per row and pick up a semester Bluejack added after caching", async (t) => {
         const inserted = captureInserts(t);
 
-        await ClassRosterService.importClassTransactionsFromExcel(classSheet(2610)); // caches the list
+        await ClassRosterService.importClassTransactionsFromCsv(classCsv(2610)); // caches the list
         semesters = [...initialSemesters, addedSemester];
-        await ClassRosterService.importClassTransactionsFromExcel(classSheet(2620));
+        const multiSemesterCsv = csvBuffer([
+            ["term_code", "lecturer_code", "lecturer_name", "course_code", "course_name", "class", "location"],
+            [2610, "D5001", "Eka", "COMP6100001", "Software Engineering", "LA01", "Kemanggisan"],
+            [2620, "D5002", "Budi", "COMP6100002", "Algorithms", "LA02", "Alam Sutera"],
+        ]);
+        const multiReport = await ClassRosterService.importClassTransactionsFromCsv(multiSemesterCsv);
+        assert.equal(multiReport.createdCount, 2);
+        assert.deepEqual(inserted.classTransaction[1]?.map((row) => row.semester_id), ["SEM-2610", "SEM-2620"]);
 
-        assert.equal(inserted.classTransaction[1]?.[0]?.semester_id, "SEM-2620");
-        // A term Bluejack has never heard of still fails, after one fresh look.
-        await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(2710)), /Invalid semester information/);
-        // An unparseable term fails without asking Bluejack again.
+        // A term Bluejack has never heard of is reported per row after one fresh look.
+        const unknown = await ClassRosterService.importClassTransactionsFromCsv(classCsv(2710));
+        assert.equal(unknown.createdCount, 0);
+        assert.equal(unknown.failedCount, 1);
+        assert.match(unknown.errors[0]?.errors[0] ?? "", /unknown semester "2710"/);
+
+        // An unparseable term fails row validation without asking Bluejack again.
         const before = hits[LIST];
-        await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(1999)), /Invalid semester information/);
+        const malformed = await ClassRosterService.importClassTransactionsFromCsv(classCsv(1999));
+        assert.equal(malformed.failedCount, 1);
         assert.equal(hits[LIST], before);
     });
 
@@ -392,7 +418,7 @@ describe("semester lookups", () => {
         semesters = [...initialSemesters, addedSemester];
         delayMs = 50;
 
-        await Promise.all(Array.from({ length: 5 }, () => ClassRosterService.importClassTransactionsFromExcel(classSheet(2620))));
+        await Promise.all(Array.from({ length: 5 }, () => ClassRosterService.importClassTransactionsFromCsv(classCsv(2620))));
 
         assert.equal(hits[LIST], 2, "one call to fill the cache, one shared refresh");
         assert.deepEqual(inserted.classTransaction.map((rows) => rows[0]?.semester_id), Array(5).fill("SEM-2620"));
@@ -402,26 +428,29 @@ describe("semester lookups", () => {
         const inserted = captureInserts(t);
         semesters = [...initialSemesters, addedSemester];
 
-        await ClassRosterService.importClassTransactionsFromExcel(classSheet(2620));
+        await ClassRosterService.importClassTransactionsFromCsv(classCsv(2620));
         assert.equal(hits[LIST], 1);
         assert.equal(inserted.classTransaction[0]?.[0]?.semester_id, "SEM-2620");
 
         SemesterService.clearCache();
         hits = {};
-        await assert.rejects(ClassRosterService.importClassTransactionsFromExcel(classSheet(2710)), /Invalid semester information/);
+        const unknown = await ClassRosterService.importClassTransactionsFromCsv(classCsv(2710));
+        assert.equal(unknown.failedCount, 1);
         assert.equal(hits[LIST], 1, "a list fetched for this import is already fresh");
     });
 });
 
-describe("Excel upload endpoints", () => {
-    for (const [endpoint, model, sheet] of [
-        ["upload-transaction-excel", "classTransaction", classSheet],
-        ["upload-student-excel", "studentListTransaction", studentSheet],
+describe("CSV roster upload endpoints", () => {
+    for (const [endpoint, model, csvFactory] of [
+        ["upload-transaction-csv", "classTransaction", classCsv],
+        ["upload-student-roster-csv", "studentListTransaction", studentCsv],
     ] as const) {
         it(`POST /api/user/admin/${endpoint} uses a semester Bluejack added after the list was cached`, async (t) => {
             const inserted = captureInserts(t);
             const upload = (term: number) =>
-                request(app).post(`/api/user/admin/${endpoint}`).attach("file", sheet(term), "rows.xlsx");
+                request(app)
+                    .post(`/api/user/admin/${endpoint}`)
+                    .attach("file", csvFactory(term), { filename: "rows.csv", contentType: "text/csv" });
 
             assert.equal((await upload(2610)).status, 200); // caches the list
             semesters = [...initialSemesters, addedSemester];
@@ -434,7 +463,10 @@ describe("Excel upload endpoints", () => {
 
         it(`POST /api/user/admin/${endpoint} answers 503 when Bluejack is down`, async (t) => {
             const inserted = captureInserts(t);
-            const upload = () => request(app).post(`/api/user/admin/${endpoint}`).attach("file", sheet(2610), "rows.xlsx");
+            const upload = () =>
+                request(app)
+                    .post(`/api/user/admin/${endpoint}`)
+                    .attach("file", csvFactory(2610), { filename: "rows.csv", contentType: "text/csv" });
 
             failNext = 2;
             const down = await upload();

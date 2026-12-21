@@ -37,7 +37,75 @@ const staffAccountListQuery = z
     .object({ ...accountListShape, roleFilter: z.enum(staffRoles).optional() })
     .refine(offsetWithinLimit, offsetLimitError);
 
-/** Admin endpoints under /user/admin: staff accounts, user imports, and the class lists imported from Excel. */
+const optionalTrimmed = (max: number) =>
+    z
+        .string()
+        .trim()
+        .max(max)
+        .optional()
+        .transform((value) => (value ? value : undefined));
+
+const booleanFlagField = z
+    .union([z.boolean(), z.enum(["true", "false"])])
+    .optional()
+    .transform((value) => (value === true || value === "true" ? true : false));
+
+const expectedCountField = z
+    .union([
+        z.number().int().min(0),
+        z.string().regex(/^\d+$/, "must be a non-negative integer").transform(Number),
+    ])
+    .optional();
+
+// validateSchema formats each issue as "<path> is <message>", so keep messages
+// free of repeated field names and always attach a path to refinements.
+const batchRemovalSchema = z
+    .object({
+        import_batch_id: z.string().trim().min(1, "required").max(64),
+        confirm: booleanFlagField,
+        includeRows: booleanFlagField,
+        expectedCount: expectedCountField,
+        expectedSnapshotToken: optionalTrimmed(128),
+    })
+    .refine(
+        (data) => !data.confirm || data.expectedCount !== undefined,
+        { message: "required when confirm is true", path: ["expectedCount"] }
+    )
+    .refine(
+        (data) => !data.confirm || Boolean(data.expectedSnapshotToken),
+        { message: "required when confirm is true", path: ["expectedSnapshotToken"] }
+    );
+
+const rosterRemovalSchema = z
+    .object({
+        semester_id: optionalTrimmed(150),
+        import_batch_id: optionalTrimmed(64),
+        confirm: booleanFlagField,
+        includeRows: booleanFlagField,
+        expectedCount: expectedCountField,
+        expectedSnapshotToken: optionalTrimmed(128),
+    })
+    .refine(
+        (data) => Boolean(data.semester_id || data.import_batch_id),
+        { message: "required (provide semester_id or import_batch_id)", path: ["scope"] }
+    )
+    .refine(
+        (data) => !data.confirm || data.expectedCount !== undefined,
+        { message: "required when confirm is true", path: ["expectedCount"] }
+    )
+    .refine(
+        (data) => !data.confirm || Boolean(data.expectedSnapshotToken),
+        { message: "required when confirm is true", path: ["expectedSnapshotToken"] }
+    );
+
+function removalInput(req: Request): unknown {
+    if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+        return req.body;
+    }
+    return req.query;
+}
+
+/** Admin endpoints under /user/admin: staff accounts, CSV user imports, and CSV class rosters. */
 export default class UserHandler {
     static async listUsers(req: Request, res: Response) {
         try {
@@ -180,9 +248,31 @@ export default class UserHandler {
         }
     }
 
-    static async deleteAllLecturers(_req: Request, res: Response) {
+    static async listUserImportBatches(_req: Request, res: Response) {
         try {
-            sendSuccessResponse(res, await UserService.deleteAllLecturers());
+            const authUserId = res.locals.currentUserId ?? res.locals.authPayload?.user_id;
+            const excludeUserId = typeof authUserId === "number" ? authUserId : undefined;
+            sendSuccessResponse(res, await UserService.listUserImportBatches(excludeUserId));
+        } catch (error) {
+            sendServiceError(res, error, "Fetch Failed");
+        }
+    }
+
+    static async deleteImportedUsers(req: Request, res: Response) {
+        try {
+            const validationResult = validateSchema(batchRemovalSchema, removalInput(req));
+            if (validationResult.error) {
+                return sendErrorResponse(res, validationResult.details, 400);
+            }
+            const authUserId = res.locals.currentUserId ?? res.locals.authPayload?.user_id;
+            const excludeUserId = typeof authUserId === "number" ? authUserId : undefined;
+            sendSuccessResponse(
+                res,
+                await UserService.deleteUsersByBatch({
+                    ...validationResult.data,
+                    excludeUserId,
+                })
+            );
         } catch (error) {
             sendServiceError(res, error, "Remove Failed");
         }
@@ -201,20 +291,41 @@ export default class UserHandler {
         }
     }
 
-    static async importClassTransactionsExcel(req: Request, res: Response) {
+    static async importClassTransactionsCsv(req: Request, res: Response) {
         try {
             if (!req.file) {
-                return sendErrorResponse(res, "No file uploaded.");
+                return sendErrorResponse(res, "No file uploaded", 400);
             }
-            sendSuccessResponse(res, await ClassRosterService.importClassTransactionsFromExcel(req.file.buffer));
+            sendSuccessResponse(res, await ClassRosterService.importClassTransactionsFromCsv(req.file.buffer));
         } catch (error) {
-            sendServiceError(res, error, "Failed to process the Excel file.");
+            sendServiceError(res, error, "Failed to import CSV file.");
         }
     }
 
-    static async deleteAllClassTransactions(_req: Request, res: Response) {
+    static async deleteClassTransactions(req: Request, res: Response) {
         try {
-            sendSuccessResponse(res, await ClassRosterService.deleteAllClassTransactions());
+            const validationResult = validateSchema(rosterRemovalSchema, removalInput(req));
+            if (validationResult.error) {
+                return sendErrorResponse(res, validationResult.details, 400);
+            }
+            const {
+                semester_id,
+                import_batch_id,
+                confirm,
+                includeRows,
+                expectedCount,
+                expectedSnapshotToken,
+            } = validationResult.data;
+            sendSuccessResponse(
+                res,
+                await ClassRosterService.deleteClassTransactions({
+                    scope: { semester_id, import_batch_id },
+                    confirm,
+                    includeRows,
+                    expectedCount,
+                    expectedSnapshotToken,
+                })
+            );
         } catch (error) {
             sendServiceError(res, error, "Remove Failed");
         }
@@ -233,20 +344,49 @@ export default class UserHandler {
         }
     }
 
-    static async importStudentEnrolmentsExcel(req: Request, res: Response) {
+    static async listStudentEnrolmentScopes(_req: Request, res: Response) {
         try {
-            if (!req.file) {
-                return sendErrorResponse(res, "No file uploaded.");
-            }
-            sendSuccessResponse(res, await ClassRosterService.importStudentEnrolmentsFromExcel(req.file.buffer));
+            sendSuccessResponse(res, await ClassRosterService.listStudentEnrolmentScopes());
         } catch (error) {
-            sendServiceError(res, error, "Failed to process the Excel file.");
+            sendServiceError(res, error, "Fetch Failed");
         }
     }
 
-    static async deleteAllStudentEnrolments(_req: Request, res: Response) {
+    static async importStudentEnrolmentsCsv(req: Request, res: Response) {
         try {
-            sendSuccessResponse(res, await ClassRosterService.deleteAllStudentEnrolments());
+            if (!req.file) {
+                return sendErrorResponse(res, "No file uploaded", 400);
+            }
+            sendSuccessResponse(res, await ClassRosterService.importStudentEnrolmentsFromCsv(req.file.buffer));
+        } catch (error) {
+            sendServiceError(res, error, "Failed to import CSV file.");
+        }
+    }
+
+    static async deleteStudentEnrolments(req: Request, res: Response) {
+        try {
+            const validationResult = validateSchema(rosterRemovalSchema, removalInput(req));
+            if (validationResult.error) {
+                return sendErrorResponse(res, validationResult.details, 400);
+            }
+            const {
+                semester_id,
+                import_batch_id,
+                confirm,
+                includeRows,
+                expectedCount,
+                expectedSnapshotToken,
+            } = validationResult.data;
+            sendSuccessResponse(
+                res,
+                await ClassRosterService.deleteStudentEnrolments({
+                    scope: { semester_id, import_batch_id },
+                    confirm,
+                    includeRows,
+                    expectedCount,
+                    expectedSnapshotToken,
+                })
+            );
         } catch (error) {
             sendServiceError(res, error, "Remove Failed");
         }

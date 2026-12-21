@@ -249,7 +249,7 @@ describe("admin local credentials", () => {
       actions.indexOf("export const updateUserRole"),
       actions.indexOf("export type UserCsvType")
     );
-    const deleteAction = actions.slice(actions.indexOf("export const deleteAllUser"));
+    const deleteAction = actions.slice(actions.indexOf("export const deleteImportedUsers"));
 
     assert.match(apiFetchSource, /credentials\s*=\s*"include"/);
     assert.ok(actions.includes('from "@/lib/apiFetch"'));
@@ -259,28 +259,259 @@ describe("admin local credentials", () => {
     assert.ok(!/credentials\s*:\s*"(omit|same-origin)"/.test(deleteAction));
   });
 
-  it("requires current administrator authorization to delete every lecturer", async () => {
+  it("requires current administrator authorization, batch scope, role protection, and count/snapshot confirmation to delete imported users (AR-10)", async () => {
     let deletes = 0;
-    stub(prisma.user, "deleteMany", async () => {
-      deletes += 1;
-      return { count: 0 };
+    const deletedWheres: unknown[] = [];
+    let batchRows: {
+      id: number;
+      student_id?: string | null;
+      lecturer_code?: string | null;
+      name?: string;
+      email?: string;
+      binusian_id?: string | null;
+      role: string;
+      major_code?: string | null;
+      major_codes?: string | null;
+      import_batch_id: string;
+      created_at?: Date;
+    }[] = [
+      { id: 10, role: "Lecturer", import_batch_id: "batch-1" },
+      { id: 11, role: "Lecturer", import_batch_id: "batch-1" },
+      { id: 12, role: "Student", import_batch_id: "batch-1" },
+      { id: 13, role: "Admin", import_batch_id: "batch-1" },
+    ];
+    stub(prisma.user, "findMany", async (args?: { where?: Record<string, unknown> }) => {
+      const roleFilter = args?.where?.role as { in?: string[]; notIn?: string[] } | undefined;
+      if (roleFilter?.in) {
+        return batchRows.filter((row) => roleFilter.in!.includes(row.role));
+      }
+      if (roleFilter?.notIn) {
+        return batchRows.filter((row) => !roleFilter.notIn!.includes(row.role));
+      }
+      return batchRows;
     });
+    stub(prisma.user, "deleteMany", async (args: { where: Record<string, unknown> }) => {
+      deletes += 1;
+      deletedWheres.push(args.where);
+      const idFilter = args.where.id as { in?: number[] } | undefined;
+      const roleFilter = args.where.role as { in?: string[] } | undefined;
+      const before = batchRows.length;
+      batchRows = batchRows.filter((row) => {
+        const matchesRole = !roleFilter?.in || roleFilter.in.includes(row.role);
+        const matchesId = !idFilter?.in || idFilter.in.includes(row.id);
+        return !(matchesRole && matchesId);
+      });
+      return { count: before - batchRows.length };
+    });
+    stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
 
-    const unauthenticated = await request(app).patch("/api/user/admin/remove-user-excel");
+    const unauthenticated = await request(app)
+      .delete("/api/user/admin/users")
+      .send({ import_batch_id: "batch-1" });
     const lecturer = await request(app)
-      .patch("/api/user/admin/remove-user-excel")
-      .set("Authorization", `Bearer ${lecturerToken}`);
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${lecturerToken}`)
+      .send({ import_batch_id: "batch-1" });
 
     assert.equal(unauthenticated.status, 401);
     assert.equal(lecturer.status, 403);
     assert.equal(deletes, 0);
 
-    const admin = await request(app)
-      .patch("/api/user/admin/remove-user-excel")
-      .set("Authorization", `Bearer ${adminToken}`);
+    // Unscoped requests are refused with a clean non-doubled message.
+    const unscoped = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+    assert.equal(unscoped.status, 400);
+    assert.equal(deletes, 0);
 
-    assert.equal(admin.status, 200);
-    assert.equal(deletes, 1);
+    // Preview returns non-privileged count, role breakdown, excluded privileged roles, and snapshot token.
+    const preview = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1" });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.data.confirmed, false);
+    assert.equal(preview.body.data.matchingCount, 3);
+    assert.equal(typeof preview.body.data.snapshotToken, "string");
+    assert.deepEqual(preview.body.data.roleCounts, { Lecturer: 2, Student: 1 });
+    assert.deepEqual(preview.body.data.excludedPrivilegedCounts, { Admin: 1 });
+    assert.deepEqual(preview.body.data.scope, { import_batch_id: "batch-1" });
+    assert.equal(deletes, 0);
+    const snapshotToken = preview.body.data.snapshotToken as string;
+
+    // Preview with includeRows returns matching non-privileged accounts without credentials.
+    batchRows = [
+      {
+        id: 20,
+        student_id: "2501959296",
+        lecturer_code: null,
+        name: "José",
+        email: "jose@example.com",
+        binusian_id: null,
+        role: "Student",
+        major_code: "CS",
+        major_codes: null,
+        import_batch_id: "batch-1",
+        created_at: new Date("2026-12-14T00:00:00Z"),
+      },
+      { id: 21, role: "Admin", import_batch_id: "batch-1" },
+    ];
+    const previewWithRows = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: false, includeRows: true });
+    assert.equal(previewWithRows.status, 200);
+    assert.equal(previewWithRows.body.data.matchingCount, 1);
+    assert.equal(previewWithRows.body.data.rows.length, 1);
+    assert.deepEqual(previewWithRows.body.data.roleCounts, { Student: 1 });
+    assert.deepEqual(previewWithRows.body.data.excludedPrivilegedCounts, { Admin: 1 });
+    assert.ok(!("password" in previewWithRows.body.data.rows[0]));
+    assert.ok(!("credential_version" in previewWithRows.body.data.rows[0]));
+
+    // Restore 3 removable + 1 Admin for confirm tests.
+    batchRows = [
+      { id: 10, role: "Lecturer", import_batch_id: "batch-1" },
+      { id: 11, role: "Lecturer", import_batch_id: "batch-1" },
+      { id: 12, role: "Student", import_batch_id: "batch-1" },
+      { id: 13, role: "Admin", import_batch_id: "batch-1" },
+    ];
+
+    // Confirm without expectedCount is rejected with a clean non-doubled message.
+    const missingCount = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true, expectedSnapshotToken: snapshotToken });
+    assert.equal(missingCount.status, 400);
+    assert.deepEqual(missingCount.body.errors, [
+      "expectedCount is required when confirm is true",
+    ]);
+    assert.equal(deletes, 0);
+
+    // Confirm without expectedSnapshotToken is also rejected with 400.
+    const missingToken = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1", confirm: true, expectedCount: 3 });
+    assert.equal(missingToken.status, 400);
+    assert.deepEqual(missingToken.body.errors, [
+      "expectedSnapshotToken is required when confirm is true",
+    ]);
+    assert.equal(deletes, 0);
+
+    // Mismatched expectedCount fails with 409 and deletes nothing.
+    const mismatch = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 2,
+        expectedSnapshotToken: snapshotToken,
+      });
+    assert.equal(mismatch.status, 409);
+    assert.equal(deletes, 0);
+
+    // ABA swap (same count 3, different row IDs) fails with 409 when expectedSnapshotToken is stale.
+    const staleSnapshot = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 3,
+        expectedSnapshotToken: "0000000000000000000000000000000000000000000000000000000000000000",
+      });
+    assert.equal(staleSnapshot.status, 409);
+    assert.match(staleSnapshot.body.errors, /Matching rows changed since preview/);
+    assert.equal(deletes, 0);
+
+    // Confirmed delete with matching expectedCount and snapshotToken removes only Lecturer/Student rows and leaves Admin intact.
+    const confirmed = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 3,
+        expectedSnapshotToken: snapshotToken,
+      });
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(confirmed.body.data, {
+      confirmed: true,
+      matchingCount: 3,
+      deletedCount: 3,
+      roleCounts: { Lecturer: 2, Student: 1 },
+      excludedPrivilegedCounts: { Admin: 1 },
+      scope: { import_batch_id: "batch-1" },
+    });
+    assert.equal(deletes, 2);
+    assert.deepEqual(deletedWheres[0], {
+      import_batch_id: "batch-1",
+      role: { in: ["Lecturer", "Student"] },
+      id: { in: [10, 11, 12] },
+    });
+    assert.deepEqual(deletedWheres[1], {
+      import_batch_id: "batch-1",
+      role: { in: ["Lecturer", "Student"] },
+      id: { not: adminAccount.id },
+    });
+    assert.deepEqual(batchRows.map((row) => row.role), ["Admin"]);
+
+    // If previewed Lecturers were deleted concurrently and only Admin remains,
+    // confirming with the stale count returns 409 (refresh count) rather than 403.
+    const staleAfterConcurrentDelete = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 3,
+        expectedSnapshotToken: snapshotToken,
+      });
+    assert.equal(staleAfterConcurrentDelete.status, 409);
+    assert.match(staleAfterConcurrentDelete.body.errors, /Expected 3 matching rows, but found 0/);
+
+    // Attempting to confirm-delete a batch containing only privileged accounts (expectedCount: 0) returns 403.
+    const emptyPreview = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ import_batch_id: "batch-1" });
+    assert.equal(emptyPreview.status, 200);
+    assert.equal(emptyPreview.body.data.matchingCount, 0);
+    const privilegedOnly = await request(app)
+      .delete("/api/user/admin/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        import_batch_id: "batch-1",
+        confirm: true,
+        expectedCount: 0,
+        expectedSnapshotToken: emptyPreview.body.data.snapshotToken,
+      });
+    assert.equal(privilegedOnly.status, 403);
+    assert.match(privilegedOnly.body.errors, /Privileged accounts/);
+
+    // GET /user/admin/user-import-batches uses groupBy ordered newest-first with a cap of 50.
+    let groupByArgs: Record<string, unknown> | undefined;
+    stub(prisma.user, "groupBy", async (args: Record<string, unknown>) => {
+      groupByArgs = args;
+      return [
+        { import_batch_id: "batch-newest" },
+        { import_batch_id: "batch-older" },
+      ];
+    });
+    const batchesRes = await request(app)
+      .get("/api/user/admin/user-import-batches")
+      .set("Authorization", `Bearer ${adminToken}`);
+    assert.equal(batchesRes.status, 200);
+    assert.deepEqual(batchesRes.body.data, {
+      importBatchIds: ["batch-newest", "batch-older"],
+    });
+    assert.equal(groupByArgs?.take, 50);
+    assert.deepEqual(groupByArgs?.orderBy, [
+      { _max: { created_at: "desc" } },
+      { _max: { id: "desc" } },
+    ]);
   });
 
   it("accepts only positive integer JSON numbers for the target user ID", async () => {

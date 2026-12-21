@@ -1,4 +1,4 @@
-# GitBee CSV / Excel database demo
+# GitBee CSV database demo
 
 ## Run locally
 
@@ -53,7 +53,7 @@ Seeding skips a database that already has records. Restarting never clears impor
 2. Click **Load sample files** to load student and staff CSV examples, or choose one or more files from `apps/backend/samples/demo/`. Mixed student/staff files are detected by their column headers.
 3. Step **2 — Validate & preview** is always visible, including before selecting files. Click **Validate & preview**. The browser reads the files into row objects and posts JSON for backend validation. Each file gets its own table; passwords are hidden. Preview never writes to the database.
 4. Observe the backend's `[data-demo]` receipt log: action, filenames, row counts, and two validated rows per file. Passwords are excluded. The launcher enables this with `DEMO_IMPORT_LOG=true`; logging is off by default elsewhere.
-5. Click **Save to database**. On a fresh database, the sample loader creates 8 students and 6 staff. Uploading matching Excel copies later skips them as duplicates. Each file shows created/skipped/failed counts. The backend revalidates every row, even if preview was bypassed or the request was changed.
+5. Click **Save to database**. On a fresh database, the sample loader creates 8 students and 6 staff. Uploading matching copies later skips them as duplicates. Each file shows created/skipped/failed counts. The backend revalidates every row, even if preview was bypassed or the request was changed.
 6. Click **Get Data** below the import area. The table displays freshly queried accounts, including `major_code` and `major_codes`. It shows 20 accounts per page, newest first, with pagination.
 7. Refresh the entire page and click **Get Data** again. The accounts must remain; the results are fetched from the database and do not depend on the upload preview.
 8. Reload and save the same samples: zero new accounts should be created. **Try samples with errors** demonstrates a missing name/invalid email and duplicate rows; valid new accounts still save.
@@ -75,15 +75,15 @@ Staff columns:
 lecturer_code,name,email,binusian_id,role,major_codes,password
 ```
 
-- UTF-8 CSV (comma or semicolon separated) or `.xlsx`; older `.xls` files must be saved as `.xlsx` first. In Excel, use CSV UTF-8 to preserve accented names. Manage Users and Students accept the same CSV separators.
-- Limit: 5 MB, 1,000 data rows per file, 4,000 total data rows per JSON batch, with no fixed file-count limit. Excel files must contain one worksheet and plain values. Formulas and encrypted files are rejected.
-- The row limit counts rows containing values, not formatting-only empty cells; reported row numbers still match the source worksheet.
-- Headers must match the template. All headers are required, but `binusian_id` cells may be blank. Keep identifiers as text or use an Excel number format that preserves leading zeroes.
+- UTF-8 CSV (comma or semicolon separated). In Excel, use CSV UTF-8 to preserve accented names. Manage Users, Manage Students, and Manage Transactions accept the same CSV separators.
+- Limit: 5 MB, 1,000 data rows per file, 4,000 total data rows per JSON batch, with no fixed file-count limit.
+- The row limit counts non-empty data rows; blank lines are skipped while preserving physical line numbers from the source CSV.
+- Headers must match the template. All headers are required, but `binusian_id` cells may be blank. Keep identifiers as text so leading zeroes are preserved.
 - Preview validates row structure and field values. Import revalidates the file, rejects unsupported HoP rows, checks duplicates against the actual database collation, hashes passwords, and inserts valid accounts.
 - The report separates created, skipped, and failed rows. Imports are partial: valid, nonduplicate rows are inserted even when other rows fail.
 - Staff roles supported by this import are Lecturer, Admin, and SCC. HoP accounts are seeded with a `hop_major` relation for the demo, but bulk HoP import remains unsupported because the schema has no major-code lookup.
 - `major_code` / `major_codes` are stored in nullable text columns on `user`. They preserve the imported source values without creating major assignments. Account import does not create class roster entries or projects. Students choose from the configured project majors when uploading; imported source codes do not automatically select a project major.
-- The existing legacy Excel endpoints remain unchanged. This workspace uses the new protected `/api/user/admin/data-tools` endpoints for both formats.
+- Legacy Excel upload and bulk-remove endpoints have been retired. Production imports use the hardened CSV routes (`upload-student-csv`, `upload-staff-csv`, `upload-transaction-csv`, `upload-student-roster-csv`), while this workspace uses `/api/user/admin/data-tools` for CSV preview/save.
 
 ## JSON API contract and code map
 
@@ -119,7 +119,7 @@ Example request (`Content-Type: application/json`):
 }
 ```
 
-All cell values are strings. `line` is the logical CSV record number or Excel worksheet row, with the header at row 1. The server rejects malformed envelopes, more than 4,000 rows across a batch, more than 1,000 rows in a file, duplicate row numbers, or unsupported fields. Per-row field errors are reported without discarding other valid rows.
+All cell values are strings. `line` is the physical CSV line number, with the header at row 1. The server rejects malformed envelopes, more than 4,000 rows across a batch, more than 1,000 rows in a file, duplicate row numbers, or unsupported fields. Per-row field errors are reported without discarding other valid rows.
 
 | Responsibility | File |
 | --- | --- |
@@ -173,7 +173,7 @@ Backend database tests require `TEST_DATABASE_URL` pointing at a migrated, dedic
 
 Run backend and frontend `npm test`, `npm run lint`, and TypeScript checks, plus `node --test scripts/tests/*.test.mjs` from the repository root for launcher process cleanup. A production `npm run build` without demo flags must leave both demo pages unavailable.
 
-Both apps use SheetJS 0.20.3 from the [official CDN](https://docs.sheetjs.com/docs/getting-started/installation/nodejs/), replacing the vulnerable npm-only 0.18.5 release. The lockfile pins the same tarball and integrity in both workspaces.
+Both apps parse UTF-8 CSV directly (`csv-parse` on the backend and `readImportFiles.ts` on the frontend) with no `xlsx` dependency.
 
 ## Account route integration
 

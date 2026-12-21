@@ -81,31 +81,38 @@ describe("API route table", () => {
       "POST /technology/admin/insert",
       "PATCH /technology/admin/update",
 
+      "DELETE /user/admin/class-transactions",
       "GET /user/admin/get-staff-accounts",
       "GET /user/admin/get-student",
       "GET /user/admin/get-student-accounts",
       "GET /user/admin/get-transaction",
       "GET /user/admin/get-user",
       "POST /user/admin/insert-user",
-      "PATCH /user/admin/remove-student-excel",
-      "PATCH /user/admin/remove-transaction-excel",
-      "PATCH /user/admin/remove-user-excel",
       "POST /user/admin/set-password",
+      "GET /user/admin/student-enrolment-scopes",
+      "DELETE /user/admin/student-enrolments",
       "PATCH /user/admin/update-role",
       "POST /user/admin/upload-staff-csv",
       "POST /user/admin/upload-student-csv",
-      "POST /user/admin/upload-student-excel",
-      "POST /user/admin/upload-transaction-excel",
+      "POST /user/admin/upload-student-roster-csv",
+      "POST /user/admin/upload-transaction-csv",
+      "GET /user/admin/user-import-batches",
+      "DELETE /user/admin/users",
     ].sort());
   });
 
-  it("no longer serves the routes AR-11 found without a caller", () => {
+  it("no longer serves the routes AR-11 found without a caller or the retired Excel routes", () => {
     for (const removed of [
       "GET /user/get-name", "GET /user/get-role", "GET /class/lecturer/check-finalize",
       "GET /reviewed-project/all", "GET /outstanding-project/all", "GET /status/all",
       "GET /technology/data", "POST /major/insert", "GET /group/lecturer/class-list",
       "GET /group/lecturer/class-group", "GET /deadline/check",
       "POST /user/admin/upload-user-excel",
+      "POST /user/admin/upload-student-excel",
+      "POST /user/admin/upload-transaction-excel",
+      "PATCH /user/admin/remove-user-excel",
+      "PATCH /user/admin/remove-student-excel",
+      "PATCH /user/admin/remove-transaction-excel",
     ]) {
       assert.ok(!routeTable.includes(removed), `${removed} is still routed`);
     }
@@ -127,7 +134,7 @@ describe("API route table", () => {
     for (const entry of routeTable) {
       if (publicRoutes.has(entry)) continue;
       const [method, path] = entry.split(" ", 2);
-      const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch"](`/api${path}`);
+      const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch" | "delete"](`/api${path}`);
       const response = method === "GET" ? await call : await call.send({});
       assert.equal(response.status, 401, `${entry} accepted an unauthenticated request`);
     }

@@ -1,37 +1,121 @@
-import {
-  getAllMajor,
-  updateUserRole,
-} from "@/app/(pages)/(admin)/manage-users/actions";
-import React, { useEffect, useState } from "react";
+import ScopedRemovalDialog, {
+  type RemovalBackupResult,
+  type RemovalDeleteResult,
+  type RemovalPreviewResult,
+  type RemovalScope,
+} from "@/app/components/csv-import/ScopedRemovalDialog";
+import { deleteImportedUsers } from "@/app/(pages)/(admin)/manage-users/actions";
 
 interface PopUpConfirmationProps {
   setOpenPopUpConfirmation: (value: boolean) => void;
-  handleDeleteAllLecturer: any;
+  onDeleted: (deletedCount: number) => void;
+  availableBatches: string[];
+  defaultBatchId?: string;
+  onDownloadBackup?: (
+    scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => void;
+  restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
 
-function PopUpConfirmation(props: PopUpConfirmationProps) {
+function PopUpConfirmation({
+  setOpenPopUpConfirmation,
+  onDeleted,
+  availableBatches,
+  defaultBatchId,
+  onDownloadBackup,
+  restoreFocusRef,
+}: PopUpConfirmationProps) {
+  const handlePreviewCount = async (
+    scope: RemovalScope,
+  ): Promise<RemovalPreviewResult> => {
+    if (!scope.import_batch_id) {
+      return { success: false, message: "Enter an import batch ID first." };
+    }
+    const result = await deleteImportedUsers({
+      import_batch_id: scope.import_batch_id,
+      confirm: false,
+    });
+    if (result.success) {
+      return {
+        success: true,
+        matchingCount: result.data.matchingCount ?? 0,
+        snapshotToken:
+          typeof result.data.snapshotToken === "string"
+            ? result.data.snapshotToken
+            : undefined,
+        roleCounts: result.data.roleCounts,
+        excludedPrivilegedCounts: result.data.excludedPrivilegedCounts,
+      };
+    }
+    return { success: false, message: result.message };
+  };
+
+  const handleDownloadBackup = onDownloadBackup
+    ? async (scope: RemovalScope): Promise<RemovalBackupResult> => {
+        if (!scope.import_batch_id) {
+          return { success: false, message: "Enter an import batch ID first." };
+        }
+        const result = await deleteImportedUsers({
+          import_batch_id: scope.import_batch_id,
+          confirm: false,
+          includeRows: true,
+        });
+        if (!result.success) {
+          return { success: false, message: result.message };
+        }
+        const rows = Array.isArray(result.data.rows) ? result.data.rows : [];
+        if (rows.length > 0) {
+          onDownloadBackup(scope, rows);
+        }
+        return {
+          success: true,
+          matchingCount: result.data.matchingCount ?? rows.length,
+          snapshotToken:
+            typeof result.data.snapshotToken === "string"
+              ? result.data.snapshotToken
+              : undefined,
+          roleCounts: result.data.roleCounts,
+          excludedPrivilegedCounts: result.data.excludedPrivilegedCounts,
+        };
+      }
+    : undefined;
+
+  const handleConfirmDelete = async (
+    scope: RemovalScope,
+    expectedCount: number,
+    expectedSnapshotToken?: string,
+  ): Promise<RemovalDeleteResult> => {
+    if (!scope.import_batch_id) {
+      return { success: false, message: "Enter an import batch ID first." };
+    }
+    const result = await deleteImportedUsers({
+      import_batch_id: scope.import_batch_id,
+      confirm: true,
+      expectedCount,
+      expectedSnapshotToken,
+    });
+    if (result.success) {
+      return { success: true, deletedCount: result.data.deletedCount ?? 0 };
+    }
+    return { success: false, message: result.message };
+  };
+
   return (
-    <div
-      className="fixed bg-black/50 w-full h-screen top-0 left-0 z-50 flex justify-center items-center py-10 px-20"
-      onClick={() => props.setOpenPopUpConfirmation(false)}
-    >
-      <div
-        className="bg-white w-full max-h-full h-fit overflow-y-auto rounded-md p-10 flex flex-col max-w-[30rem] gap-2"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <label className="block text-2xl font-medium " htmlFor="name">
-          Are you sure you want to{" "}
-          <span className="text-primary-orange">delete all</span> the lecturers
-          ?
-        </label>
-        <button
-          onClick={props.handleDeleteAllLecturer}
-          className="mt-4 bg-red-500 text-white py-2 px-4 rounded hover:bg-red-600"
-        >
-          Delete
-        </button>
-      </div>
-    </div>
+    <ScopedRemovalDialog
+      title="Remove imported accounts by batch"
+      description="Remove only non-privileged Lecturer or Student accounts created in a specific CSV import batch. Manually created accounts and privileged roles (Admin, SCC, HoP) are unaffected. Check the matching count before confirming."
+      allowSemester={false}
+      availableBatches={availableBatches}
+      defaultBatchId={defaultBatchId}
+      onPreviewCount={handlePreviewCount}
+      onConfirmDelete={handleConfirmDelete}
+      onDownloadBackup={handleDownloadBackup}
+      onClose={() => setOpenPopUpConfirmation(false)}
+      onDeleted={onDeleted}
+      restoreFocusRef={restoreFocusRef}
+    />
   );
 }
+
 export default PopUpConfirmation;

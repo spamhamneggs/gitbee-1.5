@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { prisma } from "../../prisma/client.js";
 import { hashPassword } from "../auth/password.js";
@@ -20,6 +21,7 @@ export interface CsvImportReport {
   createdCount: number;
   skippedCount: number;
   failedCount: number;
+  importBatchId: string | null;
   errors: CsvImportError[];
 }
 
@@ -34,6 +36,7 @@ export interface NewCsvUser {
   lecturer_code: string | null;
   major_code?: string | null;
   major_codes?: string | null;
+  import_batch_id?: string | null;
 }
 
 export type CsvUserIdentity = Pick<
@@ -49,6 +52,9 @@ export interface CsvUserStore {
   // values collide on a unique index exactly when their keys are equal.
   collationKeys(values: string[]): Promise<Map<string, string>>;
   createMany(users: NewCsvUser[]): Promise<number>;
+  findCreatedByBatch?(
+    importBatchId: string
+  ): Promise<Partial<CsvUserIdentity>[]>;
 }
 
 // Collation of the user table's identity columns (set by the 0_init migration).
@@ -118,11 +124,23 @@ export const prismaUserStore: CsvUserStore = {
     });
     return result.count;
   },
+  async findCreatedByBatch(importBatchId) {
+    return prisma.user.findMany({
+      where: { import_batch_id: importBatchId },
+      select: {
+        email: true,
+        binusian_id: true,
+        student_id: true,
+        lecturer_code: true,
+      },
+    });
+  },
 };
 
 function toNewUser(
   row: StudentCsvRow | StaffCsvRow,
-  password: string
+  password: string,
+  importBatchId: string
 ): NewCsvUser {
   if ("nim" in row) {
     return {
@@ -136,6 +154,7 @@ function toNewUser(
       lecturer_code: null,
       major_code: row.major_code,
       major_codes: null,
+      import_batch_id: importBatchId,
     };
   }
   return {
@@ -149,6 +168,7 @@ function toNewUser(
     lecturer_code: row.lecturer_code,
     major_code: null,
     major_codes: row.major_codes,
+    import_batch_id: importBatchId,
   };
 }
 
@@ -189,6 +209,7 @@ export async function importCsvUsers<T extends CsvUploadType>(
     line: row.row_number,
     errors: [validationErrorMessage(row.error)],
   }));
+  const importBatchId = randomUUID();
   let failedCount = validation.failedRows.length;
   let skippedCount = 0;
   let createdCount = 0;
@@ -197,6 +218,7 @@ export async function importCsvUsers<T extends CsvUploadType>(
     createdCount,
     skippedCount,
     failedCount,
+    importBatchId: createdCount > 0 ? importBatchId : null,
     errors: [...errors].sort((left, right) => left.line - right.line),
   });
 
@@ -302,7 +324,7 @@ export async function importCsvUsers<T extends CsvUploadType>(
       if (!hashed) continue;
       candidates.push({
         line: hashed.row.row_number,
-        user: toNewUser(hashed.row.data, hashed.password),
+        user: toNewUser(hashed.row.data, hashed.password, importBatchId),
       });
     }
   }
@@ -311,7 +333,44 @@ export async function importCsvUsers<T extends CsvUploadType>(
 
   try {
     createdCount = await store.createMany(candidates.map(({ user }) => user));
-    skippedCount += candidates.length - createdCount;
+    const raceSkipped = candidates.length - createdCount;
+    if (raceSkipped > 0) {
+      skippedCount += raceSkipped;
+      let droppedCandidates = candidates;
+      if (createdCount > 0) {
+        if (store.findCreatedByBatch) {
+          try {
+            const createdRows = await store.findCreatedByBatch(importBatchId);
+            const createdKeys = new Set(createdRows.flatMap(indexKeys));
+            droppedCandidates = candidates.filter(({ user }) =>
+              indexKeys(user).some((key) => !createdKeys.has(key))
+            );
+          } catch {
+            droppedCandidates = [];
+            errors.push({
+              line: 0,
+              errors: [
+                `${raceSkipped} row${raceSkipped === 1 ? "" : "s"} skipped as duplicate during concurrent import`,
+              ],
+            });
+          }
+        } else {
+          droppedCandidates = [];
+          errors.push({
+            line: 0,
+            errors: [
+              `${raceSkipped} row${raceSkipped === 1 ? "" : "s"} skipped as duplicate during concurrent import`,
+            ],
+          });
+        }
+      }
+      for (const { line } of droppedCandidates) {
+        errors.push({
+          line,
+          errors: ["Skipped as duplicate during concurrent import"],
+        });
+      }
+    }
   } catch (error) {
     const message =
       error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2000"

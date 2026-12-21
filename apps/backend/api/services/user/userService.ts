@@ -3,7 +3,22 @@ import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { isStaffAccount, isStudentAccount, roleIs } from "../../utils/auth/localAccountSql.js";
 import { hashPassword } from "../../utils/auth/password.js";
 import type { staffRoles } from "../../utils/csv/csvParser.js";
+import {
+    computeRemovalSnapshotToken,
+    deleteByIdChunks,
+} from "../../utils/removal/snapshotToken.js";
 import { ServiceError } from "../../utils/response/response.js";
+
+const REMOVABLE_IMPORT_ROLES = ["Lecturer", "Student"] as const;
+const MAX_SUGGESTED_BATCHES = 50;
+
+function countRoles(rows: readonly { role: string }[]): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+        counts[row.role] = (counts[row.role] ?? 0) + 1;
+    }
+    return counts;
+}
 
 const userListSelect = {
     id: true,
@@ -14,6 +29,7 @@ const userListSelect = {
     binusian_id: true,
     student_id: true,
     lecturer_code: true,
+    import_batch_id: true,
     created_at: true,
 } as const;
 
@@ -144,6 +160,7 @@ export default class UserService {
                         name: true,
                         email: true,
                         binusian_id: true,
+                        import_batch_id: true,
                         created_at: true,
                     },
                 });
@@ -172,6 +189,7 @@ export default class UserService {
                         email: true,
                         binusian_id: true,
                         role: true,
+                        import_batch_id: true,
                         created_at: true,
                         hopMajors: { select: { major: { select: { id: true, name: true } } } },
                     },
@@ -281,16 +299,202 @@ export default class UserService {
         return updatedUserRole;
     }
 
-    /** Deletes every Lecturer account that isn't a student's. */
-    static deleteAllLecturers() {
-        return prisma.user.deleteMany({
+    static async listUserImportBatches(excludeUserId?: number): Promise<{
+        importBatchIds: string[];
+    }> {
+        const groups = await prisma.user.groupBy({
+            by: ["import_batch_id"],
             where: {
-                role: "Lecturer",
-                // Keep accounts that authHandler treats as students. user_type is
-                // nullable, so NULL must be matched explicitly: in SQL, NOT
-                // (user_type = 'student') is NULL (and thus excluded) when user_type IS NULL.
-                OR: [{ user_type: null }, { user_type: { not: "student" } }],
+                import_batch_id: { not: null },
+                role: { in: [...REMOVABLE_IMPORT_ROLES] },
+                ...(excludeUserId !== undefined ? { id: { not: excludeUserId } } : {}),
             },
+            _max: { created_at: true, id: true },
+            orderBy: [
+                { _max: { created_at: "desc" } },
+                { _max: { id: "desc" } },
+            ],
+            take: MAX_SUGGESTED_BATCHES,
         });
+        return {
+            importBatchIds: groups
+                .map((group) => group.import_batch_id)
+                .filter((id): id is string => Boolean(id)),
+        };
+    }
+
+    /**
+     * Removes only non-privileged users (`Lecturer`, `Student`) belonging to a
+     * specific CSV `import_batch_id` (never manually created accounts, other
+     * batches, privileged roles such as `Admin`/`SCC`/`HoP`, or the caller's
+     * own account). Every preview and delete uses the exact same SQL role
+     * predicate (`removableWhere` / `privilegedWhere`) so collation matching
+     * never disagrees between steps. Requires server-verified count and
+     * snapshotToken confirmation before deleting, and rolls back if the matched
+     * IDs or actual deleted row count differ from what was previewed.
+     */
+    static async deleteUsersByBatch(params: {
+        import_batch_id: string;
+        confirm?: boolean | undefined;
+        expectedCount?: number | undefined;
+        expectedSnapshotToken?: string | undefined;
+        includeRows?: boolean | undefined;
+        excludeUserId?: number | undefined;
+    }) {
+        const batchWhere = {
+            import_batch_id: params.import_batch_id,
+            ...(params.excludeUserId !== undefined
+                ? { id: { not: params.excludeUserId } }
+                : {}),
+        };
+        const removableWhere = {
+            ...batchWhere,
+            role: { in: [...REMOVABLE_IMPORT_ROLES] },
+        };
+        const privilegedWhere = {
+            ...batchWhere,
+            role: { notIn: [...REMOVABLE_IMPORT_ROLES] },
+        };
+        const scope = { import_batch_id: params.import_batch_id };
+
+        if (!params.confirm) {
+            if (params.includeRows) {
+                const [rows, privilegedRows] = await Promise.all([
+                    prisma.user.findMany({
+                        where: removableWhere,
+                        select: {
+                            id: true,
+                            student_id: true,
+                            lecturer_code: true,
+                            name: true,
+                            email: true,
+                            binusian_id: true,
+                            role: true,
+                            major_code: true,
+                            major_codes: true,
+                            import_batch_id: true,
+                            created_at: true,
+                        },
+                        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+                    }),
+                    prisma.user.findMany({
+                        where: privilegedWhere,
+                        select: { role: true },
+                    }),
+                ]);
+                return {
+                    confirmed: false,
+                    matchingCount: rows.length,
+                    snapshotToken: computeRemovalSnapshotToken(rows.map((row) => row.id)),
+                    roleCounts: countRoles(rows),
+                    excludedPrivilegedCounts: countRoles(privilegedRows),
+                    rows,
+                    scope,
+                };
+            }
+
+            const [removable, privileged] = await Promise.all([
+                prisma.user.findMany({
+                    where: removableWhere,
+                    select: { id: true, role: true },
+                }),
+                prisma.user.findMany({
+                    where: privilegedWhere,
+                    select: { role: true },
+                }),
+            ]);
+            return {
+                confirmed: false,
+                matchingCount: removable.length,
+                snapshotToken: computeRemovalSnapshotToken(removable.map((user) => user.id)),
+                roleCounts: countRoles(removable),
+                excludedPrivilegedCounts: countRoles(privileged),
+                scope,
+            };
+        }
+
+        if (!params.expectedSnapshotToken) {
+            throw new ServiceError(
+                "expectedSnapshotToken is required when confirm is true",
+                400
+            );
+        }
+
+        return prisma.$transaction(async (tx) => {
+            const [removable, privileged] = await Promise.all([
+                tx.user.findMany({
+                    where: removableWhere,
+                    select: { id: true, role: true },
+                }),
+                tx.user.findMany({
+                    where: privilegedWhere,
+                    select: { role: true },
+                }),
+            ]);
+            const roleCounts = countRoles(removable);
+            const excludedPrivilegedCounts = countRoles(privileged);
+
+            if (removable.length !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${removable.length}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+
+            const removableIds = removable.map((user) => user.id);
+            if (computeRemovalSnapshotToken(removableIds) !== params.expectedSnapshotToken) {
+                throw new ServiceError(
+                    "Matching rows changed since preview. Refresh the count and confirm again.",
+                    409
+                );
+            }
+
+            if (removableIds.length === 0) {
+                if (privileged.length > 0) {
+                    throw new ServiceError(
+                        "Privileged accounts (Admin, SCC, HoP) cannot be bulk deleted.",
+                        403
+                    );
+                }
+                return {
+                    confirmed: true,
+                    matchingCount: 0,
+                    deletedCount: 0,
+                    roleCounts,
+                    excludedPrivilegedCounts,
+                    scope,
+                };
+            }
+
+            const deletedCount = await deleteByIdChunks(removableIds, (idChunk) =>
+                tx.user.deleteMany({
+                    where: { ...removableWhere, id: { in: idChunk } },
+                })
+            );
+            // InnoDB DELETE reads latest committed rows rather than the
+            // REPEATABLE READ snapshot; roll back if any previewed row disappeared
+            // or a new matching row was committed concurrently.
+            if (deletedCount !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            const extra = await tx.user.deleteMany({ where: removableWhere });
+            if (extra.count > 0) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deletedCount + extra.count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return {
+                confirmed: true,
+                matchingCount: deletedCount,
+                deletedCount,
+                roleCounts,
+                excludedPrivilegedCounts,
+                scope,
+            };
+        }, pageSnapshot);
     }
 }

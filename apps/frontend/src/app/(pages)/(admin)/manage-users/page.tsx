@@ -1,8 +1,7 @@
 "use client";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useScroll } from "framer-motion";
 import { CiSearch } from "react-icons/ci";
-import { deleteAllUser } from "./actions";
 import {
   Table,
   TableBody,
@@ -17,6 +16,9 @@ import PopUpUsers from "@/app/components/manage-users/PopUpUsers";
 import { getAccounts, type Account, type StaffRole } from "@/lib/accountApi";
 import Loading from "@/app/components/Loading";
 import PopUpConfirmation from "@/app/components/manage-users/PopUpConfirmation";
+import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
+import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
+import { getUserImportBatches } from "./actions";
 
 const Page = () => {
   const staffRoles: StaffRole[] = ["Admin", "HoP", "SCC", "Lecturer"];
@@ -35,9 +37,13 @@ const Page = () => {
   const importCsvRef = useRef<HTMLButtonElement>(null);
   const [openImportCsv, setOpenImportCsv] = useState(false);
   const updateUserRef = useRef<HTMLButtonElement | null>(null);
+  const removeBatchRef = useRef<HTMLButtonElement>(null);
   const [openPopUpUsers, setOpenPopUpUsers] = useState(false);
   const [selectedUserToUpdate, setSelectedUserToUpdate] = useState<Account>();
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
+  const [lastBatchId, setLastBatchId] = useState("");
+  const [serverBatches, setServerBatches] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -83,18 +89,47 @@ const Page = () => {
     setRevision((value) => value + 1);
   };
 
-  const handleDeleteAllLecturer = async () => {
-    setLoading(true);
-    setError("");
-    const result = await deleteAllUser();
-    setLoading(false);
-    setOpenPopUpConfirmation(false);
-    if (!result?.success) {
-      // Surface the denial (e.g. 401) instead of refreshing to an empty list.
-      setError(result?.message ?? "Could not delete lecturers.");
-      return;
+  const openRemoveBatchDialog = async () => {
+    setOpenPopUpConfirmation(true);
+    const result = await getUserImportBatches();
+    if (result.success) {
+      setServerBatches(result.data.importBatchIds ?? []);
     }
-    refreshAccounts();
+  };
+
+  const availableBatches = useMemo(() => {
+    const batches = new Set<string>();
+    if (lastBatchId) batches.add(lastBatchId);
+    for (const batchId of serverBatches) {
+      if (batchId) batches.add(batchId);
+    }
+    for (const user of users) {
+      if (user.import_batch_id) batches.add(user.import_batch_id);
+    }
+    return [...batches];
+  }, [users, lastBatchId, serverBatches]);
+
+  const handleDownloadBatchBackup = (
+    scope: RemovalScope,
+    rows: Record<string, unknown>[],
+  ) => {
+    downloadCsvBackup(
+      `imported-accounts-${scope.import_batch_id ?? "batch"}.csv`,
+      [
+        "id",
+        "student_id",
+        "lecturer_code",
+        "name",
+        "email",
+        "binusian_id",
+        "role",
+        "major_code",
+        "major_codes",
+        "import_batch_id",
+        "created_at",
+      ],
+      rows,
+    );
   };
 
   useEffect(() => {
@@ -196,15 +231,20 @@ const Page = () => {
         </div>
       </div>
 
-      {selectedRole == 3 && (
-        <div className="mx-5 sm:mx-9 text-end mb-2">
-          <span
-            onClick={() => setOpenPopUpConfirmation(true)}
-            className="text-red-500 cursor-pointer"
-          >
-            Delete All Lecturer
-          </span>
-        </div>
+      <div className="mx-5 sm:mx-9 text-end mb-2">
+        <button
+          ref={removeBatchRef}
+          type="button"
+          onClick={() => void openRemoveBatchDialog()}
+          className="text-sm text-red-600 hover:underline cursor-pointer"
+        >
+          Remove Import Batch
+        </button>
+      </div>
+      {notice && (
+        <p role="status" className="mx-5 sm:mx-9 mb-3 text-green-700">
+          {notice}
+        </p>
       )}
       {error && (
         <p role="alert" className="mx-5 sm:mx-9 mb-3 text-red-600">
@@ -308,7 +348,8 @@ const Page = () => {
       {openImportCsv && (
         <ImportCsv
           setOpenImportCsv={setOpenImportCsv}
-          fetchData={(type) => {
+          fetchData={(type, report) => {
+            if (report?.importBatchId) setLastBatchId(report.importBatchId);
             setSelectedRole(type === "student" ? 4 : 5);
             refreshAccounts();
           }}
@@ -327,7 +368,16 @@ const Page = () => {
       {openPopUpConfirmation && (
         <PopUpConfirmation
           setOpenPopUpConfirmation={setOpenPopUpConfirmation}
-          handleDeleteAllLecturer={handleDeleteAllLecturer}
+          onDeleted={(deletedCount) => {
+            setNotice(
+              `Removed ${deletedCount} imported account${deletedCount === 1 ? "" : "s"}.`,
+            );
+            refreshAccounts();
+          }}
+          availableBatches={availableBatches}
+          defaultBatchId={lastBatchId}
+          onDownloadBackup={handleDownloadBatchBackup}
+          restoreFocusRef={removeBatchRef}
         />
       )}
       {loading && <Loading />}

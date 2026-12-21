@@ -38,8 +38,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
 const isFilled = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
-// The fields the callers read. The list spells the id SemesterID (the Excel
-// imports and the semester menu use it with Description); the active semester
+// The fields the callers read. The list spells the id SemesterID (the CSV
+// roster imports and the semester menu use it with Description); the active semester
 // spells it SemesterId (the dashboards use it, and the menu shows Description).
 const isSemesterList = (value: unknown) =>
     Array.isArray(value) && value.length > 0 &&
