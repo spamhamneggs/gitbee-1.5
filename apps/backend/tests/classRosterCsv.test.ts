@@ -49,6 +49,7 @@ app.use(cookieParser());
 app.use("/api/user", userRoutes);
 
 type TxRow = {
+  id?: number;
   semester_id: string;
   lecturer_code: string;
   lecturer_name: string;
@@ -60,6 +61,7 @@ type TxRow = {
 };
 
 type StudentRow = {
+  id?: number;
   semester_id: string;
   student_id: string;
   student_name: string;
@@ -68,6 +70,7 @@ type StudentRow = {
   import_batch_id: string | null;
 };
 
+let nextRowId = 1;
 let classTransactions: TxRow[] = [];
 let studentEnrolments: StudentRow[] = [];
 
@@ -92,6 +95,9 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
     if (expected && typeof expected === "object" && "not" in expected) {
       return actual !== (expected as { not: unknown }).not;
     }
+    if (expected && typeof expected === "object" && "in" in expected) {
+      return ((expected as { in: unknown[] }).in ?? []).includes(actual);
+    }
     return typeof actual === "string" && typeof expected === "string"
       ? collationKey(actual) === collationKey(expected)
       : actual === expected;
@@ -99,6 +105,7 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
 };
 
 beforeEach(() => {
+  nextRowId = 1;
   classTransactions = [];
   studentEnrolments = [];
   mock.method(prismaUserStore, "collationKeys", createFakeUserStore().collationKeys);
@@ -106,7 +113,9 @@ beforeEach(() => {
   stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => fn(prisma));
 
   stub(prisma.classTransaction, "findMany", async (args?: { where?: Record<string, unknown> }) =>
-    classTransactions.filter((row) => matchesWhere(row, args?.where))
+    classTransactions
+      .map((row) => (row.id === undefined ? (row.id = nextRowId++, row) : row))
+      .filter((row) => matchesWhere(row, args?.where))
   );
   stub(prisma.classTransaction, "count", async (args?: { where?: Record<string, unknown> }) =>
     classTransactions.filter((row) => matchesWhere(row, args?.where)).length
@@ -122,7 +131,7 @@ beforeEach(() => {
           collationKey(other.class) === collationKey(row.class)
       );
       if (!exists) {
-        classTransactions.push(row);
+        classTransactions.push({ ...row, id: row.id ?? nextRowId++ });
         count += 1;
       }
     }
@@ -135,7 +144,9 @@ beforeEach(() => {
   });
 
   stub(prisma.studentListTransaction, "findMany", async (args?: { where?: Record<string, unknown> }) =>
-    studentEnrolments.filter((row) => matchesWhere(row, args?.where))
+    studentEnrolments
+      .map((row) => (row.id === undefined ? (row.id = nextRowId++, row) : row))
+      .filter((row) => matchesWhere(row, args?.where))
   );
   stub(prisma.studentListTransaction, "count", async (args?: { where?: Record<string, unknown> }) =>
     studentEnrolments.filter((row) => matchesWhere(row, args?.where)).length
@@ -151,7 +162,7 @@ beforeEach(() => {
           collationKey(other.class) === collationKey(row.class)
       );
       if (!exists) {
-        studentEnrolments.push(row);
+        studentEnrolments.push({ ...row, id: row.id ?? nextRowId++ });
         count += 1;
       }
     }
@@ -300,18 +311,18 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     ]);
     assert.equal(classTransactions.length, 2);
 
-    // Preview count via query string.
+    // Preview count via query string includes snapshotToken.
     const preview = await request(app)
       .delete("/api/user/admin/class-transactions")
       .query({ semester_id: "SEM-2610" })
       .set("Cookie", adminCookie);
     assert.equal(preview.status, 200);
-    assert.deepEqual(preview.body.data, {
-      confirmed: false,
-      matchingCount: 1,
-      scope: { semester_id: "SEM-2610" },
-    });
+    assert.equal(preview.body.data.confirmed, false);
+    assert.equal(preview.body.data.matchingCount, 1);
+    assert.equal(typeof preview.body.data.snapshotToken, "string");
+    assert.deepEqual(preview.body.data.scope, { semester_id: "SEM-2610" });
     assert.equal(classTransactions.length, 2);
+    const snapshotToken = preview.body.data.snapshotToken as string;
 
     // Preview with includeRows returns full server-scoped rows for backup export.
     const previewWithRows = await request(app)
@@ -320,6 +331,7 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
       .send({ semester_id: "SEM-2610", confirm: false, includeRows: true });
     assert.equal(previewWithRows.status, 200);
     assert.equal(previewWithRows.body.data.matchingCount, 1);
+    assert.equal(previewWithRows.body.data.snapshotToken, snapshotToken);
     assert.equal(previewWithRows.body.data.rows.length, 1);
     assert.equal(previewWithRows.body.data.rows[0].lecturer_code, "D1");
 
@@ -341,11 +353,29 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     assert.equal(mismatch.status, 409);
     assert.equal(classTransactions.length, 2);
 
+    // Stale snapshotToken (ABA swap) returns 409 and deletes nothing.
+    const staleSnapshot = await request(app)
+      .delete("/api/user/admin/class-transactions")
+      .set("Cookie", adminCookie)
+      .send({
+        semester_id: "SEM-2610",
+        confirm: true,
+        expectedCount: 1,
+        expectedSnapshotToken: "0000000000000000000000000000000000000000000000000000000000000000",
+      });
+    assert.equal(staleSnapshot.status, 409);
+    assert.equal(classTransactions.length, 2);
+
     // Confirmed delete removes only SEM-2610, leaving SEM-2620 intact.
     const deleted = await request(app)
       .delete("/api/user/admin/class-transactions")
       .set("Cookie", adminCookie)
-      .send({ semester_id: "SEM-2610", confirm: true, expectedCount: 1 });
+      .send({
+        semester_id: "SEM-2610",
+        confirm: true,
+        expectedCount: 1,
+        expectedSnapshotToken: snapshotToken,
+      });
     assert.equal(deleted.status, 200);
     assert.deepEqual(deleted.body.data, {
       confirmed: true,
@@ -392,7 +422,7 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     ]);
   });
 
-  it("aborts with 409 inside the transaction if deleteMany deletes more rows than expectedCount", async () => {
+  it("aborts with 409 inside the transaction if deleteMany sees an extra row committed after the snapshot read", async () => {
     let rolledBack = false;
     stub(prisma, "$transaction", async (fn: (tx: typeof prisma) => unknown) => {
       try {
@@ -402,9 +432,13 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
         throw error;
       }
     });
-    stub(prisma.classTransaction, "count", async () => 2);
-    // Simulate InnoDB DELETE seeing a 3rd row committed after the snapshot COUNT.
-    stub(prisma.classTransaction, "deleteMany", async () => ({ count: 3 }));
+    stub(prisma.classTransaction, "findMany", async () => [{ id: 1 }, { id: 2 }]);
+    let callCount = 0;
+    stub(prisma.classTransaction, "deleteMany", async () => {
+      callCount += 1;
+      // First deleteMany removes the 2 previewed IDs; second deleteMany finds 1 extra phantom row.
+      return callCount === 1 ? { count: 2 } : { count: 1 };
+    });
 
     const response = await request(app)
       .delete("/api/user/admin/class-transactions")
@@ -414,6 +448,67 @@ describe("Class transactions CSV import and scoped removal (AR-09, AR-10, GB-17)
     assert.equal(response.status, 409);
     assert.equal(rolledBack, true);
     assert.match(response.body.errors, /Expected 2 matching rows, but found 3/);
+  });
+
+  it("keeps cached semester matches and reports unverified term codes per line when a fresh Bluejack refresh fails", async () => {
+    mock.method(SemesterService, "getAllSemesterData", async (opts?: { fresh?: boolean }) => {
+      if (opts?.fresh) {
+        return { usable: false, fromCache: false, data: null, errors: { message: "Bluejack down" } };
+      }
+      return {
+        usable: true,
+        fromCache: true,
+        data: [{ SemesterID: "SEM-2610", Description: "Odd Semester 2026/2027" }],
+      };
+    });
+
+    const csv = [
+      txHeader,
+      "2610,D0001,Ada,COMP6100,SE,LA01,KMG", // cached -> should still import!
+      "2720,D0002,Bob,COMP6101,AI,LA02,KMG", // valid BINUS term code, uncached + refresh failed -> reported per line!
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-transaction-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "tx.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.createdCount, 1);
+    assert.equal(response.body.data.failedCount, 1);
+    assert.ok(response.body.data.importBatchId);
+    assert.deepEqual(response.body.data.errors, [
+      { line: 3, errors: ['term_code: could not verify semester "2720" (Bluejack unavailable)'] },
+    ]);
+  });
+
+  it("returns 200 with importBatchId and a summary error if post-race read-back findMany fails", async () => {
+    stub(prisma.classTransaction, "createMany", async () => ({ count: 1 }));
+    let findCalls = 0;
+    stub(prisma.classTransaction, "findMany", async () => {
+      findCalls += 1;
+      if (findCalls === 1) return []; // pre-insert existing check
+      throw new Error("transient read failure"); // post-insert race read-back fails
+    });
+
+    const csv = [
+      txHeader,
+      "2610,D0001,Ada,COMP6100,SE,LA01,KMG",
+      "2610,D0002,Bob,COMP6101,AI,LA02,KMG",
+    ].join("\n");
+
+    const response = await request(app)
+      .post("/api/user/admin/upload-transaction-csv")
+      .set("Cookie", adminCookie)
+      .attach("file", Buffer.from(csv), { filename: "tx.csv", contentType: "text/csv" });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.createdCount, 1);
+    assert.equal(response.body.data.skippedCount, 1);
+    assert.ok(response.body.data.importBatchId);
+    assert.deepEqual(response.body.data.errors, [
+      { line: 0, errors: ["1 row skipped as duplicate during concurrent import"] },
+    ]);
   });
 });
 

@@ -58,6 +58,7 @@ export const deleteStudentEnrolments = (
     confirm?: boolean;
     includeRows?: boolean;
     expectedCount?: number;
+    expectedSnapshotToken?: string | undefined;
   }
 ) =>
   apiFetch("user/admin/student-enrolments", {

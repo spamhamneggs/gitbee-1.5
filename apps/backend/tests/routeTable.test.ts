@@ -96,6 +96,7 @@ describe("API route table", () => {
       "POST /user/admin/upload-student-csv",
       "POST /user/admin/upload-student-roster-csv",
       "POST /user/admin/upload-transaction-csv",
+      "GET /user/admin/user-import-batches",
       "DELETE /user/admin/users",
     ].sort());
   });

@@ -39,6 +39,10 @@ function PopUpConfirmation({
       return {
         success: true,
         matchingCount: result.data.matchingCount ?? 0,
+        snapshotToken:
+          typeof result.data.snapshotToken === "string"
+            ? result.data.snapshotToken
+            : undefined,
       };
     }
     return { success: false, message: result.message };
@@ -61,6 +65,10 @@ function PopUpConfirmation({
         return {
           success: true,
           matchingCount: result.data.matchingCount ?? rows.length,
+          snapshotToken:
+            typeof result.data.snapshotToken === "string"
+              ? result.data.snapshotToken
+              : undefined,
         };
       }
     : undefined;
@@ -68,11 +76,13 @@ function PopUpConfirmation({
   const handleConfirmDelete = async (
     scope: RemovalScope,
     expectedCount: number,
+    expectedSnapshotToken?: string,
   ): Promise<RemovalDeleteResult> => {
     const result = await deleteClassTransactions({
       ...scope,
       confirm: true,
       expectedCount,
+      expectedSnapshotToken,
     });
     if (result.success) {
       return { success: true, deletedCount: result.data.deletedCount ?? 0 };

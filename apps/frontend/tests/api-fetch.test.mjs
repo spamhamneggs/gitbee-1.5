@@ -204,6 +204,7 @@ test("every action file returns a failure object instead of undefined on network
     () => manageUsers.getAllMajor(),
     () => manageUsers.updateUserRole("1", "Admin"),
     () => manageUsers.uploadUsersCsv(sampleFile, "staff"),
+    () => manageUsers.getUserImportBatches(),
     () => manageUsers.deleteImportedUsers({ import_batch_id: "batch-1", confirm: false }),
     () => dashboardHop.getAllCategory(),
     () => dashboardHop.getAllMajor(),

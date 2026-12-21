@@ -74,6 +74,8 @@ test("the page reads student accounts through the paged account route", async (t
   assert.match(csvExport, /\\uFEFF/, "prepends UTF-8 BOM for Excel compatibility");
   assert.match(scopedRemoval, /if \(!open && !busy\) onClose\(\)/, "blocks closing the dialog while busy");
   assert.match(scopedRemoval, /onEscapeKeyDown/, "prevents Escape from dismissing a running DELETE");
+  assert.match(scopedRemoval, /if \(batchAutoPrefilled && nextSemester\.trim\(\)\)/, "clears untouched pre-filled batch ID when admin enters a semester");
+  assert.match(scopedRemoval, /Active filter:/, "shows the active scope filter explicitly in the preview");
   assert.match(
     scopedRemoval,
     /allowSemester\s*\?[\s\S]*?semester IDs[\s\S]*?:\s*"[^"]*omits passwords/,

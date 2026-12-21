@@ -65,6 +65,7 @@ const batchRemovalSchema = z
         confirm: booleanFlagField,
         includeRows: booleanFlagField,
         expectedCount: expectedCountField,
+        expectedSnapshotToken: optionalTrimmed(128),
     })
     .refine(
         (data) => !data.confirm || data.expectedCount !== undefined,
@@ -78,6 +79,7 @@ const rosterRemovalSchema = z
         confirm: booleanFlagField,
         includeRows: booleanFlagField,
         expectedCount: expectedCountField,
+        expectedSnapshotToken: optionalTrimmed(128),
     })
     .refine(
         (data) => Boolean(data.semester_id || data.import_batch_id),
@@ -238,6 +240,16 @@ export default class UserHandler {
         }
     }
 
+    static async listUserImportBatches(_req: Request, res: Response) {
+        try {
+            const authUserId = res.locals.currentUserId ?? res.locals.authPayload?.user_id;
+            const excludeUserId = typeof authUserId === "number" ? authUserId : undefined;
+            sendSuccessResponse(res, await UserService.listUserImportBatches(excludeUserId));
+        } catch (error) {
+            sendServiceError(res, error, "Fetch Failed");
+        }
+    }
+
     static async deleteImportedUsers(req: Request, res: Response) {
         try {
             const validationResult = validateSchema(batchRemovalSchema, removalInput(req));
@@ -288,7 +300,14 @@ export default class UserHandler {
             if (validationResult.error) {
                 return sendErrorResponse(res, validationResult.details, 400);
             }
-            const { semester_id, import_batch_id, confirm, includeRows, expectedCount } = validationResult.data;
+            const {
+                semester_id,
+                import_batch_id,
+                confirm,
+                includeRows,
+                expectedCount,
+                expectedSnapshotToken,
+            } = validationResult.data;
             sendSuccessResponse(
                 res,
                 await ClassRosterService.deleteClassTransactions({
@@ -296,6 +315,7 @@ export default class UserHandler {
                     confirm,
                     includeRows,
                     expectedCount,
+                    expectedSnapshotToken,
                 })
             );
         } catch (error) {
@@ -341,7 +361,14 @@ export default class UserHandler {
             if (validationResult.error) {
                 return sendErrorResponse(res, validationResult.details, 400);
             }
-            const { semester_id, import_batch_id, confirm, includeRows, expectedCount } = validationResult.data;
+            const {
+                semester_id,
+                import_batch_id,
+                confirm,
+                includeRows,
+                expectedCount,
+                expectedSnapshotToken,
+            } = validationResult.data;
             sendSuccessResponse(
                 res,
                 await ClassRosterService.deleteStudentEnrolments({
@@ -349,6 +376,7 @@ export default class UserHandler {
                     confirm,
                     includeRows,
                     expectedCount,
+                    expectedSnapshotToken,
                 })
             );
         } catch (error) {

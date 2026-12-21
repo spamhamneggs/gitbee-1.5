@@ -288,7 +288,8 @@ function CsvImporter({
                     key={`${rowError.line}:${rowError.errors.join("|")}`}
                     className="text-red-600"
                   >
-                    Line {rowError.line}: {rowError.errors.join("; ")}
+                    {rowError.line > 0 ? `Line ${rowError.line}: ` : "Summary: "}
+                    {rowError.errors.join("; ")}
                   </li>
                 ))}
               </ul>

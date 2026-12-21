@@ -158,7 +158,7 @@ describe("semester lookups", () => {
             assert.deepEqual(all.body.data, semesters);
             assert.deepEqual(current.body.data, activeSemester);
         }
-        // The Excel imports read the semester list through the same cache.
+        // The CSV roster imports read the semester list through the same cache.
         assert.deepEqual((await SemesterService.getAllSemesterData()).data, semesters);
 
         assert.deepEqual(hits, { [LIST]: 1, [ACTIVE]: 1 });

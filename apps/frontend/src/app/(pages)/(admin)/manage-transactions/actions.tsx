@@ -46,6 +46,7 @@ export const deleteClassTransactions = (
     confirm?: boolean;
     includeRows?: boolean;
     expectedCount?: number;
+    expectedSnapshotToken?: string | undefined;
   }
 ) =>
   apiFetch("user/admin/class-transactions", {

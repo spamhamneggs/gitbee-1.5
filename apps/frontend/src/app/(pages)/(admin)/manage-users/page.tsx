@@ -18,6 +18,7 @@ import Loading from "@/app/components/Loading";
 import PopUpConfirmation from "@/app/components/manage-users/PopUpConfirmation";
 import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
 import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
+import { getUserImportBatches } from "./actions";
 
 const Page = () => {
   const staffRoles: StaffRole[] = ["Admin", "HoP", "SCC", "Lecturer"];
@@ -41,6 +42,7 @@ const Page = () => {
   const [selectedUserToUpdate, setSelectedUserToUpdate] = useState<Account>();
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
   const [lastBatchId, setLastBatchId] = useState("");
+  const [serverBatches, setServerBatches] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -87,14 +89,25 @@ const Page = () => {
     setRevision((value) => value + 1);
   };
 
+  const openRemoveBatchDialog = async () => {
+    setOpenPopUpConfirmation(true);
+    const result = await getUserImportBatches();
+    if (result.success) {
+      setServerBatches(result.data.importBatchIds ?? []);
+    }
+  };
+
   const availableBatches = useMemo(() => {
     const batches = new Set<string>();
     if (lastBatchId) batches.add(lastBatchId);
+    for (const batchId of serverBatches) {
+      if (batchId) batches.add(batchId);
+    }
     for (const user of users) {
       if (user.import_batch_id) batches.add(user.import_batch_id);
     }
     return [...batches];
-  }, [users, lastBatchId]);
+  }, [users, lastBatchId, serverBatches]);
 
   const handleDownloadBatchBackup = (
     scope: RemovalScope,
@@ -222,7 +235,7 @@ const Page = () => {
         <button
           ref={removeBatchRef}
           type="button"
-          onClick={() => setOpenPopUpConfirmation(true)}
+          onClick={() => void openRemoveBatchDialog()}
           className="text-sm text-red-600 hover:underline cursor-pointer"
         >
           Remove Import Batch

@@ -30,6 +30,7 @@ userRoutes.post("/admin/upload-staff-csv", uploadOrigin, AuthMiddleware(), RoleM
 // Read back the accounts the CSV imports create (paged; ?search=&page=&pageSize=)
 userRoutes.get("/admin/get-student-accounts", ...adminAuth, UserHandler.listStudentAccounts);
 userRoutes.get("/admin/get-staff-accounts", ...adminAuth, UserHandler.listStaffAccounts);
+userRoutes.get("/admin/user-import-batches", ...adminAuth, UserHandler.listUserImportBatches);
 userRoutes.delete("/admin/users", ...adminAuth, UserHandler.deleteImportedUsers);
 
 // Class transactions (which lecturer teaches which class)

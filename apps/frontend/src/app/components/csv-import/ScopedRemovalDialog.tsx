@@ -13,11 +13,23 @@ export interface RemovalScope {
 }
 
 export type RemovalPreviewResult =
-  | { success: true; matchingCount: number }
+  | {
+      success: true;
+      matchingCount: number;
+      snapshotToken?: string | undefined;
+      roleCounts?: Record<string, number> | undefined;
+      excludedPrivilegedCounts?: Record<string, number> | undefined;
+    }
   | { success: false; message: string };
 
 export type RemovalBackupResult =
-  | { success: true; matchingCount?: number | undefined }
+  | {
+      success: true;
+      matchingCount?: number | undefined;
+      snapshotToken?: string | undefined;
+      roleCounts?: Record<string, number> | undefined;
+      excludedPrivilegedCounts?: Record<string, number> | undefined;
+    }
   | { success: false; message: string };
 
 export type RemovalDeleteResult =
@@ -36,6 +48,7 @@ interface ScopedRemovalDialogProps {
   onConfirmDelete: (
     scope: RemovalScope,
     expectedCount: number,
+    expectedSnapshotToken?: string,
   ) => Promise<RemovalDeleteResult>;
   onDownloadBackup?:
     | ((scope: RemovalScope) => Promise<RemovalBackupResult>)
@@ -44,6 +57,14 @@ interface ScopedRemovalDialogProps {
   onDeleted: (deletedCount: number) => void;
   restoreFocusRef?: { current: HTMLElement | null } | undefined;
 }
+
+const formatRoleCounts = (counts?: Record<string, number>): string => {
+  if (!counts) return "";
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([role, count]) => `${role}: ${count}`)
+    .join(", ");
+};
 
 function ScopedRemovalDialog({
   title,
@@ -62,7 +83,19 @@ function ScopedRemovalDialog({
 }: ScopedRemovalDialogProps) {
   const [semesterId, setSemesterId] = useState("");
   const [importBatchId, setImportBatchId] = useState(defaultBatchId);
+  const [batchAutoPrefilled, setBatchAutoPrefilled] = useState(
+    Boolean(defaultBatchId),
+  );
   const [matchingCount, setMatchingCount] = useState<number | null>(null);
+  const [snapshotToken, setSnapshotToken] = useState<string | undefined>(
+    undefined,
+  );
+  const [roleCounts, setRoleCounts] = useState<
+    Record<string, number> | undefined
+  >(undefined);
+  const [excludedPrivilegedCounts, setExcludedPrivilegedCounts] = useState<
+    Record<string, number> | undefined
+  >(undefined);
   const [busyAction, setBusyAction] = useState<
     null | "checking" | "downloading" | "deleting"
   >(null);
@@ -89,6 +122,14 @@ function ScopedRemovalDialog({
     (allowSemester && semesterId.trim()) || importBatchId.trim(),
   );
 
+  const resetPreview = () => {
+    setMatchingCount(null);
+    setSnapshotToken(undefined);
+    setRoleCounts(undefined);
+    setExcludedPrivilegedCounts(undefined);
+    setError(null);
+  };
+
   const handleCheckCount = async () => {
     if (!hasScope) {
       setError(
@@ -99,12 +140,14 @@ function ScopedRemovalDialog({
       return;
     }
     setBusyAction("checking");
-    setError(null);
-    setMatchingCount(null);
+    resetPreview();
     const result = await onPreviewCount(buildScope());
     setBusyAction(null);
     if (result.success) {
       setMatchingCount(result.matchingCount);
+      setSnapshotToken(result.snapshotToken);
+      setRoleCounts(result.roleCounts);
+      setExcludedPrivilegedCounts(result.excludedPrivilegedCounts);
     } else {
       setError(result.message);
     }
@@ -122,6 +165,15 @@ function ScopedRemovalDialog({
       if (typeof result.matchingCount === "number") {
         setMatchingCount(result.matchingCount);
       }
+      if (result.snapshotToken !== undefined) {
+        setSnapshotToken(result.snapshotToken);
+      }
+      if (result.roleCounts !== undefined) {
+        setRoleCounts(result.roleCounts);
+      }
+      if (result.excludedPrivilegedCounts !== undefined) {
+        setExcludedPrivilegedCounts(result.excludedPrivilegedCounts);
+      }
     } else {
       setError(result.message);
     }
@@ -131,18 +183,35 @@ function ScopedRemovalDialog({
     if (matchingCount === null || matchingCount <= 0) return;
     setBusyAction("deleting");
     setError(null);
-    const result = await onConfirmDelete(buildScope(), matchingCount);
+    const result = await onConfirmDelete(
+      buildScope(),
+      matchingCount,
+      snapshotToken,
+    );
     setBusyAction(null);
     if (result.success) {
       onDeleted(result.deletedCount);
       onClose();
     } else {
-      // If the count changed (e.g. 409) or the request failed, require a fresh
-      // count check before trying again.
+      // If the count or matched row set changed (e.g. 409) or the request failed,
+      // require a fresh count check before trying again.
       setMatchingCount(null);
+      setSnapshotToken(undefined);
+      setRoleCounts(undefined);
+      setExcludedPrivilegedCounts(undefined);
       setError(result.message);
     }
   };
+
+  const activeScopeParts: string[] = [];
+  if (allowSemester && semesterId.trim()) {
+    activeScopeParts.push(`Semester "${semesterId.trim()}"`);
+  }
+  if (importBatchId.trim()) {
+    activeScopeParts.push(`Import batch "${importBatchId.trim()}"`);
+  }
+  const roleSummary = formatRoleCounts(roleCounts);
+  const excludedPrivilegedSummary = formatRoleCounts(excludedPrivilegedCounts);
 
   return (
     <Dialog
@@ -188,9 +257,13 @@ function ScopedRemovalDialog({
                 disabled={busy}
                 placeholder="e.g. semester ID from loaded rows"
                 onChange={(event) => {
-                  setSemesterId(event.target.value);
-                  setMatchingCount(null);
-                  setError(null);
+                  const nextSemester = event.target.value;
+                  setSemesterId(nextSemester);
+                  if (batchAutoPrefilled && nextSemester.trim()) {
+                    setImportBatchId("");
+                    setBatchAutoPrefilled(false);
+                  }
+                  resetPreview();
                 }}
                 className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
               />
@@ -220,8 +293,8 @@ function ScopedRemovalDialog({
               placeholder="UUID recorded when the CSV was imported"
               onChange={(event) => {
                 setImportBatchId(event.target.value);
-                setMatchingCount(null);
-                setError(null);
+                setBatchAutoPrefilled(false);
+                resetPreview();
               }}
               className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
             />
@@ -240,11 +313,27 @@ function ScopedRemovalDialog({
             role="status"
             className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-col gap-2"
           >
+            {activeScopeParts.length > 0 && (
+              <p className="text-xs text-amber-800">
+                Active filter: {activeScopeParts.join(" + ")}
+              </p>
+            )}
             <p>
               {matchingCount === 0
-                ? "No rows match this scope."
+                ? "No removable rows match this scope."
                 : `Found ${matchingCount} matching row${matchingCount === 1 ? "" : "s"} to remove.`}
             </p>
+            {roleSummary && (
+              <p className="text-xs text-amber-900">
+                Role breakdown: {roleSummary}.
+              </p>
+            )}
+            {excludedPrivilegedSummary && (
+              <p className="text-xs text-amber-900">
+                Protected privileged accounts excluded from bulk removal:{" "}
+                {excludedPrivilegedSummary}.
+              </p>
+            )}
             {matchingCount > 0 && onDownloadBackup && (
               <>
                 <button

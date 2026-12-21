@@ -209,8 +209,8 @@ test("portal messages are announced to assistive tech", () => {
   assert.match(shared, /role="alert"/, "the validation error is exposed as an alert");
 });
 
-test("user removal is scoped to an import batch with DELETE + count confirmation (AR-10)", async (t) => {
-  const { deleteImportedUsers } = await loadActionModule(
+test("user removal is scoped to an import batch with DELETE + count/snapshot confirmation and role protection (AR-10)", async (t) => {
+  const { deleteImportedUsers, getUserImportBatches } = await loadActionModule(
     "../src/app/(pages)/(admin)/manage-users/actions.tsx"
   );
   const previous = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -241,6 +241,16 @@ test("user removal is scoped to an import batch with DELETE + count confirmation
   assert.equal(requests[0].init.method, "DELETE");
   assert.equal(requests[0].init.credentials, "include");
 
+  response = Response.json({
+    status: true,
+    message: "success",
+    data: { importBatchIds: ["batch-1", "batch-2"] },
+    errors: null,
+  });
+  const batchesRes = await getUserImportBatches();
+  assert.equal(batchesRes.success, true);
+  assert.equal(requests[1].url, "http://localhost:5001/api/user/admin/user-import-batches");
+
   response = new TypeError("fetch failed");
   assert.deepEqual(await deleteImportedUsers({ import_batch_id: "batch-1" }), {
     success: false,
@@ -251,6 +261,7 @@ test("user removal is scoped to an import batch with DELETE + count confirmation
   const deleteAction = actions.slice(actions.indexOf("export const deleteImportedUsers"));
   assert.doesNotMatch(actions, /remove-user-excel/, "legacy bulk delete endpoint is gone");
   assert.doesNotMatch(page, /Delete All Lecturer/, "the unscoped Delete All Lecturer button is gone");
+  assert.match(page, /getUserImportBatches/, "Manage Users loads batch suggestions from the server");
   assert.match(deleteAction, /apiFetch\(/, "uses shared apiFetch");
   assert.match(deleteAction, /user\/admin\/users/, "uses the scoped DELETE /user/admin/users route");
   assert.match(deleteAction, /method:\s*"DELETE"/, "uses HTTP DELETE");
@@ -266,6 +277,29 @@ test("user removal is scoped to an import batch with DELETE + count confirmation
   assert.doesNotMatch(previewFn, /includeRows/, "count preview does not transfer backup rows");
   assert.match(backupFn, /includeRows:\s*true/, "backup download fetches full server-scoped rows lazily");
   assert.match(confirmDialog, /expectedCount/, "the confirmation dialog sends expectedCount");
+  assert.match(confirmDialog, /expectedSnapshotToken/, "forwards snapshotToken to catch ABA swaps");
+  assert.match(confirmDialog, /roleCounts/, "surfaces per-role breakdown in preview");
+  assert.match(confirmDialog, /excludedPrivilegedCounts/, "surfaces excluded privileged accounts");
   assert.match(scopedRemoval, /onDeleted\(result\.deletedCount\)/, "only refreshes after confirmed deletion");
   assert.match(scopedRemoval, /setError\(result\.message\)/, "surfaces deletion errors in the dialog");
+  assert.match(shared, /rowError\.line > 0 \? `Line \$\{rowError\.line\}: ` : "Summary: "/, "does not render line 0 as Line 0:");
+});
+
+test("CSV backup export neutralizes spreadsheet formula injection", async () => {
+  const csvExportSource = await read("../src/app/components/csv-import/csvExport.ts");
+  const { outputText: exportJs } = ts.transpileModule(csvExportSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  });
+  const { escapeCsvCell } = await import(
+    "data:text/javascript;base64," + Buffer.from(exportJs).toString("base64")
+  );
+
+  assert.equal(escapeCsvCell('=HYPERLINK("https://evil.example","click")'), `"'=HYPERLINK(""https://evil.example"",""click"")"`);
+  assert.equal(escapeCsvCell("+1+1"), "'+1+1");
+  assert.equal(escapeCsvCell("-2+3"), "'-2+3");
+  assert.equal(escapeCsvCell("@SUM(A1:A2)"), "'@SUM(A1:A2)");
+  assert.equal(escapeCsvCell("\t=1"), "'\t=1");
+  assert.equal(escapeCsvCell("\r=1"), `"\'\r=1"`);
+  assert.equal(escapeCsvCell("José"), "José");
+  assert.equal(escapeCsvCell("Ada, Lovelace"), '"Ada, Lovelace"');
 });

@@ -109,8 +109,8 @@ export default class StudentService {
                 continue;
             }
             // Save the ID as it was requested (trimmed), not the roster's spelling.
-            // The roster can carry stray whitespace from the Excel import, and
-            // project submission compares the saved ID with the signed-in
+            // Existing roster rows can carry stray whitespace from earlier imports,
+            // and project submission compares the saved ID with the signed-in
             // student's NIM exactly; the requested ID is that NIM.
             members.push(toStudentIdentity(studentId, userById.get(idKey(studentId)), rosterRow.student_name));
         }

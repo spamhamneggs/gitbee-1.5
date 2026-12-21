@@ -9,6 +9,7 @@ import {
     type CsvImportReport,
 } from "../../utils/csv/csvUserImport.js";
 import { getErrorMessage, ServiceError } from "../../utils/response/response.js";
+import { computeRemovalSnapshotToken } from "../../utils/removal/snapshotToken.js";
 import { semesterNameFromTermCode } from "../../utils/semester/termCode.js";
 import SemesterService, { type SemesterResult } from "../semester/semesterService.js";
 
@@ -25,6 +26,7 @@ export interface RosterRemovalScope {
 export interface ScopedRemovalResult {
     confirmed: boolean;
     matchingCount: number;
+    snapshotToken?: string;
     deletedCount?: number;
     rows?: Record<string, unknown>[];
     scope: RosterRemovalScope;
@@ -89,13 +91,19 @@ function bluejackUnavailable(lookup: SemesterResult) {
 /**
  * Resolves every distinct valid term code in a CSV against Bluejack's semester
  * list in at most one cached lookup plus one fresh retry if any term wasn't in
- * the cached list. Unresolvable term codes are omitted from the returned map so
- * callers can report them per row; an unreachable Bluejack throws 503.
+ * the cached list. If a fresh refresh fails when cached matches already exist
+ * for other rows in the file, keeps those cached matches and marks
+ * `refreshFailed` so only the unverified term codes are reported per line.
+ * Throws 503 when no usable semester list is available (or when none of the
+ * file's term codes matched the cache and the refresh failed).
  */
-async function resolveSemestersByTermCode(termCodes: string[]): Promise<Map<string, string>> {
+async function resolveSemestersByTermCode(termCodes: string[]): Promise<{
+    semesterByTermCode: Map<string, string>;
+    refreshFailed: boolean;
+}> {
     const distinct = [...new Set(termCodes)];
     if (distinct.length === 0) {
-        return new Map();
+        return { semesterByTermCode: new Map(), refreshFailed: false };
     }
 
     const descriptionByCode = new Map(
@@ -121,18 +129,26 @@ async function resolveSemestersByTermCode(termCodes: string[]): Promise<Map<stri
         return result;
     };
 
-    let lookup = await SemesterService.getAllSemesterData();
-    let resolved = mapFrom(lookup);
+    const initialLookup = await SemesterService.getAllSemesterData();
+    if (!initialLookup.usable) {
+        throw bluejackUnavailable(initialLookup);
+    }
+
+    let resolved = mapFrom(initialLookup);
+    let refreshFailed = false;
     // The semester list is cached for an hour, so if any term code wasn't in
-    // the cached list, refresh once before marking those rows unknown.
-    if (lookup.usable && resolved.size < distinct.length && lookup.fromCache) {
-        lookup = await SemesterService.getAllSemesterData({ fresh: true });
-        resolved = mapFrom(lookup);
+    // the cached list, refresh once before marking those rows unresolved.
+    if (resolved.size < distinct.length && initialLookup.fromCache) {
+        const freshLookup = await SemesterService.getAllSemesterData({ fresh: true });
+        if (freshLookup.usable) {
+            resolved = mapFrom(freshLookup);
+        } else if (resolved.size === 0) {
+            throw bluejackUnavailable(freshLookup);
+        } else {
+            refreshFailed = true;
+        }
     }
-    if (!lookup.usable) {
-        throw bluejackUnavailable(lookup);
-    }
-    return resolved;
+    return { semesterByTermCode: resolved, refreshFailed };
 }
 
 const collationPartKey = (keys: Map<string, string>, value: string) =>
@@ -240,7 +256,7 @@ export default class ClassRosterService {
             errors: [...errors].sort((left, right) => left.line - right.line),
         });
 
-        const semesterByTermCode = await resolveSemestersByTermCode(
+        const { semesterByTermCode, refreshFailed } = await resolveSemestersByTermCode(
             validation.validRows.map((row) => row.data.term_code)
         );
 
@@ -264,7 +280,11 @@ export default class ClassRosterService {
                 failedCount += 1;
                 errors.push({
                     line: validRow.row_number,
-                    errors: [`term_code: unknown semester "${validRow.data.term_code}"`],
+                    errors: [
+                        refreshFailed
+                            ? `term_code: could not verify semester "${validRow.data.term_code}" (Bluejack unavailable)`
+                            : `term_code: unknown semester "${validRow.data.term_code}"`,
+                    ],
                 });
                 continue;
             }
@@ -373,21 +393,31 @@ export default class ClassRosterService {
             skippedCount += raceSkipped;
             let dropped = candidates;
             if (createdCount > 0) {
-                const createdRows = await prisma.classTransaction.findMany({
-                    where: { import_batch_id: importBatchId },
-                    select: {
-                        semester_id: true,
-                        lecturer_code: true,
-                        course_code: true,
-                        class: true,
-                    },
-                });
-                const createdKeys = new Set(
-                    createdRows.map((row) => classTransactionKey(collationKeys, row))
-                );
-                dropped = candidates.filter(
-                    ({ row }) => !createdKeys.has(classTransactionKey(collationKeys, row))
-                );
+                try {
+                    const createdRows = await prisma.classTransaction.findMany({
+                        where: { import_batch_id: importBatchId },
+                        select: {
+                            semester_id: true,
+                            lecturer_code: true,
+                            course_code: true,
+                            class: true,
+                        },
+                    });
+                    const createdKeys = new Set(
+                        createdRows.map((row) => classTransactionKey(collationKeys, row))
+                    );
+                    dropped = candidates.filter(
+                        ({ row }) => !createdKeys.has(classTransactionKey(collationKeys, row))
+                    );
+                } catch {
+                    dropped = [];
+                    errors.push({
+                        line: 0,
+                        errors: [
+                            `${raceSkipped} row${raceSkipped === 1 ? "" : "s"} skipped as duplicate during concurrent import`,
+                        ],
+                    });
+                }
             }
             for (const { line } of dropped) {
                 errors.push({
@@ -404,6 +434,7 @@ export default class ClassRosterService {
         scope: RosterRemovalScope;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        expectedSnapshotToken?: string | undefined;
         includeRows?: boolean | undefined;
     }): Promise<ScopedRemovalResult> {
         const where = buildScopedWhere(params.scope);
@@ -425,33 +456,70 @@ export default class ClassRosterService {
                         import_batch_id: true,
                     },
                 });
-                return { confirmed: false, matchingCount: rows.length, rows, scope };
+                return {
+                    confirmed: false,
+                    matchingCount: rows.length,
+                    snapshotToken: computeRemovalSnapshotToken(rows.map((row) => row.id)),
+                    rows,
+                    scope,
+                };
             }
-            const matchingCount = await prisma.classTransaction.count({ where });
-            return { confirmed: false, matchingCount, scope };
+            const matchingRows = await prisma.classTransaction.findMany({
+                where,
+                select: { id: true },
+            });
+            return {
+                confirmed: false,
+                matchingCount: matchingRows.length,
+                snapshotToken: computeRemovalSnapshotToken(matchingRows.map((row) => row.id)),
+                scope,
+            };
         }
 
         return prisma.$transaction(async (tx) => {
-            const matchingCount = await tx.classTransaction.count({ where });
-            if (matchingCount !== params.expectedCount) {
+            const matchingRows = await tx.classTransaction.findMany({
+                where,
+                select: { id: true },
+            });
+            if (matchingRows.length !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingRows.length}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            if (matchingCount === 0) {
+            const matchedIds = matchingRows.map((row) => row.id);
+            if (
+                params.expectedSnapshotToken &&
+                computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken
+            ) {
+                throw new ServiceError(
+                    "Matching rows changed since preview. Refresh the count and confirm again.",
+                    409
+                );
+            }
+            if (matchedIds.length === 0) {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
-            const { count } = await tx.classTransaction.deleteMany({ where });
+            const deleted = await tx.classTransaction.deleteMany({
+                where: { ...where, id: { in: matchedIds } },
+            });
             // InnoDB DELETE reads latest committed rows rather than the
-            // REPEATABLE READ snapshot; roll back if the count shifted.
-            if (count !== params.expectedCount) {
+            // REPEATABLE READ snapshot; roll back if any previewed row disappeared
+            // or a new matching row was committed concurrently.
+            if (deleted.count !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
+            const extra = await tx.classTransaction.deleteMany({ where });
+            if (extra.count > 0) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count + extra.count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: deleted.count, deletedCount: deleted.count, scope };
         }, removalSnapshot);
     }
 
@@ -546,7 +614,7 @@ export default class ClassRosterService {
             errors: [...errors].sort((left, right) => left.line - right.line),
         });
 
-        const semesterByTermCode = await resolveSemestersByTermCode(
+        const { semesterByTermCode, refreshFailed } = await resolveSemestersByTermCode(
             validation.validRows.map((row) => row.data.term_code)
         );
 
@@ -568,7 +636,11 @@ export default class ClassRosterService {
                 failedCount += 1;
                 errors.push({
                     line: validRow.row_number,
-                    errors: [`term_code: unknown semester "${validRow.data.term_code}"`],
+                    errors: [
+                        refreshFailed
+                            ? `term_code: could not verify semester "${validRow.data.term_code}" (Bluejack unavailable)`
+                            : `term_code: unknown semester "${validRow.data.term_code}"`,
+                    ],
                 });
                 continue;
             }
@@ -673,21 +745,31 @@ export default class ClassRosterService {
             skippedCount += raceSkipped;
             let dropped = candidates;
             if (createdCount > 0) {
-                const createdRows = await prisma.studentListTransaction.findMany({
-                    where: { import_batch_id: importBatchId },
-                    select: {
-                        semester_id: true,
-                        student_id: true,
-                        course_code: true,
-                        class: true,
-                    },
-                });
-                const createdKeys = new Set(
-                    createdRows.map((row) => studentEnrolmentKey(collationKeys, row))
-                );
-                dropped = candidates.filter(
-                    ({ row }) => !createdKeys.has(studentEnrolmentKey(collationKeys, row))
-                );
+                try {
+                    const createdRows = await prisma.studentListTransaction.findMany({
+                        where: { import_batch_id: importBatchId },
+                        select: {
+                            semester_id: true,
+                            student_id: true,
+                            course_code: true,
+                            class: true,
+                        },
+                    });
+                    const createdKeys = new Set(
+                        createdRows.map((row) => studentEnrolmentKey(collationKeys, row))
+                    );
+                    dropped = candidates.filter(
+                        ({ row }) => !createdKeys.has(studentEnrolmentKey(collationKeys, row))
+                    );
+                } catch {
+                    dropped = [];
+                    errors.push({
+                        line: 0,
+                        errors: [
+                            `${raceSkipped} row${raceSkipped === 1 ? "" : "s"} skipped as duplicate during concurrent import`,
+                        ],
+                    });
+                }
             }
             for (const { line } of dropped) {
                 errors.push({
@@ -704,6 +786,7 @@ export default class ClassRosterService {
         scope: RosterRemovalScope;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        expectedSnapshotToken?: string | undefined;
         includeRows?: boolean | undefined;
     }): Promise<ScopedRemovalResult> {
         const where = buildScopedWhere(params.scope);
@@ -723,33 +806,70 @@ export default class ClassRosterService {
                         import_batch_id: true,
                     },
                 });
-                return { confirmed: false, matchingCount: rows.length, rows, scope };
+                return {
+                    confirmed: false,
+                    matchingCount: rows.length,
+                    snapshotToken: computeRemovalSnapshotToken(rows.map((row) => row.id)),
+                    rows,
+                    scope,
+                };
             }
-            const matchingCount = await prisma.studentListTransaction.count({ where });
-            return { confirmed: false, matchingCount, scope };
+            const matchingRows = await prisma.studentListTransaction.findMany({
+                where,
+                select: { id: true },
+            });
+            return {
+                confirmed: false,
+                matchingCount: matchingRows.length,
+                snapshotToken: computeRemovalSnapshotToken(matchingRows.map((row) => row.id)),
+                scope,
+            };
         }
 
         return prisma.$transaction(async (tx) => {
-            const matchingCount = await tx.studentListTransaction.count({ where });
-            if (matchingCount !== params.expectedCount) {
+            const matchingRows = await tx.studentListTransaction.findMany({
+                where,
+                select: { id: true },
+            });
+            if (matchingRows.length !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingRows.length}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            if (matchingCount === 0) {
+            const matchedIds = matchingRows.map((row) => row.id);
+            if (
+                params.expectedSnapshotToken &&
+                computeRemovalSnapshotToken(matchedIds) !== params.expectedSnapshotToken
+            ) {
+                throw new ServiceError(
+                    "Matching rows changed since preview. Refresh the count and confirm again.",
+                    409
+                );
+            }
+            if (matchedIds.length === 0) {
                 return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
             }
-            const { count } = await tx.studentListTransaction.deleteMany({ where });
+            const deleted = await tx.studentListTransaction.deleteMany({
+                where: { ...where, id: { in: matchedIds } },
+            });
             // InnoDB DELETE reads latest committed rows rather than the
-            // REPEATABLE READ snapshot; roll back if the count shifted.
-            if (count !== params.expectedCount) {
+            // REPEATABLE READ snapshot; roll back if any previewed row disappeared
+            // or a new matching row was committed concurrently.
+            if (deleted.count !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
+            const extra = await tx.studentListTransaction.deleteMany({ where });
+            if (extra.count > 0) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count + extra.count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return { confirmed: true, matchingCount: deleted.count, deletedCount: deleted.count, scope };
         }, removalSnapshot);
     }
 }

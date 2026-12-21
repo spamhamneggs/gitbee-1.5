@@ -3,7 +3,19 @@ import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { isStaffAccount, isStudentAccount, roleIs } from "../../utils/auth/localAccountSql.js";
 import { hashPassword } from "../../utils/auth/password.js";
 import type { staffRoles } from "../../utils/csv/csvParser.js";
+import { computeRemovalSnapshotToken } from "../../utils/removal/snapshotToken.js";
 import { ServiceError } from "../../utils/response/response.js";
+
+const REMOVABLE_IMPORT_ROLES = ["Lecturer", "Student"] as const;
+const REMOVABLE_IMPORT_ROLE_SET = new Set<string>(REMOVABLE_IMPORT_ROLES);
+
+function countRoles(rows: readonly { role: string }[]): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+        counts[row.role] = (counts[row.role] ?? 0) + 1;
+    }
+    return counts;
+}
 
 const userListSelect = {
     id: true,
@@ -284,73 +296,187 @@ export default class UserService {
         return updatedUserRole;
     }
 
+    static async listUserImportBatches(excludeUserId?: number): Promise<{
+        importBatchIds: string[];
+    }> {
+        const rows = await prisma.user.findMany({
+            where: {
+                import_batch_id: { not: null },
+                role: { in: [...REMOVABLE_IMPORT_ROLES] },
+                ...(excludeUserId !== undefined ? { id: { not: excludeUserId } } : {}),
+            },
+            distinct: ["import_batch_id"],
+            select: { import_batch_id: true },
+            orderBy: { import_batch_id: "asc" },
+        });
+        return {
+            importBatchIds: [
+                ...new Set(
+                    rows
+                        .map((row) => row.import_batch_id)
+                        .filter((id): id is string => Boolean(id))
+                ),
+            ],
+        };
+    }
+
     /**
-     * Removes only users belonging to a specific CSV `import_batch_id` (never
-     * manually created accounts or other batches, and never the caller's own
-     * account). Requires server-verified count confirmation before deleting,
-     * and rolls back if the actual deleted row count differs from expectedCount.
+     * Removes only non-privileged users (`Lecturer`, `Student`) belonging to a
+     * specific CSV `import_batch_id` (never manually created accounts, other
+     * batches, privileged roles such as `Admin`/`SCC`/`HoP`, or the caller's
+     * own account). Requires server-verified count (and optional snapshot token)
+     * confirmation before deleting, and rolls back if the matched IDs or actual
+     * deleted row count differ from what was previewed.
      */
     static async deleteUsersByBatch(params: {
         import_batch_id: string;
         confirm?: boolean | undefined;
         expectedCount?: number | undefined;
+        expectedSnapshotToken?: string | undefined;
         includeRows?: boolean | undefined;
         excludeUserId?: number | undefined;
     }) {
-        const where = {
+        const batchWhere = {
             import_batch_id: params.import_batch_id,
             ...(params.excludeUserId !== undefined
                 ? { id: { not: params.excludeUserId } }
                 : {}),
         };
+        const removableWhere = {
+            ...batchWhere,
+            role: { in: [...REMOVABLE_IMPORT_ROLES] },
+        };
+        const privilegedWhere = {
+            ...batchWhere,
+            role: { notIn: [...REMOVABLE_IMPORT_ROLES] },
+        };
         const scope = { import_batch_id: params.import_batch_id };
 
         if (!params.confirm) {
             if (params.includeRows) {
-                const rows = await prisma.user.findMany({
-                    where,
-                    select: {
-                        id: true,
-                        student_id: true,
-                        lecturer_code: true,
-                        name: true,
-                        email: true,
-                        binusian_id: true,
-                        role: true,
-                        major_code: true,
-                        major_codes: true,
-                        import_batch_id: true,
-                        created_at: true,
-                    },
-                    orderBy: [{ created_at: "desc" }, { id: "desc" }],
-                });
-                return { confirmed: false, matchingCount: rows.length, rows, scope };
+                const [rows, privilegedRows] = await Promise.all([
+                    prisma.user.findMany({
+                        where: removableWhere,
+                        select: {
+                            id: true,
+                            student_id: true,
+                            lecturer_code: true,
+                            name: true,
+                            email: true,
+                            binusian_id: true,
+                            role: true,
+                            major_code: true,
+                            major_codes: true,
+                            import_batch_id: true,
+                            created_at: true,
+                        },
+                        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+                    }),
+                    prisma.user.findMany({
+                        where: privilegedWhere,
+                        select: { role: true },
+                    }),
+                ]);
+                return {
+                    confirmed: false,
+                    matchingCount: rows.length,
+                    snapshotToken: computeRemovalSnapshotToken(rows.map((row) => row.id)),
+                    roleCounts: countRoles(rows),
+                    excludedPrivilegedCounts: countRoles(privilegedRows),
+                    rows,
+                    scope,
+                };
             }
-            const matchingCount = await prisma.user.count({ where });
-            return { confirmed: false, matchingCount, scope };
+
+            const batchUsers = await prisma.user.findMany({
+                where: batchWhere,
+                select: { id: true, role: true },
+            });
+            const removable = batchUsers.filter((user) => REMOVABLE_IMPORT_ROLE_SET.has(user.role));
+            const privileged = batchUsers.filter((user) => !REMOVABLE_IMPORT_ROLE_SET.has(user.role));
+            return {
+                confirmed: false,
+                matchingCount: removable.length,
+                snapshotToken: computeRemovalSnapshotToken(removable.map((user) => user.id)),
+                roleCounts: countRoles(removable),
+                excludedPrivilegedCounts: countRoles(privileged),
+                scope,
+            };
         }
 
         return prisma.$transaction(async (tx) => {
-            const matchingCount = await tx.user.count({ where });
-            if (matchingCount !== params.expectedCount) {
+            const batchUsers = await tx.user.findMany({
+                where: batchWhere,
+                select: { id: true, role: true },
+            });
+            const removable = batchUsers.filter((user) => REMOVABLE_IMPORT_ROLE_SET.has(user.role));
+            const privileged = batchUsers.filter((user) => !REMOVABLE_IMPORT_ROLE_SET.has(user.role));
+            const roleCounts = countRoles(removable);
+            const excludedPrivilegedCounts = countRoles(privileged);
+
+            if (removable.length === 0 && privileged.length > 0) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${matchingCount}. Refresh the count and confirm again.`,
+                    "Privileged accounts (Admin, SCC, HoP) cannot be bulk deleted.",
+                    403
+                );
+            }
+
+            if (removable.length !== params.expectedCount) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${removable.length}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            if (matchingCount === 0) {
-                return { confirmed: true, matchingCount: 0, deletedCount: 0, scope };
+
+            const removableIds = removable.map((user) => user.id);
+            if (
+                params.expectedSnapshotToken &&
+                computeRemovalSnapshotToken(removableIds) !== params.expectedSnapshotToken
+            ) {
+                throw new ServiceError(
+                    "Matching rows changed since preview. Refresh the count and confirm again.",
+                    409
+                );
             }
-            const { count } = await tx.user.deleteMany({ where });
+
+            if (removableIds.length === 0) {
+                return {
+                    confirmed: true,
+                    matchingCount: 0,
+                    deletedCount: 0,
+                    roleCounts,
+                    excludedPrivilegedCounts,
+                    scope,
+                };
+            }
+
+            const deleted = await tx.user.deleteMany({
+                where: { ...removableWhere, id: { in: removableIds } },
+            });
             // InnoDB DELETE reads latest committed rows rather than the
-            // REPEATABLE READ snapshot; roll back if the count shifted.
-            if (count !== params.expectedCount) {
+            // REPEATABLE READ snapshot; roll back if any previewed row disappeared
+            // or a new matching row was committed concurrently.
+            if (deleted.count !== params.expectedCount) {
                 throw new ServiceError(
-                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${count}. Refresh the count and confirm again.`,
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count}. Refresh the count and confirm again.`,
                     409
                 );
             }
-            return { confirmed: true, matchingCount: count, deletedCount: count, scope };
+            const extra = await tx.user.deleteMany({ where: removableWhere });
+            if (extra.count > 0) {
+                throw new ServiceError(
+                    `Expected ${params.expectedCount} matching row${params.expectedCount === 1 ? "" : "s"}, but found ${deleted.count + extra.count}. Refresh the count and confirm again.`,
+                    409
+                );
+            }
+            return {
+                confirmed: true,
+                matchingCount: deleted.count,
+                deletedCount: deleted.count,
+                roleCounts,
+                excludedPrivilegedCounts,
+                scope,
+            };
         }, pageSnapshot);
     }
 }

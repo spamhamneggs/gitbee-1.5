@@ -1,9 +1,15 @@
-const escapeCsvCell = (value: unknown): string => {
-  const text = value == null ? "" : String(value);
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replaceAll('"', '""')}"`;
+/**
+ * Escapes a single CSV cell per RFC 4180 and neutralizes spreadsheet formula
+ * injection by prefixing cells starting with `=`, `+`, `-`, `@`, tab, or CR
+ * with a single quote (`'`) so Excel opens the backup safely as data.
+ */
+export const escapeCsvCell = (value: unknown): string => {
+  const raw = value == null ? "" : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replaceAll('"', '""')}"`;
   }
-  return text;
+  return safe;
 };
 
 export function downloadCsvBackup(
