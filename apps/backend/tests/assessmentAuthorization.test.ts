@@ -16,7 +16,7 @@ const input = {
   course_id: "COMP-1",
   class: "LA01",
   lecturer_id: "client-controlled-id",
-  assessments: [{ project_id: "17", grade: 85 }],
+  assessments: [{ project_id: "17", version: 1, grade: 85 }],
 };
 
 const mockTransaction = (
@@ -28,10 +28,10 @@ const mockTransaction = (
   const tx = {
     classTransaction: { findFirst: async () => assignmentFound ? { id: 1 } : null },
     projectDetail: {
-      findMany: async () => projectIds.map((project_id) => ({ project_id })),
-      update: async () => { writes.push("project"); return {}; },
+      findMany: async () => projectIds.map((id) => ({ id })),
+      updateMany: async () => { writes.push("project"); return { count: projectIds.length }; },
     },
-    assessment: { create: async () => { writes.push("assessment"); return {}; } },
+    assessment: { createMany: async () => { writes.push("assessment"); return { count: projectIds.length }; } },
     class: { create: async ({ data }: { data: Record<string, unknown> }) => {
       writes.push(`class:${String(data.lecturer_id)}`);
       return {};
@@ -66,6 +66,6 @@ describe("assessment authorization", () => {
   it("uses the authenticated lecturer identity for class finalization", async (t) => {
     const writes = mockTransaction(t, true, [17]);
     await AssessmentService.gradeClass(input, "D5001");
-    assert.deepEqual(writes, ["assessment", "project", "class:D5001"]);
+    assert.deepEqual(writes, ["project", "assessment", "class:D5001"]);
   });
 });

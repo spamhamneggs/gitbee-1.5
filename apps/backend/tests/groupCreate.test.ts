@@ -1,7 +1,7 @@
 // Group creation rules that don't need a database: duplicate members, the next
 // group number, and retrying after a lost race (AR-06).
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it } from "node:test";
 
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 
@@ -30,21 +30,39 @@ async function withStub<T extends object>(target: T, key: keyof T, value: unknow
 const knownError = (code: string) =>
   new Prisma.PrismaClientKnownRequestError(`simulated ${code}`, { code, clientVersion: "test" });
 
+/** Keeps only the fields a Prisma `select` asks for, as Prisma does. */
+const pick = (row: Record<string, unknown>, select?: Record<string, boolean>) =>
+  select ? Object.fromEntries(Object.entries(row).filter(([key]) => select[key])) : row;
+const sqlText = (strings: TemplateStringsArray) => strings.join("?").replace(/\s+/g, " ").trim();
+
 // A transaction client whose counter row holds `lastGroup`, whose member check
 // finds `existingMember` and whose group numbers top out at `temporaryMax` /
-// `projectMax`. `savedCounter` records what the counter is set to.
+// `projectMax`. `savedCounter` records what the counter is set to,
+// `counterUpdates` which row each update targets, `locks` the locking query
+// and `created` the rows saved.
 const fakeTx = ({
   lastGroup = 0, existingMember = false, temporaryMax = null as number | null, projectMax = null as number | null,
-  savedCounter = [] as number[],
+  savedCounter = [] as number[], counterUpdates = [] as unknown[],
+  locks = [] as { sql: string; values: unknown[] }[], created = [] as Record<string, unknown>[],
 }) => ({
-  $queryRaw: async () => [{ last_group: lastGroup }],
+  $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    locks.push({ sql: sqlText(strings), values });
+    return [{ last_group: lastGroup }];
+  },
   classGroupCounter: {
-    update: async ({ data }: { data: { last_group: number } }) => { savedCounter.push(data.last_group); return data; },
+    update: async ({ where, data }: { where: unknown; data: { last_group: number } }) => {
+      counterUpdates.push(where);
+      savedCounter.push(data.last_group);
+      return data;
+    },
   },
   temporaryGroup: {
     findFirst: async () => (existingMember ? { id: 1 } : null),
     aggregate: async () => ({ _max: { group: temporaryMax } }),
-    create: async ({ data }: { data: Record<string, unknown> }) => ({ id: 10, ...data }),
+    create: async ({ data, select }: { data: Record<string, unknown>; select?: Record<string, boolean> }) => {
+      created.push(data);
+      return pick({ id: 10, ...data }, select);
+    },
   },
   project: { findFirst: async () => null },
   projectDetail: { aggregate: async () => ({ _max: { group: projectMax } }) },
@@ -80,18 +98,29 @@ describe("nextGroupNumber", () => {
 describe("GroupService.createGroup", () => {
   // The counter row is inserted outside the transaction; keep it off the database.
   const counterInserts: { sql: string; values: unknown[] }[] = [];
+  // The class key each plain read of the counter row looks up.
+  const counterReads: unknown[] = [];
   const client = prisma as unknown as Record<string, unknown>;
   const counterModel = prisma.classGroupCounter as unknown as Record<string, unknown>;
   const originalExecuteRaw = client.$executeRaw;
   const originalFindUnique = counterModel.findUnique;
-  // Whether the class's counter row already exists, as the plain read sees it.
-  let counterExists = false;
+  // The class's counter row as the plain reads see it: missing until inserted.
+  let counterRow: { id: number } | null = null;
   before(() => {
     client.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      counterInserts.push({ sql: strings.join("?").replace(/\s+/g, " ").trim(), values });
+      counterInserts.push({ sql: sqlText(strings), values });
+      counterRow ??= { id: 1 };
       return 1;
     };
-    counterModel.findUnique = async () => (counterExists ? { id: 1 } : null);
+    counterModel.findUnique = async ({ where }: { where: unknown }) => {
+      counterReads.push(where);
+      return counterRow;
+    };
+  });
+  beforeEach(() => {
+    counterInserts.length = 0;
+    counterReads.length = 0;
+    counterRow = null;
   });
   after(() => {
     client.$executeRaw = originalExecuteRaw;
@@ -99,10 +128,9 @@ describe("GroupService.createGroup", () => {
   });
 
   it("creates the class's counter row if missing, without INSERT IGNORE", async () => {
-    counterInserts.length = 0;
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
-        await GroupService.createGroup(classRef, [member.student_id]);
+        await GroupService.createGroup(classRef, [member.student_id], member.student_id);
       }));
     assert.equal(counterInserts.length, 1);
     const [insert] = counterInserts;
@@ -113,17 +141,95 @@ describe("GroupService.createGroup", () => {
   });
 
   it("skips the counter insert when the row exists, so it never waits for the row's lock outside the transaction", async () => {
-    counterInserts.length = 0;
-    counterExists = true;
-    try {
-      await withStub(StudentService, "resolveClassMembers", enrolled, () =>
-        withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
-          await GroupService.createGroup(classRef, [member.student_id]);
-        }));
-    } finally {
-      counterExists = false;
-    }
+    counterRow = { id: 1 };
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
+        await GroupService.createGroup(classRef, [member.student_id], member.student_id);
+      }));
     assert.deepEqual(counterInserts, []);
+  });
+
+  it("locks and updates the class's counter row by its id", async () => {
+    counterRow = { id: 42 };
+    const locks: { sql: string; values: unknown[] }[] = [];
+    const counterUpdates: unknown[] = [];
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
+        run(fakeTx({ locks, counterUpdates })), async () => {
+        await GroupService.createGroup(classRef, [member.student_id], member.student_id);
+      }));
+    assert.deepEqual(locks, [{ sql: "SELECT last_group FROM class_group_counter WHERE id = ? FOR UPDATE", values: [42] }]);
+    assert.deepEqual(counterUpdates, [{ id: 42 }]);
+  });
+
+  it("gives every spelling of a class one turn at a time, as they share its counter row", async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let calls = 0;
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => {
+        const call = ++calls;
+        order.push(`start ${call}`);
+        if (call === 1) await gate;
+        const result = await run(fakeTx({}));
+        order.push(`end ${call}`);
+        return result;
+      }, async () => {
+        // The database matches class names ignoring accents and character
+        // width, so both requests find the same counter row.
+        const first = GroupService.createGroup({ ...classRef, class: "ÅA01" }, [member.student_id], member.student_id);
+        const second = GroupService.createGroup({ ...classRef, class: "ＡA01" }, [member.student_id], member.student_id);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.deepEqual(order, ["start 1"]);
+        release();
+        await Promise.all([first, second]);
+      }));
+    assert.deepEqual(order, ["start 1", "end 1", "start 2", "end 2"]);
+  });
+
+  it("saves the class as the roster spells it, whatever spelling the request used", async () => {
+    const rosterClass = { semester_id: "Semester", course_id: "COMP6100001", class: "LA01" };
+    const created: Record<string, unknown>[] = [];
+    await withStub(StudentService, "resolveClassMembers", async () => ({ ...(await enrolled()), rosterClass }), () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({ created })), async () => {
+        await GroupService.createGroup(
+          { semester_id: "semester", course_id: "comp6100001", class: "ｌa01" }, [member.student_id], member.student_id,
+        );
+      }));
+    assert.deepEqual(created.map((row) => ({ semester_id: row.semester_id, course_id: row.course_id, class: row.class })),
+      [rosterClass]);
+    assert.deepEqual(counterReads[0], { class_group_counter_class_key: rosterClass });
+    assert.deepEqual(counterInserts.map((insert) => insert.values), [Object.values(rosterClass)]);
+  });
+
+  it("keeps the request's spelling of a value whose roster spelling doesn't fit the column", async () => {
+    // The database ignores combining accents and treats trailing spaces as
+    // padding, so the roster's spellings match the request's, but at 22 and
+    // 101 characters they don't fit the 20- and 100-character columns.
+    const rosterClass = { semester_id: `Semester${" ".repeat(93)}`, course_id: "COMP6100001", class: `L${"\u0301".repeat(18)}A01` };
+    const requested = { semester_id: "semester", course_id: "comp6100001", class: "LA01" };
+    const saved = { semester_id: "semester", course_id: "COMP6100001", class: "LA01" };
+    const created: Record<string, unknown>[] = [];
+    await withStub(StudentService, "resolveClassMembers", async () => ({ ...(await enrolled()), rosterClass }), () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({ created })), async () => {
+        await GroupService.createGroup(requested, [member.student_id], member.student_id);
+      }));
+    assert.deepEqual(created.map((row) => ({ semester_id: row.semester_id, course_id: row.course_id, class: row.class })),
+      [saved]);
+    assert.deepEqual(counterReads[0], { class_group_counter_class_key: saved });
+    assert.deepEqual(counterInserts.map((insert) => insert.values), [Object.values(saved)]);
+  });
+
+  it("replies with each member's group, NIM and name, and not their Binusian ID", async () => {
+    const created: Record<string, unknown>[] = [];
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({ created })), async () => {
+        const rows = await GroupService.createGroup(classRef, [member.student_id], member.student_id);
+        assert.deepEqual(rows, [{ group: 1, student_id: member.student_id, student_name: member.student_name }]);
+      }));
+    // The saved row keeps it, for the project upload to copy.
+    assert.equal(created[0]?.student_binusian_id, member.student_binusian_id);
   });
 
   it("answers 409 when a query outside the transaction can't get a pool connection (driver error 45028)", async () => {
@@ -134,7 +240,7 @@ describe("GroupService.createGroup", () => {
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(counterModel, "findUnique", async () => { throw poolTimeout; }, async () => {
         await assert.rejects(
-          GroupService.createGroup(classRef, [member.student_id]),
+          GroupService.createGroup(classRef, [member.student_id], member.student_id),
           (error: unknown) => error instanceof ServiceError && error.status === 409,
         );
       }));
@@ -156,7 +262,7 @@ describe("GroupService.createGroup", () => {
         options = opts;
         return run(fakeTx({}));
       }, async () => {
-        await GroupService.createGroup(classRef, [member.student_id]);
+        await GroupService.createGroup(classRef, [member.student_id], member.student_id);
       }));
     assert.deepEqual(options, { isolationLevel: "ReadCommitted", maxWait: 10_000 });
   });
@@ -166,7 +272,7 @@ describe("GroupService.createGroup", () => {
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async () => { calls++; throw knownError("P2028"); }, async () => {
         await assert.rejects(
-          GroupService.createGroup(classRef, [member.student_id]),
+          GroupService.createGroup(classRef, [member.student_id], member.student_id),
           (error: unknown) => error instanceof ServiceError && error.status === 409
             && error.message === "Another group is being created. Please try again.",
         );
@@ -184,7 +290,7 @@ describe("GroupService.createGroup", () => {
     };
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(ordered), async () => {
-        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id], member.student_id), ServiceError);
       }));
     assert.deepEqual(reads, ["temporary_group"]);
 
@@ -202,7 +308,7 @@ describe("GroupService.createGroup", () => {
     };
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(ordered), async () => {
-        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id], member.student_id), ServiceError);
       }));
     assert.deepEqual(reads, ["temporary_group", "project"]);
   });
@@ -212,7 +318,7 @@ describe("GroupService.createGroup", () => {
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
         run(fakeTx({ lastGroup: 4, temporaryMax: 2, savedCounter })), async () => {
-        const rows = await GroupService.createGroup(classRef, [member.student_id]);
+        const rows = await GroupService.createGroup(classRef, [member.student_id], member.student_id);
         assert.deepEqual(rows.map((row) => row.group), [5]);
       }));
     assert.deepEqual(savedCounter, [5]);
@@ -223,7 +329,7 @@ describe("GroupService.createGroup", () => {
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
         run(fakeTx({ existingMember: true, savedCounter })), async () => {
-        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), ServiceError);
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id], member.student_id), ServiceError);
       }));
     assert.deepEqual(savedCounter, []);
   });
@@ -232,7 +338,7 @@ describe("GroupService.createGroup", () => {
     let resolved = false;
     await withStub(StudentService, "resolveClassMembers", async () => { resolved = true; return enrolled(); }, async () => {
       await assert.rejects(
-        GroupService.createGroup(classRef, ["2701000001", "", "2701000001 "]),
+        GroupService.createGroup(classRef, ["2701000001", "", "2701000001 "], "2701000001"),
         (error: unknown) => error instanceof ServiceError && error.status === 400
           && error.message === "Listed more than once: 2701000001",
       );
@@ -240,11 +346,50 @@ describe("GroupService.createGroup", () => {
     assert.equal(resolved, false);
   });
 
+  it("asks for a member when every slot is blank", async () => {
+    await assert.rejects(
+      GroupService.createGroup(classRef, ["", " "], member.student_id),
+      (error: unknown) => error instanceof ServiceError && error.status === 400
+        && error.message === "Choose at least one group member",
+    );
+  });
+
+  it("refuses a group that doesn't include the signed-in student, before reading the roster", async () => {
+    let resolved = false;
+    await withStub(StudentService, "resolveClassMembers", async () => { resolved = true; return enrolled(); }, async () => {
+      await assert.rejects(
+        GroupService.createGroup(classRef, [member.student_id], "2701000099"),
+        (error: unknown) => error instanceof ServiceError && error.status === 403
+          && error.message === "You can only create a group that includes you.",
+      );
+    });
+    assert.equal(resolved, false);
+  });
+
+  it("finds the signed-in student in the list whatever its case and surrounding spaces", async () => {
+    await withStub(StudentService, "resolveClassMembers", enrolled, () =>
+      withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) => run(fakeTx({})), async () => {
+        const rows = await GroupService.createGroup(classRef, [" AB-1 "], "ab-1");
+        assert.equal(rows.length, 1);
+      }));
+  });
+
+  it("refuses a signed-in student who isn't enrolled, without saying which other students are", async () => {
+    await withStub(StudentService, "resolveClassMembers",
+      async () => ({ members: [], notEnrolled: ["2701000099", "2701000002"] }), async () => {
+        await assert.rejects(
+          GroupService.createGroup(classRef, ["2701000099", "2701000002"], "2701000099"),
+          (error: unknown) => error instanceof ServiceError && error.status === 403
+            && error.message === "You aren't enrolled in this class.",
+        );
+      });
+  });
+
   it("numbers the group one past the highest waiting or submitted group", async () => {
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async (run: (tx: unknown) => unknown) =>
         run(fakeTx({ temporaryMax: 2, projectMax: 5 })), async () => {
-        const rows = await GroupService.createGroup(classRef, [member.student_id]);
+        const rows = await GroupService.createGroup(classRef, [member.student_id], member.student_id);
         assert.deepEqual(rows.map((row) => row.group), [6]);
       }));
   });
@@ -258,7 +403,7 @@ describe("GroupService.createGroup", () => {
         return run(fakeTx({ existingMember: true }));
       }, async () => {
         await assert.rejects(
-          GroupService.createGroup(classRef, [member.student_id]),
+          GroupService.createGroup(classRef, [member.student_id], member.student_id),
           (error: unknown) => error instanceof ServiceError && error.status === 400
             && error.message === "One Of The Group Members Has Already Created A Group",
         );
@@ -274,7 +419,7 @@ describe("GroupService.createGroup", () => {
         if (calls === 1) throw knownError("P2034");
         return run(fakeTx({ temporaryMax: 1 }));
       }, async () => {
-        const rows = await GroupService.createGroup(classRef, [member.student_id]);
+        const rows = await GroupService.createGroup(classRef, [member.student_id], member.student_id);
         assert.deepEqual(rows.map((row) => row.group), [2]);
       }));
     assert.equal(calls, 2);
@@ -288,7 +433,7 @@ describe("GroupService.createGroup", () => {
         throw knownError(calls % 2 ? "P2002" : "P2034");
       }, async () => {
         await assert.rejects(
-          GroupService.createGroup(classRef, [member.student_id]),
+          GroupService.createGroup(classRef, [member.student_id], member.student_id),
           (error: unknown) => error instanceof ServiceError && error.status === 409,
         );
       }));
@@ -299,9 +444,27 @@ describe("GroupService.createGroup", () => {
     let calls = 0;
     await withStub(StudentService, "resolveClassMembers", enrolled, () =>
       withStub(prisma, "$transaction", async () => { calls++; throw knownError("P2003"); }, async () => {
-        await assert.rejects(GroupService.createGroup(classRef, [member.student_id]), { code: "P2003" });
+        await assert.rejects(GroupService.createGroup(classRef, [member.student_id], member.student_id), { code: "P2003" });
       }));
     assert.equal(calls, 1);
+  });
+});
+
+describe("GroupService.getStudentGroup", () => {
+  it("replies with each member's group, NIM and name, and not their Binusian ID", async () => {
+    const saved = [
+      { id: 7, ...classRef, group: 3, ...member },
+      { id: 8, ...classRef, group: 3, student_id: "2701000002", student_name: "Budi", student_binusian_id: "BN002" },
+    ];
+    const model = prisma.temporaryGroup as unknown as Record<string, unknown>;
+    await withStub(model, "findFirst", async ({ select }: { select?: Record<string, boolean> }) => pick(saved[0]!, select), () =>
+      withStub(model, "findMany", async ({ select }: { select?: Record<string, boolean> }) =>
+        saved.map((row) => pick(row, select)), async () => {
+        assert.deepEqual(await GroupService.getStudentGroup(classRef, member.student_id), [
+          { group: 3, student_id: member.student_id, student_name: member.student_name },
+          { group: 3, student_id: "2701000002", student_name: "Budi" },
+        ]);
+      }));
   });
 });
 

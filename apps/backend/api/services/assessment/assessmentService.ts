@@ -1,16 +1,24 @@
 import { prisma } from "../../prisma/client.js";
+import { retryOnDeadlock } from "../../utils/database/retryOnDeadlock.js";
 import { ServiceError } from "../../utils/response/response.js";
+import { ProjectStatus } from "../project/projectStatus.js";
 
 export interface GradeClassInput {
     semester_id: string;
     course_id: string;
     class: string;
     lecturer_id: string;
-    assessments: { project_id: string; grade: number; reason?: string | undefined }[];
+    /** `version` is the project's version when the lecturer's page loaded it. */
+    assessments: { project_id: string; version: number; grade: number; reason?: string | undefined }[];
 }
 
 export default class AssessmentService {
-    /** Grades every project of the class, marks them Graded (2) and finalizes the class, in one transaction. */
+    /**
+     * Grades every project of the class, moves them from Submitted to Graded
+     * and finalizes the class, in one transaction. If any project is no longer
+     * Submitted, or was resubmitted after the lecturer's page loaded it, nothing
+     * is written (409).
+     */
     static async gradeClass(params: GradeClassInput, authenticatedLecturerId: string) {
         if (!authenticatedLecturerId.trim()) {
             throw new ServiceError("Unauthorized", 401);
@@ -21,7 +29,7 @@ export default class AssessmentService {
             throw new ServiceError("Assessment project IDs must be unique positive integers");
         }
 
-        return prisma.$transaction(async (tx) => {
+        return retryOnDeadlock(() => prisma.$transaction(async (tx) => {
             const assignment = await tx.classTransaction.findFirst({
                 where: {
                     semester_id: params.semester_id,
@@ -43,30 +51,46 @@ export default class AssessmentService {
                         course_id: params.course_id,
                         class: params.class,
                     },
-                    select: { project_id: true },
+                    select: { id: true },
                 });
                 if (classProjects.length !== projectIds.length) {
                     throw new ServiceError("Every assessed project must belong to this class", 403);
                 }
-            }
 
-            await Promise.all(params.assessments.map((assessment) =>
-                tx.assessment.create({
-                    data: {
+                // Move the status first, only from Submitted, and only for the
+                // version the lecturer's page showed. The UPDATE locks each row
+                // and checks its latest committed status and version, so a
+                // project graded or resubmitted by another request since the page
+                // loaded is caught here and the whole batch rolls back.
+                // It names the rows by id for the reason given in ProjectStatus.
+                const graded = await tx.projectDetail.updateMany({
+                    where: {
+                        id: { in: classProjects.map((project) => project.id) },
+                        status_id: ProjectStatus.Submitted,
+                        OR: params.assessments.map((assessment) => ({
+                            project_id: Number(assessment.project_id),
+                            version: assessment.version,
+                        })),
+                    },
+                    data: { status_id: ProjectStatus.Graded },
+                });
+                if (graded.count !== projectIds.length) {
+                    throw new ServiceError(
+                        "Some of these projects were graded or changed after the page loaded. Refresh the page and check them again.",
+                        409,
+                    );
+                }
+
+                const createdAt = new Date();
+                await tx.assessment.createMany({
+                    data: params.assessments.map((assessment) => ({
                         project_id: Number(assessment.project_id),
                         grade: assessment.grade,
                         reason: assessment.reason ?? "",
-                        created_at: new Date()
-                    }
-                })
-            ));
-
-            await Promise.all(params.assessments.map((assessment) =>
-                tx.projectDetail.update({
-                    where: { project_id: Number(assessment.project_id) },
-                    data: { status_id: 2 }
-                })
-            ));
+                        created_at: createdAt,
+                    })),
+                });
+            }
 
             return tx.class.create({
                 data: {
@@ -77,6 +101,6 @@ export default class AssessmentService {
                     finalized_at: new Date()
                 }
             });
-        });
+        }));
     }
 }

@@ -4,6 +4,7 @@ import { sendErrorResponse, sendSuccessResponse } from "../../utils/response/res
 import validateSchema from "../../utils/validator/validateSchema.js";
 import ProjectService from "../../services/project/projectService.js";
 import ProjectDashboardService from "../../services/project/projectDashboardService.js";
+import { CLASS_REF_MAX } from "../../services/student/studentService.js";
 
 const classQuery = {
     semester_id: z.string(),
@@ -27,20 +28,23 @@ export default class ProjectHandler {
                 lecturer_id: z.string(),
                 student_leader_id: z.string(),
                 title: z.string(),
-                semester_id: z.string(),
-                course_id: z.string(),
-                class: z.string(),
+                // The limits match project_detail's columns, so a longer value is a
+                // 400 here instead of a database error.
+                semester_id: z.string().max(CLASS_REF_MAX.semester_id),
+                course_id: z.string().max(CLASS_REF_MAX.course_id),
+                class: z.string().max(CLASS_REF_MAX.class),
                 github_link: z.string(),
                 project_link: z.string(),
                 documentation: z.string(),
                 video_link: z.string(),
                 thumbnail: z.string(),
                 description: z.string(),
-                status_id: z.number(),
+                // No status_id, is_disable or group_members: the server sets the
+                // state and takes the members from the reserved group, and Zod
+                // drops them if a client still sends them.
                 category_id: z.number(),
                 major_id: z.number(),
                 gallery: z.array(z.string()),
-                group_members: z.array(z.string()).optional(),
                 technology_ids: z.array(z.number()).refine(
                     (ids) => new Set(ids).size === ids.length,
                     "Duplicate technology IDs are not allowed"

@@ -126,7 +126,7 @@ describe("resource-level authorization boundaries", () => {
     mockTransaction(t, {
       projectDetail: {
         findUnique: async () => ({ major_id: 17 }),
-        update: async () => { writes.push("project"); return {}; },
+        updateMany: async () => { writes.push("project"); return { count: 1 }; },
       },
       hoPMajor: { findFirst: async () => null },
       outstandingProject: { create: async () => { writes.push("decision"); return {}; } },

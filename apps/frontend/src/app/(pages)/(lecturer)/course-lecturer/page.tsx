@@ -137,6 +137,9 @@ const Page = () => {
     const assessments = groupsClassData?.updatedProjects?.map(
       (project: any, index: number) => ({
         project_id: String(project.id),
+        // The version this page shows, so a project resubmitted since it
+        // loaded is refused instead of graded unseen.
+        version: project.projectDetail?.version,
         grade: Number(ratings[index]),
         reason: reasons[index],
       })
@@ -478,6 +481,7 @@ const Page = () => {
                               handleReasonChange(event.target.value, index)
                             }
                             value={reasons[index]}
+                            maxLength={4000}
                             className="w-auto"
                             placeholder="Reason will be deliver to SCC & HoP"
                           />

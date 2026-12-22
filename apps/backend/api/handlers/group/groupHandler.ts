@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import validateSchema from "../../utils/validator/validateSchema.js";
 import { sendErrorResponse, sendSuccessResponse } from "../../utils/response/response.js";
 import GroupService from "../../services/group/groupService.js";
+import { CLASS_REF_MAX } from "../../services/student/studentService.js";
 
 const classQuery = {
     semester_id: z.string(),
@@ -16,9 +17,9 @@ export default class GroupHandler {
             // The limits match temporary_group's and class_group_counter's
             // columns, so a longer value is a 400 here instead of a database error.
             const schema = z.object({
-                semester_id: z.string().max(100),
-                course_id: z.string().max(50),
-                class: z.string().max(20),
+                semester_id: z.string().max(CLASS_REF_MAX.semester_id),
+                course_id: z.string().max(CLASS_REF_MAX.course_id),
+                class: z.string().max(CLASS_REF_MAX.class),
                 student_ids: z.array(z.string()).or(z.string()),
             });
 
@@ -27,9 +28,14 @@ export default class GroupHandler {
                 return sendErrorResponse(res, validationResult.message);
             }
 
+            const claims = res.locals.authPayload as { nim?: unknown } | undefined;
+            if (typeof claims?.nim !== "string" || claims.nim.trim() === "") {
+                return sendErrorResponse(res, "Unauthorized", 401);
+            }
+
             const { student_ids, ...classRef } = validationResult.data;
             const studentIds = Array.isArray(student_ids) ? student_ids : [student_ids];
-            sendSuccessResponse(res, await GroupService.createGroup(classRef, studentIds));
+            sendSuccessResponse(res, await GroupService.createGroup(classRef, studentIds, claims.nim));
         } catch (error) {
             next(error);
         }

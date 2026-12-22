@@ -251,9 +251,6 @@ function PopUpInsert(props: PopUpInsertProps) {
     setDialogMessage(null);
     setLoading(true);
     const studentLeaderId = session?.nim ? session?.nim : "";
-    const groupMembersId = props.groupMembers.map(
-      (member: any) => member.student_id
-    );
     try {
       const result = await insertProject({
         lecturerId: props.lecturer_id ? props.lecturer_id : "",
@@ -272,7 +269,6 @@ function PopUpInsert(props: PopUpInsertProps) {
         categoryId,
         selectedTechnologies,
         majorId,
-        groupMembersId,
         group: props.groupMembers[0]?.group
           ? props.groupMembers[0]?.group
           : props.group,

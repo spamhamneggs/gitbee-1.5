@@ -40,10 +40,14 @@ const tokenFor = (tag: string) => {
   ).token;
 };
 let sessionToken = "";
+// Students with a session. A group has to include the student who creates it,
+// so tests about other members add one of the REQ students to the group.
+const signedInTags = ["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER", "REQ-NAMES", "REQ-BLANK", "REQ-SPACE", "REQ-REPLY"];
 
-const createGroup = (studentIds: string[]) => request(app)
+/** Creates the group as the seeded student `as` (a tag), CALLER by default. */
+const createGroup = (studentIds: string[], as = "CALLER") => request(app)
   .post("/api/group/student/insert")
-  .set("Authorization", `Bearer ${sessionToken}`)
+  .set("Authorization", `Bearer ${tokenFor(as)}`)
   .send({ semester_id: semesterId, course_id: courseId, class: className, student_ids: studentIds });
 const savedMembers = (studentIds: string[]) => prisma.temporaryGroup.findMany({
   where: { semester_id: semesterId, student_id: { in: studentIds } },
@@ -55,7 +59,8 @@ before(async () => {
   await prisma.user.createMany({ data: [
     { email: `ayu@${emailDomain}`, name: "Ayu User", role: "Student", user_type: "student", student_id: nim("A"), binusian_id: `BN-${suffix}` },
     { email: `budi@${emailDomain}`, name: "Budi User", role: "Student", user_type: "student", student_id: nim("B"), binusian_id: null },
-    ...["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"].map((tag) => ({
+    { email: `indah@${emailDomain}`, name: "Indah User", role: "Student", user_type: "student", student_id: nim("I"), binusian_id: `BNI-${suffix}` },
+    ...signedInTags.map((tag) => ({
       email: studentEmail(tag),
       name: "Group Test Student",
       role: "Student",
@@ -65,7 +70,7 @@ before(async () => {
       microsoft_subject: `test-microsoft-subject-${tag}`,
     })),
   ] });
-  for (const tag of ["CALLER", "DELETE-A", "DELETE-B", "OUTSIDER"]) {
+  for (const tag of signedInTags) {
     const user = await prisma.user.findUnique({ where: { email: studentEmail(tag) }, select: { id: true, email: true } });
     if (!user) throw new Error(`Failed to seed test student ${tag}`);
     studentUsers.set(tag, user);
@@ -84,6 +89,11 @@ before(async () => {
     roster(nim("G"), "Gita Roster"),
     roster(nim("DELETE-A"), "Deletion Student A"),
     roster(nim("DELETE-B"), "Deletion Student B"),
+    roster(nim("REQ-NAMES"), "Requester Names"),
+    roster(nim("REQ-BLANK"), "Requester Blank"),
+    roster(nim("REQ-SPACE"), "Requester Space"),
+    roster(nim("REQ-REPLY"), "Requester Reply"),
+    roster(nim("I"), "Indah Roster"),
     // A trailing space, as the Excel enrolment import keeps from a string cell.
     roster(`${nim("H")} `, "Hana Roster"),
   ] });
@@ -104,7 +114,7 @@ describe("group members and names from the local database", {
 }, () => {
   it("names members from the user row, then the roster, then the NIM", async () => {
     const ids = [nim("A"), nim("B"), nim("C"), nim("D")];
-    const response = await createGroup(ids);
+    const response = await createGroup([nim("REQ-NAMES"), ...ids], "REQ-NAMES");
     assert.equal(response.status, 200, JSON.stringify(response.body));
 
     const rows = await savedMembers(ids);
@@ -118,11 +128,48 @@ describe("group members and names from the local database", {
     assert.equal(new Set(rows.map((row) => row.group)).size, 1);
   });
 
+  it("tells the student their group's number and members, but not the members' Binusian IDs", async () => {
+    const response = await createGroup([nim("REQ-REPLY"), nim("I")], "REQ-REPLY");
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const group = response.body.data[0].group as number;
+    const byNim = <T extends { student_id: string }>(rows: T[]) =>
+      [...rows].sort((a, b) => a.student_id.localeCompare(b.student_id));
+    const expected = byNim([
+      { group, student_id: nim("REQ-REPLY"), student_name: "Group Test Student" },
+      { group, student_id: nim("I"), student_name: "Indah User" },
+    ]);
+    assert.deepEqual(byNim(response.body.data), expected);
+
+    // The page reads the group back the same way.
+    const current = await request(app).get("/api/group/student/current")
+      .set("Authorization", `Bearer ${tokenFor("REQ-REPLY")}`)
+      .query({ semester_id: semesterId, course_id: courseId, class: className, student_id: nim("REQ-REPLY") });
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    assert.deepEqual(byNim(current.body.data), expected);
+
+    // The saved row keeps the ID for the project upload to copy.
+    assert.deepEqual((await savedMembers([nim("I")])).map((row) => row.student_binusian_id), [`BNI-${suffix}`]);
+  });
+
   it("rejects students who are not on this class's roster, and saves nothing", async () => {
-    const response = await createGroup([nim("F"), nim("E"), nim("Z")]);
+    const response = await createGroup([nim("CALLER"), nim("F"), nim("E"), nim("Z")]);
     assert.equal(response.status, 400);
     assert.equal(response.body.errors, `Not enrolled in this class: ${nim("E")}, ${nim("Z")}`);
-    assert.equal((await savedMembers([nim("F"), nim("E"), nim("Z")])).length, 0);
+    assert.equal((await savedMembers([nim("CALLER"), nim("F"), nim("E"), nim("Z")])).length, 0);
+  });
+
+  it("refuses a group that doesn't include the signed-in student, and saves nothing", async () => {
+    const response = await createGroup([nim("F")]);
+    assert.equal(response.status, 403, JSON.stringify(response.body));
+    assert.equal(response.body.errors, "You can only create a group that includes you.");
+    assert.equal((await savedMembers([nim("F")])).length, 0);
+  });
+
+  it("refuses a student outside the class without saying which listed students take it", async () => {
+    const response = await createGroup([nim("OUTSIDER"), nim("F"), nim("E")], "OUTSIDER");
+    assert.equal(response.status, 403, JSON.stringify(response.body));
+    assert.equal(response.body.errors, "You aren't enrolled in this class.");
+    assert.equal((await savedMembers([nim("OUTSIDER"), nim("F"), nim("E")])).length, 0);
   });
 
   it("rejects a member listed twice, ignoring case and spaces, and saves nothing", async () => {
@@ -133,14 +180,14 @@ describe("group members and names from the local database", {
   });
   it("ignores blank member slots and saves the ID as requested", async () => {
     const requested = nim("G").toUpperCase();
-    const response = await createGroup([requested, "", "  "]);
+    const response = await createGroup([nim("REQ-BLANK"), requested, "", "  "], "REQ-BLANK");
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const rows = await savedMembers([nim("G")]);
     assert.deepEqual(rows.map((row) => [row.student_id, row.student_name]), [[requested, "Gita Roster"]]);
   });
 
   it("saves the requested NIM when the roster's copy has a trailing space, and still marks the student as taken", async () => {
-    const response = await createGroup([nim("H")]);
+    const response = await createGroup([nim("REQ-SPACE"), nim("H")], "REQ-SPACE");
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const rows = await savedMembers([nim("H")]);
     assert.deepEqual(rows.map((row) => [row.student_id, row.student_name]), [[nim("H"), "Hana Roster"]]);
@@ -165,7 +212,7 @@ describe("group members and names from the local database", {
 
   it("allows a student to remove only a group they belong to", async () => {
     const ids = [nim("DELETE-A"), nim("DELETE-B")];
-    const created = await createGroup(ids);
+    const created = await createGroup(ids, "DELETE-A");
     assert.equal(created.status, 200, JSON.stringify(created.body));
     const group = created.body.data[0].group as number;
     const where = { semester_id: semesterId, course_id: courseId, class: className, group };

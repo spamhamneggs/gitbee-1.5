@@ -5,6 +5,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
 import { errorHandler } from "../api/middlewares/errorMiddleware.js";
+import { deleteProjectsInSemester, ensureProjectStatuses } from "./projectFixtures.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 process.env.DATABASE_URL = databaseUrl ?? "mysql://test:test@127.0.0.1:3306/test";
@@ -29,7 +30,6 @@ const semesterId = `sem-${suffix}`;
 const courseId = `COMP-${suffix}`;
 const className = "T01";
 
-let statusId = 0;
 let categoryId = 0;
 let majorId = 0;
 let technologyId = 0;
@@ -51,11 +51,9 @@ const payload = () => ({
   video_link: "https://example.com/video",
   thumbnail: "https://example.com/thumb.png",
   description: "concurrency regression fixture",
-  status_id: statusId,
   category_id: categoryId,
   major_id: majorId,
   gallery: ["https://example.com/img.png"],
-  group_members: [`M-${suffix}`],
   technology_ids: [technologyId],
   group: 1
 });
@@ -109,7 +107,7 @@ const reserveGroup = (group: number, studentIds: string[]) => prisma.temporaryGr
 
 before(async () => {
   if (!databaseUrl) return;
-  statusId = (await prisma.status.create({ data: { name: `status-${suffix}` } })).id;
+  await ensureProjectStatuses(prisma);
   categoryId = (await prisma.category.create({ data: { name: `category-${suffix}` } })).id;
   majorId = (await prisma.major.create({ data: { name: `major-${suffix}` } })).id;
   technologyId = (await prisma.technology.create({ data: { name: `technology-${suffix}` } })).id;
@@ -123,17 +121,27 @@ before(async () => {
     },
   });
   lecturerToken = createLocalToken(lecturer).token;
+  // A project's lecturer has to teach its class.
+  await prisma.classTransaction.createMany({
+    data: [
+      ...[className, "R0", "R1", "R2", "R3", "R4", "WSPACE"].map((classId) => ({ classId, code: lecturerId })),
+      { classId: className, code: altLecturerId },
+    ].map(({ classId, code }) => ({
+      semester_id: semesterId, lecturer_code: code, lecturer_name: code, course_code: courseId,
+      course_name: "Concurrent submit", class: classId, location: "Test",
+    })),
+  });
   await reserveGroup(1, [leaderId, `M-${suffix}`]);
   await reserveGroup(3, [`A-${suffix}`]);
 });
 
 after(async () => {
   if (databaseUrl) {
-    await prisma.project.deleteMany({ where: { lecturer_id: { in: [lecturerId, altLecturerId] } } });
+    await deleteProjectsInSemester(prisma, semesterId);
     await prisma.temporaryGroup.deleteMany({ where: { semester_id: semesterId } });
     await prisma.classGroupCounter.deleteMany({ where: { semester_id: semesterId } });
     await prisma.studentListTransaction.deleteMany({ where: { semester_id: semesterId } });
-    await prisma.status.deleteMany({ where: { id: statusId } });
+    await prisma.classTransaction.deleteMany({ where: { semester_id: semesterId } });
     await prisma.category.deleteMany({ where: { id: categoryId } });
     await prisma.major.deleteMany({ where: { id: majorId } });
     await prisma.technology.deleteMany({ where: { id: technologyId } });
@@ -189,27 +197,28 @@ describe("project insert concurrency against MySQL", {
   });
 
   it("fills member names from the group roster when there is no user row", async () => {
+    const group = 5;
+    const submitterId = `N-${suffix}`;
     const rosterStudentId = `R-${suffix}`;
-    await prisma.temporaryGroup.create({
-      data: {
-        semester_id: semesterId,
-        course_id: courseId,
-        class: className,
-        group: 1,
-        student_id: rosterStudentId,
-        student_name: "Roster Student",
-        student_binusian_id: "BN-ROSTER"
-      }
+    await prisma.temporaryGroup.createMany({
+      data: [
+        { student_id: submitterId, student_name: "Roster Name For Submitter", student_binusian_id: "BN-SUBMITTER" },
+        { student_id: rosterStudentId, student_name: "Roster Student", student_binusian_id: "BN-ROSTER" },
+      ].map((member) => ({ ...groupWhere(), group, ...member })),
     });
 
-    const response = await submit({ ...payload(), group_members: [rosterStudentId] });
+    const response = await submit({ ...payload(), group, student_leader_id: submitterId });
 
     assert.equal(response.status, 200, JSON.stringify(response.body));
 
-    const members = await prisma.projectGroup.findMany({ where: { student_id: rosterStudentId } });
-    assert.equal(members.length, 1);
-    assert.equal(members[0].student_name, "Roster Student");
-    assert.equal(members[0].student_binusian_id, "BN-ROSTER");
+    const members = await prisma.projectGroup.findMany({
+      where: { project_id: response.body.data.newProject.id }, orderBy: { id: "asc" },
+    });
+    assert.deepEqual(members.map((row) => [row.student_id, row.student_name, row.student_binusian_id]), [
+      // The submitter has a user row (with no binusian ID); the other member doesn't.
+      [submitterId, `Project Test Student ${submitterId}`, "BN-SUBMITTER"],
+      [rosterStudentId, "Roster Student", "BN-ROSTER"],
+    ]);
   });
 
   it("rejects an outsider's first submission and leaves the reserved group able to submit", async () => {
@@ -221,17 +230,13 @@ describe("project insert concurrency against MySQL", {
     const roster = await prisma.temporaryGroup.findMany({ where });
     const projectsBefore = await prisma.project.count({ where: { lecturer_id: lecturerId } });
 
-    const rejected = await submit({
-      ...payload(), group, student_leader_id: outsiderId, group_members: [memberId, outsiderId],
-    });
+    const rejected = await submit({ ...payload(), group, student_leader_id: outsiderId });
     assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
     assert.equal(await prisma.projectDetail.count({ where }), 0);
     assert.equal(await prisma.project.count({ where: { lecturer_id: lecturerId } }), projectsBefore);
     assert.deepEqual(await prisma.temporaryGroup.findMany({ where }), roster);
 
-    const accepted = await submit({
-      ...payload(), group, student_leader_id: memberId, group_members: [memberId],
-    });
+    const accepted = await submit({ ...payload(), group, student_leader_id: memberId });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     assert.equal(accepted.body.data.newProject.student_leader_id, memberId);
     assert.equal(await prisma.projectDetail.count({ where }), 1);
@@ -242,9 +247,7 @@ describe("project insert concurrency against MySQL", {
     const group = 8;
     const studentId = `unreserved-${suffix}`;
     const projectsBefore = await prisma.project.count({ where: { lecturer_id: lecturerId } });
-    const rejected = await submit({
-      ...payload(), group, student_leader_id: studentId, group_members: [studentId],
-    });
+    const rejected = await submit({ ...payload(), group, student_leader_id: studentId });
     assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
     assert.equal(await prisma.projectDetail.count({ where: { ...groupWhere(), group } }), 0);
     assert.equal(await prisma.project.count({ where: { lecturer_id: lecturerId } }), projectsBefore);
@@ -266,9 +269,7 @@ describe("project insert concurrency against MySQL", {
   it("keeps member names across a resubmit after the roster is cleared", async () => {
     const group = 2;
     const memberId = `P-${suffix}`;
-    const resubmit = () => submit({
-      ...payload(), group, student_leader_id: leaderId, group_members: [leaderId, memberId],
-    });
+    const resubmit = () => submit({ ...payload(), group, student_leader_id: leaderId });
 
     await prisma.temporaryGroup.createMany({
       data: [
@@ -314,13 +315,13 @@ describe("project insert concurrency against MySQL", {
     const group = 3;
     const memberId = `A-${suffix}`;
 
-    const first = await submit({ ...payload(), group, student_leader_id: memberId, group_members: [memberId] });
+    const first = await submit({ ...payload(), group, student_leader_id: memberId });
     assert.equal(first.status, 200, JSON.stringify(first.body));
 
     const second = await request(app)
       .post("/api/project/insert")
       .set("Cookie", `${process.env.COOKIE_NAME}=${await tokenFor(memberId)}`)
-      .send({ ...payload(), group, lecturer_id: altLecturerId, student_leader_id: memberId, group_members: [memberId] });
+      .send({ ...payload(), group, lecturer_id: altLecturerId, student_leader_id: memberId });
     assert.equal(second.status, 200, JSON.stringify(second.body));
 
     const details = await prisma.projectDetail.count({
@@ -334,9 +335,9 @@ describe("project insert concurrency against MySQL", {
     // Reserved here, not in before(): the leader waits in group 1 until its
     // submission above clears them, and a student waits in one group per class.
     await reserveGroup(6, [leaderId, memberId]);
-    const first = await submit({ ...payload(), group: 6, group_members: [memberId] });
+    const first = await submit({ ...payload(), group: 6 });
     assert.equal(first.status, 200, JSON.stringify(first.body));
-    const second = await submit({ ...payload(), group: 6, student_leader_id: memberId, group_members: [leaderId] });
+    const second = await submit({ ...payload(), group: 6, student_leader_id: memberId });
     assert.equal(second.status, 200, JSON.stringify(second.body));
     assert.equal(second.body.data.newProject.student_leader_id, memberId);
     assert.equal(await prisma.projectDetail.count({ where: { ...groupWhere(), group: 6 } }), 1);
@@ -347,17 +348,17 @@ describe("project insert concurrency against MySQL", {
     const firstMember = `A-${suffix}`;
     const otherMember = `O-${suffix}`;
 
-    await prisma.temporaryGroup.createMany({ data: [firstMember, otherMember].map((student_id) => ({
-      ...groupWhere(), group, student_id, student_name: student_id, student_binusian_id: student_id,
-    })) });
-    const first = await submit({ ...payload(), group, student_leader_id: firstMember, group_members: [firstMember] });
+    await reserveGroup(group, [firstMember]);
+    const first = await submit({ ...payload(), group, student_leader_id: firstMember });
     assert.equal(first.status, 200, JSON.stringify(first.body));
+    // A second group with the same number reserves it after the first one submitted.
+    await reserveGroup(group, [otherMember]);
     const projectId = first.body.data.newProject.id;
     const assessment = await prisma.assessment.create({ data: {
       project_id: projectId, grade: 5, reason: "Must survive a conflicting submit",
     } });
 
-    const second = await submit({ ...payload(), group, student_leader_id: otherMember, group_members: [otherMember] });
+    const second = await submit({ ...payload(), group, student_leader_id: otherMember });
     assert.equal(second.status, 409, JSON.stringify(second.body));
     assert.ok(await prisma.project.findUnique({ where: { id: projectId } }));
     assert.ok(await prisma.assessment.findUnique({ where: { id: assessment.id } }));
@@ -386,8 +387,7 @@ describe("project insert concurrency against MySQL", {
       for (const response of groups) assert.equal(response.status, 200, JSON.stringify(response.body));
       assert.notEqual(groups[0]!.body.data[0].group, groups[1]!.body.data[0].group);
       const submissions = await Promise.all(students.map((student_id, i) => submit({
-        ...payload(), class: classId, group: groups[i]!.body.data[0].group,
-        student_leader_id: student_id, group_members: [student_id],
+        ...payload(), class: classId, group: groups[i]!.body.data[0].group, student_leader_id: student_id,
       })));
       for (const response of submissions) assert.equal(response.status, 200, JSON.stringify(response.body));
       assert.equal(await prisma.projectDetail.count({ where: { semester_id: semesterId, class: classId } }), 2);
@@ -425,8 +425,7 @@ describe("project insert concurrency against MySQL", {
     assert.deepEqual(savedIds, [leader, member]);
 
     const response = await submit({
-      ...payload(), class: "WSPACE", group: group.body.data[0].group,
-      student_leader_id: leader, group_members: savedIds,
+      ...payload(), class: "WSPACE", group: group.body.data[0].group, student_leader_id: leader,
     });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const projectMembers = await prisma.projectGroup.findMany({
