@@ -2,21 +2,22 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { InteractionRequiredAuthError } from "@azure/msal-browser";
 import ts from "typescript";
 
 const source = await readFile(new URL("../src/app/(pages)/login/microsoft/page.tsx", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
+const authSource = await readFile(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
+const { outputText: authOutputText } = ts.transpileModule(authSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+});
+const realAuth = {};
+runInNewContext(authOutputText, { exports: realAuth, process });
+
 const storedSession = { nim: "D5001", activeRole: "Admin", authMethod: "local" };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-class InteractionRequiredAuthError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "InteractionRequiredAuthError";
-  }
-}
 
 function elements(node) {
   if (Array.isArray(node)) return node.flatMap(elements);
@@ -74,14 +75,8 @@ function pageHarness(getSession, bypass = false, overrides = {}) {
     "@azure/msal-react": { useMsal: () => msal },
     "@/app/context/AuthContext": { useAuth: () => context },
     "@/lib/auth": {
+      ...realAuth,
       SSO_BYPASS_ENABLED: bypass,
-      MICROSOFT_SCOPES: ["openid", "profile", "email", "user.read"],
-      isInteractionRequired: (error) =>
-        typeof error === "object" &&
-        error !== null &&
-        "name" in error &&
-        error.name === "InteractionRequiredAuthError",
-      dashboardPathForRole: (role) => ({ Admin: "/dashboard-admin", Lecturer: "/dashboard-lecturer" })[role],
     },
     "../actions": {
       getSession,
@@ -263,14 +258,18 @@ test("Microsoft SSO shows an error state for failed login, unhandled roles, and 
   assert.match(text(elements(unknownTree).find((n) => n.props?.role === "alert")), /MysteryRole/);
   unknownRole.unmount();
 
-  // 3. Unexpected token acquisition error shows an error state instead of spinning forever
+  // 3. Unexpected token acquisition error shows a plain message without leaking raw MSAL details
   const tokenError = pageHarness(async () => null, false, {
     session: null,
     msal: {
       inProgress: "none",
       accounts: [account],
       instance: {
-        async acquireTokenSilent() { throw new Error("Network timeout"); },
+        async acquireTokenSilent() {
+          throw new Error(
+            "invalid_request: Error(s): 900144 - Timestamp: 2026-01-01 - Description: AADSTS900144 - Correlation ID: 1234"
+          );
+        },
       },
     },
   });
@@ -278,6 +277,45 @@ test("Microsoft SSO shows an error state for failed login, unhandled roles, and 
   await settle();
   const errorTree = tokenError.render();
   assert.deepEqual(tokenError.paths, []);
-  assert.match(text(elements(errorTree).find((n) => n.props?.role === "alert")), /Network timeout/);
+  const alertMessage = text(elements(errorTree).find((n) => n.props?.role === "alert"));
+  assert.equal(alertMessage, "Microsoft sign-in failed. Please try again.");
+  assert.doesNotMatch(alertMessage, /invalid_request|AADSTS900144|Correlation ID/);
   tokenError.unmount();
+});
+
+test("isInteractionRequired matches InteractionRequiredAuthError, listed MSAL error codes, and rejects unrelated errors", () => {
+  const { isInteractionRequired } = realAuth;
+
+  // Real MSAL InteractionRequiredAuthError (even with an unlisted error code)
+  assert.equal(
+    isInteractionRequired(new InteractionRequiredAuthError("custom_code", "Prompt needed")),
+    true
+  );
+  assert.equal(isInteractionRequired({ name: "InteractionRequiredAuthError" }), true);
+
+  // Each listed MSAL errorCode on both Error objects and plain error-like objects
+  for (const code of [
+    "interaction_required",
+    "consent_required",
+    "login_required",
+    "no_tokens_found",
+  ]) {
+    assert.equal(isInteractionRequired({ errorCode: code }), true, `plain object ${code}`);
+    const err = Object.assign(new Error("silent token refresh failed"), {
+      name: "BrowserAuthError",
+      errorCode: code,
+    });
+    assert.equal(isInteractionRequired(err), true, `Error instance ${code}`);
+  }
+
+  // Unrelated errors and non-objects
+  assert.equal(isInteractionRequired(new Error("Network timeout")), false);
+  assert.equal(
+    isInteractionRequired({ name: "BrowserAuthError", errorCode: "invalid_request" }),
+    false
+  );
+  assert.equal(isInteractionRequired({ errorCode: 123 }), false);
+  assert.equal(isInteractionRequired(null), false);
+  assert.equal(isInteractionRequired(undefined), false);
+  assert.equal(isInteractionRequired("interaction_required"), false);
 });

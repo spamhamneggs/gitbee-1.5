@@ -127,17 +127,9 @@ const Page = () => {
             }
           }
           console.error("An error occurred while acquiring Microsoft token:", error);
-          const errorMessage =
-            typeof error === "object" &&
-            error !== null &&
-            "message" in error &&
-            typeof error.message === "string" &&
-            error.message.trim()
-              ? error.message
-              : "Could not verify your Microsoft session. Please try signing in again.";
           setLoginError({
             title: "Sign-in failed",
-            message: errorMessage,
+            message: "Microsoft sign-in failed. Please try again.",
           });
           return;
         }
