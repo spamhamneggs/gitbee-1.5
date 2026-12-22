@@ -12,12 +12,15 @@ export interface GradeClassInput {
     assessments: { project_id: string; version: number; grade: number; reason?: string | undefined }[];
 }
 
+const PAGE_OUT_OF_DATE =
+    "Some of this class's projects were uploaded, changed or graded after the page loaded, so nothing was saved. Check them and finalize again.";
+
 export default class AssessmentService {
     /**
      * Grades every project of the class, moves them from Submitted to Graded
      * and finalizes the class, in one transaction. If any project is no longer
-     * Submitted, or was resubmitted after the lecturer's page loaded it, nothing
-     * is written (409).
+     * Submitted, or was resubmitted after the lecturer's page loaded it, or a
+     * Submitted project isn't in the list, nothing is written (409).
      */
     static async gradeClass(params: GradeClassInput, authenticatedLecturerId: string) {
         if (!authenticatedLecturerId.trim()) {
@@ -43,14 +46,14 @@ export default class AssessmentService {
                 throw new ServiceError("You are not assigned to this class", 403);
             }
 
+            const inThisClass = {
+                semester_id: params.semester_id,
+                course_id: params.course_id,
+                class: params.class,
+            };
             if (projectIds.length > 0) {
                 const classProjects = await tx.projectDetail.findMany({
-                    where: {
-                        project_id: { in: projectIds },
-                        semester_id: params.semester_id,
-                        course_id: params.course_id,
-                        class: params.class,
-                    },
+                    where: { project_id: { in: projectIds }, ...inThisClass },
                     select: { id: true },
                 });
                 if (classProjects.length !== projectIds.length) {
@@ -75,10 +78,7 @@ export default class AssessmentService {
                     data: { status_id: ProjectStatus.Graded },
                 });
                 if (graded.count !== projectIds.length) {
-                    throw new ServiceError(
-                        "Some of these projects were graded or changed after the page loaded. Refresh the page and check them again.",
-                        409,
-                    );
+                    throw new ServiceError(PAGE_OUT_OF_DATE, 409);
                 }
 
                 const createdAt = new Date();
@@ -90,6 +90,18 @@ export default class AssessmentService {
                         created_at: createdAt,
                     })),
                 });
+            }
+
+            // The page lists every project of the class, so one that is still
+            // Submitted here was uploaded after the page loaded. Finalizing now
+            // would leave it without a grade. Graded projects don't have to be
+            // listed, so one uploaded after the class was finalized can still be
+            // graded.
+            const notListed = await tx.projectDetail.count({
+                where: { ...inThisClass, status_id: ProjectStatus.Submitted },
+            });
+            if (notListed > 0) {
+                throw new ServiceError(PAGE_OUT_OF_DATE, 409);
             }
 
             return tx.class.create({

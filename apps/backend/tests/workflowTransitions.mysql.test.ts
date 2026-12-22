@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { after, before, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import express from "express";
 import cookieParser from "cookie-parser";
@@ -26,9 +26,8 @@ const run = randomBytes(5).toString("hex");
 const domain = `workflow-${run}.example.test`;
 const semesterId = `wf-${run}`;
 const courseId = `WF-${run}`;
-const className = "WF01";
 const lecturerCode = `WFL-${run}`;
-// Teaches another class of the course, not this one.
+// Teaches another class of the course, not the tests' own.
 const otherLecturerCode = `WFO-${run}`;
 const { Submitted, Graded, Reviewed, Finalized } = ProjectStatus;
 
@@ -55,6 +54,20 @@ const student = async (studentId: string) => {
   userIds.push(user.id);
   studentTokens.set(studentId, createLocalToken(user).token);
   return studentId;
+};
+
+let className = "";
+let classes = 100;
+/**
+ * Moves on to a new class of the lecturer's. Finalizing a class has to grade
+ * every project still Submitted in it, so tests can't share one.
+ */
+const newClass = async () => {
+  className = `WF${++classes}`;
+  await prisma.classTransaction.create({ data: {
+    semester_id: semesterId, course_code: courseId, course_name: "Workflow", location: "Test",
+    lecturer_code: lecturerCode, lecturer_name: "Workflow Lecturer", class: className,
+  } });
 };
 
 let nextGroup = 1;
@@ -202,6 +215,7 @@ const steps = {
     return { id, send: () => decide(id), result: { status: Finalized, outstanding: 1 } };
   },
   "a grading": async () => {
+    await newClass();
     const { id } = await createProject(Submitted);
     return { id, send: () => grade([id]), result: { status: Graded, grade: 5 } };
   },
@@ -259,12 +273,10 @@ before(async () => {
   tokens.hop = await staff("HoP", `WFH-${run}`);
   const hop = await prisma.user.findUniqueOrThrow({ where: { email: `wfh-${run}@${domain}` } });
   await prisma.hoPMajor.create({ data: { user_id: hop.id, major_id: majorId } });
-  await prisma.classTransaction.createMany({
-    data: [
-      { lecturer_code: lecturerCode, lecturer_name: "Workflow Lecturer", class: className },
-      { lecturer_code: otherLecturerCode, lecturer_name: "Other Lecturer", class: "WF02" },
-    ].map((row) => ({ ...row, semester_id: semesterId, course_code: courseId, course_name: "Workflow", location: "Test" })),
-  });
+  await prisma.classTransaction.create({ data: {
+    semester_id: semesterId, course_code: courseId, course_name: "Workflow", location: "Test",
+    lecturer_code: otherLecturerCode, lecturer_name: "Other Lecturer", class: "WF02",
+  } });
 });
 
 after(async () => {
@@ -285,6 +297,8 @@ after(async () => {
 describe("workflow state transitions against MySQL", {
   skip: databaseUrl ? false : "set TEST_DATABASE_URL to a migrated test database",
 }, () => {
+  beforeEach(newClass);
+
   it("walks a project through every step once, then refuses each step again", async () => {
     const leader = await student(`WA-${run}`);
     await reserve(leader, 900);
@@ -338,7 +352,7 @@ describe("workflow state transitions against MySQL", {
 
     const response = await grade([reviewed.id]);
     assert.equal(response.status, 409);
-    assert.match(response.body.errors, /were graded or changed/);
+    assert.match(response.body.errors, /changed or graded after the page loaded/);
     // One graded project fails the whole batch, so the fresh one stays ungraded.
     assert.equal((await grade([fresh.id, reviewed.id])).status, 409);
 
@@ -507,6 +521,7 @@ describe("workflow state transitions against MySQL", {
 
   it("grades only the version the lecturer saw, and keeps the grade, when a resubmission and the grading run at once", async () => {
     for (let round = 0; round < 5; round++) {
+      await newClass();
       const member = await student(`WF${round}-${run}`);
       const project = await createProject(Submitted, { member });
       // The lecturer's page has version 1 when both requests go out.
@@ -542,7 +557,7 @@ describe("workflow state transitions against MySQL", {
 
     const stale = await grade([unchanged.id, projectId], 5, [loaded.get(unchanged.id)!, loaded.get(projectId)!]);
     assert.equal(stale.status, 409, JSON.stringify(stale.body));
-    assert.match(stale.body.errors, /changed after the page loaded/);
+    assert.match(stale.body.errors, /changed or graded after the page loaded/);
     // The whole batch is refused, so the unchanged project isn't graded either.
     assert.deepEqual(await state(projectId), {
       status: Submitted, title: swappedTitle, isDisable: 0, grade: null, recommended: null, outstanding: null,
@@ -567,6 +582,45 @@ describe("workflow state transitions against MySQL", {
     assert.deepEqual(await state(projectId), {
       status: Graded, title: swappedTitle, isDisable: 0, grade: 5, recommended: null, outstanding: null,
     });
+  });
+
+  it("refuses to finalize without a project uploaded after the page loaded, until the page is reloaded", async () => {
+    const onPage = await createProject(Submitted);
+    const loaded = await loadClassPage();
+    const leader = await student(`WZ-${run}`);
+    await reserve(leader, 915);
+    const late = await submit(leader, 915);
+    assert.equal(late.status, 200, JSON.stringify(late.body));
+    const lateId: number = late.body.data.newProject.id;
+
+    // This used to finalize the class and leave the late project without a grade.
+    for (const listed of [[onPage.id], []]) {
+      const refused = await grade(listed, 5, listed.map((id) => loaded.get(id)!));
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.match(refused.body.errors, /uploaded, changed or graded after the page loaded/);
+    }
+    assert.equal((await state(onPage.id))?.status, Submitted);
+    assert.equal((await state(onPage.id))?.grade, null);
+    assert.equal(await prisma.class.count({ where: { semester_id: semesterId, class: className } }), 0);
+
+    const reloaded = await loadClassPage();
+    assert.deepEqual([...reloaded.keys()].sort((a, b) => a - b), [onPage.id, lateId]);
+    const graded = await grade([...reloaded.keys()], 5, [...reloaded.values()]);
+    assert.equal(graded.status, 200, JSON.stringify(graded.body));
+    assert.equal((await state(onPage.id))?.grade, 5);
+    assert.equal((await state(lateId))?.grade, 5);
+  });
+
+  it("still grades a project uploaded after the class was finalized", async () => {
+    const first = await createProject(Submitted);
+    assert.equal((await grade([first.id])).status, 200);
+
+    // The class's other projects already have a grade, so they aren't in the list.
+    const late = await createProject(Submitted);
+    const graded = await grade([late.id], 4);
+    assert.equal(graded.status, 200, JSON.stringify(graded.body));
+    assert.equal((await state(late.id))?.grade, 4);
+    assert.equal((await state(first.id))?.grade, 5);
   });
 
   it("saves the reserved group as the members and ignores a member list in the request", async () => {
@@ -730,7 +784,7 @@ describe("workflow state transitions against MySQL", {
     assert.deepEqual([detail.semester_id, detail.course_id, detail.class], [semesterId, courseId, className]);
 
     // A resubmit spelled another way doesn't change them.
-    const again = await submit(leader, 910, { lecturer_id: `${lecturerCode.toLowerCase()} `, class: "wF01" });
+    const again = await submit(leader, 910, { lecturer_id: `${lecturerCode.toLowerCase()} `, class: className.replace("W", "w") });
     assert.equal(again.status, 200, JSON.stringify(again.body));
     const saved = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, include: { projectDetail: true } });
     assert.equal(saved.lecturer_id, lecturerCode);

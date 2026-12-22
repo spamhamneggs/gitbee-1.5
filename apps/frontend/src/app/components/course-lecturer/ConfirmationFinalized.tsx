@@ -3,6 +3,8 @@ import React from "react";
 interface ConfirmationFinalzedProps {
   setShowConfirmationFinalized: (value: boolean) => void;
   ratings: any;
+  /** For each project, a warning that it was uploaded after the page opened, or "". */
+  uploadNotes: string[];
   groupsClassData: any;
   handleFinalize: any;
 }
@@ -38,6 +40,11 @@ const ConfirmationFinalized = (props: ConfirmationFinalzedProps) => {
                     of 5
                   </h3>
                 </div>
+                {props.uploadNotes[index] && (
+                  <p className="text-sm font-semibold text-red-500">
+                    {props.uploadNotes[index]}
+                  </p>
+                )}
               </li>
             )
           )}

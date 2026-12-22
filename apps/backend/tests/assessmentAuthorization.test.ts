@@ -30,6 +30,7 @@ const mockTransaction = (
     projectDetail: {
       findMany: async () => projectIds.map((id) => ({ id })),
       updateMany: async () => { writes.push("project"); return { count: projectIds.length }; },
+      count: async () => 0,
     },
     assessment: { createMany: async () => { writes.push("assessment"); return { count: projectIds.length }; } },
     class: { create: async ({ data }: { data: Record<string, unknown> }) => {

@@ -158,7 +158,7 @@ describe("grading transition", () => {
     lecturer_id: "D5001",
     assessments: [{ project_id: "17", version: 1, grade: 5 }, { project_id: "18", version: 3, grade: 3, reason: "ok" }],
   };
-  const gradingTx = (calls: string[], moved: number) => ({
+  const gradingTx = (calls: string[], moved: number, notListed = 0) => ({
     classTransaction: { findFirst: async () => ({ id: 1 }) },
     projectDetail: {
       findMany: async () => [{ id: 117 }, { id: 118 }],
@@ -166,6 +166,7 @@ describe("grading transition", () => {
         calls.push(`status ${JSON.stringify(where)} -> ${String(data?.status_id)}`);
         return { count: moved };
       },
+      count: async ({ where }: Args) => { calls.push(`left ${JSON.stringify(where)}`); return notListed; },
     },
     assessment: { createMany: async ({ data }: { data: { project_id: number; grade: number }[] }) => {
       calls.push(`grades ${data.map((row) => `${row.project_id}:${row.grade}`).join(",")}`);
@@ -174,6 +175,8 @@ describe("grading transition", () => {
     class: { create: async () => { calls.push("class"); return {}; } },
   });
 
+  const left = 'left {"semester_id":"sem-1","course_id":"COMP-1","class":"LA01","status_id":1}';
+
   it("moves only Submitted projects of the class, at the versions the page loaded, before it writes the grades", async (t) => {
     const calls: string[] = [];
     useTransaction(t, gradingTx(calls, 2));
@@ -181,6 +184,7 @@ describe("grading transition", () => {
     assert.deepEqual(calls, [
       'status {"id":{"in":[117,118]},"status_id":1,"OR":[{"project_id":17,"version":1},{"project_id":18,"version":3}]} -> 2',
       "grades 17:5,18:3",
+      left,
       "class",
     ]);
   });
@@ -190,14 +194,23 @@ describe("grading transition", () => {
     const attempts = useTransactionAfterDeadlock(t, gradingTx(calls, 2));
     await AssessmentService.gradeClass(input, "D5001");
     assert.equal(attempts(), 2);
-    assert.deepEqual(calls.slice(1), ["grades 17:5,18:3", "class"]);
+    assert.deepEqual(calls.slice(1), ["grades 17:5,18:3", left, "class"]);
   });
 
   it("writes no grades and doesn't finalize the class when a project was graded or changed", async (t) => {
     const calls: string[] = [];
     useTransaction(t, gradingTx(calls, 1));
-    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/graded or changed after the page loaded/));
+    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/changed or graded after the page loaded/));
     assert.equal(calls.length, 1);
+  });
+
+  it("doesn't finalize the class while a submitted project isn't in the list, even an empty one", async (t) => {
+    for (const assessments of [input.assessments, []]) {
+      const calls: string[] = [];
+      useTransaction(t, gradingTx(calls, 2, 1));
+      await assert.rejects(AssessmentService.gradeClass({ ...input, assessments }, "D5001"), conflict(/uploaded, changed or graded after/));
+      assert.equal(calls.at(-1), left);
+    }
   });
 });
 

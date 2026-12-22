@@ -65,8 +65,13 @@ const Page = () => {
   const [expand, setExpand] = useState(true);
   const [loading, setLoading] = useState(false);
   const [groupsClassData, setGroupsClassData] = useState<any>([]);
-  const [ratings, setRatings] = useState(() => Array(0).fill(0));
-  const [reasons, setReasons] = useState(() => Array(0).fill(""));
+  // By project id, so what the lecturer typed survives a reload after a
+  // refused finalize or a deleted group.
+  const [ratings, setRatings] = useState<Record<number, number>>({});
+  const [reasons, setReasons] = useState<Record<number, string>>({});
+  // The version of each project the lecturer has had a chance to look at: the
+  // ones on the page when it opened, and any they previewed since.
+  const [seenVersions, setSeenVersions] = useState<Record<number, number>>({});
   const [status, setStatus] = useState<Status>({ id: 0, created_at: "" });
   const [showPreviewDetailProject, setShowPreviewDetailProject] =
     useState(false);
@@ -75,19 +80,17 @@ const Page = () => {
 
   const [selectedPreviewProject, setSelectedPreviewProject] = useState<any>();
 
-  const handleRatingChange = (newRating: number, index: number) => {
-    const updatedRatings = [...ratings];
-    updatedRatings[index] = newRating;
-    setRatings(updatedRatings);
+  const ratingOf = (project: any): number => ratings[project.id] ?? 1;
+
+  // A reload can bring in a version the lecturer hasn't seen, and grading it
+  // would then be accepted. Say so until they open its preview.
+  const uploadNote = (project: any): string => {
+    const seen = seenVersions[project.id];
+    if (project.assessment || seen === project.projectDetail?.version) return "";
+    return `Uploaded ${seen === undefined ? "" : "again "}after you opened this page. Check its preview.`;
   };
 
-  const handleReasonChange = (newReason: string, index: number) => {
-    const updatedReasons = [...reasons];
-    updatedReasons[index] = newReason;
-    setReasons(updatedReasons);
-  };
-
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opening = false) => {
     setLoading(true);
     const resultAllGroupsData = await getAllGroupByClass(
       semester_id ? semester_id : "",
@@ -95,12 +98,15 @@ const Page = () => {
       class_id ? class_id : ""
     );
     setGroupsClassData(resultAllGroupsData?.data);
-    setRatings(
-      Array(resultAllGroupsData?.data?.updatedProjects?.length).fill(1)
-    );
-    setReasons(
-      Array(resultAllGroupsData?.data?.updatedProjects?.length).fill("")
-    );
+    if (opening) {
+      setSeenVersions(
+        Object.fromEntries(
+          (resultAllGroupsData?.data?.updatedProjects ?? []).map(
+            (project: any) => [project.id, project.projectDetail?.version]
+          )
+        )
+      );
+    }
 
     setStatus({
       id: resultAllGroupsData?.data?.updatedProjects[0]?.projectDetail
@@ -121,8 +127,8 @@ const Page = () => {
       index++
     ) {
       const project = groupsClassData.updatedProjects[index];
-      const grade = Number(ratings[index]);
-      const reason = reasons[index];
+      const grade = ratingOf(project);
+      const reason = reasons[project.id];
 
       if (grade > 3 && (!reason || reason.trim() === "")) {
         toast({
@@ -135,13 +141,13 @@ const Page = () => {
     }
 
     const assessments = groupsClassData?.updatedProjects?.map(
-      (project: any, index: number) => ({
+      (project: any) => ({
         project_id: String(project.id),
         // The version this page shows, so a project resubmitted since it
         // loaded is refused instead of graded unseen.
         version: project.projectDetail?.version,
-        grade: Number(ratings[index]),
-        reason: reasons[index],
+        grade: ratingOf(project),
+        reason: reasons[project.id] ?? "",
       })
     );
 
@@ -181,7 +187,7 @@ const Page = () => {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(true);
   }, [fetchData]);
 
   useEffect(() => {
@@ -387,7 +393,7 @@ const Page = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 justify-center items-start w-full place-items-stretch">
             {groupsClassData?.updatedProjects?.map(
-              (groupDetail: any, index: number) => (
+              (groupDetail: any) => (
                 <div
                   className="w-full h-fit overflow-y-auto shadow-xl border rounded-xl p-5"
                   key={groupDetail?.projectDetail?.group}
@@ -399,13 +405,22 @@ const Page = () => {
                     <button
                       className="bg-primary-binus text-white px-2 py-1 rounded-md flex justify-center items-center gap-1"
                       onClick={() => {
-                        setShowPreviewDetailProject(true),
-                          setSelectedPreviewProject(groupDetail);
+                        setShowPreviewDetailProject(true);
+                        setSelectedPreviewProject(groupDetail);
+                        setSeenVersions((seen) => ({
+                          ...seen,
+                          [groupDetail.id]: groupDetail.projectDetail?.version,
+                        }));
                       }}
                     >
                       <FaEye fill="white" /> Preview
                     </button>
                   </div>
+                  {uploadNote(groupDetail) && (
+                    <p className="mt-1 text-sm font-semibold text-red-500">
+                      {uploadNote(groupDetail)}
+                    </p>
+                  )}
                   <div className="h-52 flex flex-col justify-start items-start mt-2">
                     <Table>
                       <TableHeader>
@@ -472,15 +487,19 @@ const Page = () => {
                   ) : (
                     <div className="w-full flex justify-between items-end gap-5 border-t pt-3 min-h-[6rem]">
                       <div className="w-1/2">
-                        {ratings[index] > 3 && (
+                        {ratingOf(groupDetail) > 3 && (
                           <Label className="text-lg">Reason:</Label>
                         )}
-                        {ratings[index] > 3 && (
+                        {ratingOf(groupDetail) > 3 && (
                           <Textarea
-                            onChange={(event) =>
-                              handleReasonChange(event.target.value, index)
-                            }
-                            value={reasons[index]}
+                            onChange={(event) => {
+                              const reason = event.target.value;
+                              setReasons((typed) => ({
+                                ...typed,
+                                [groupDetail.id]: reason,
+                              }));
+                            }}
+                            value={reasons[groupDetail.id] ?? ""}
                             maxLength={4000}
                             className="w-auto"
                             placeholder="Reason will be deliver to SCC & HoP"
@@ -489,9 +508,12 @@ const Page = () => {
                       </div>
                       <div className="w-1/2 flex flex-col justify-end items-end text-primary-binus  cursor-pointer">
                         <Rating
-                          value={ratings[index]}
+                          value={ratingOf(groupDetail)}
                           onValueChange={(newRating) =>
-                            handleRatingChange(newRating, index)
+                            setRatings((given) => ({
+                              ...given,
+                              [groupDetail.id]: newRating,
+                            }))
                           }
                         >
                           {[0, 1, 2, 3, 4].map((i) => (
@@ -506,7 +528,7 @@ const Page = () => {
                             </RatingItem>
                           ))}
                         </Rating>
-                        {ratings[index]} of 5
+                        {ratingOf(groupDetail)} of 5
                       </div>
                     </div>
                   )}
@@ -599,7 +621,8 @@ const Page = () => {
         <ConfirmationFinalized
           groupsClassData={groupsClassData}
           setShowConfirmationFinalized={setShowConfirmationFinalized}
-          ratings={ratings}
+          ratings={groupsClassData?.updatedProjects?.map(ratingOf) ?? []}
+          uploadNotes={groupsClassData?.updatedProjects?.map(uploadNote) ?? []}
           handleFinalize={handleFinalize}
         />
       )}
