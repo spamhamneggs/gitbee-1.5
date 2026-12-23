@@ -29,7 +29,7 @@ async function harness(path, props = {}, imports = {}) {
   const scroll = { onChange() {}, clearListeners() {} };
   let focused;
   const attachedRefs = new Set();
-  const jsx = (type, props) => {
+  const jsx = (type, props, key) => {
     if (typeof type === "string" && typeof props.ref === "object" && props.ref) {
       props.ref.current = { focus: () => { focused = { type, props }; } };
     }
@@ -37,7 +37,7 @@ async function harness(path, props = {}, imports = {}) {
       attachedRefs.add(props.ref);
       props.ref({ focus: () => { focused = { type, props }; } });
     }
-    return { type, props };
+    return { type, props, key };
   };
   const exports = {};
   runInNewContext(outputText, {
@@ -201,6 +201,53 @@ test("a missing or unavailable project has a visible error and no broken media",
     assert.ok(elements(tree).some((node) => node.props.role === "alert"));
     assert.ok(!elements(tree).some((node) => node.type === "Image"));
     assert.match(text(tree), /Back to Explore/);
+    page.unmount();
+  }
+});
+
+// Without its own key, an image that appears twice can stay on the page after its project changes.
+test("identical gallery images and covers get their own React keys on every project page", async () => {
+  const image = "data:image/png;base64,AAAA";
+  const project = (id) => ({
+    id, projectDetail: { title: "Twins", thumbnail: "/cover.png" }, projectGroups: [], projectTechnologies: [],
+    galleries: [{ id: id + 1, image }, { id: id + 2, image }],
+  });
+  const load = async () => ({ success: true, data: [project(10), project(20)] });
+  const none = async () => ({ success: true, data: [] });
+  const routeParams = () => ({ id: "42" });
+  const searchParams = () => new URLSearchParams();
+  const signedIn = () => ({ session: { nim: "001", name: "Student" } });
+  const pages = [
+    ["components/explore/ProjectDetailComponent.tsx", detailProps, { "@/app/(pages)/explore/actions": { getProjectById: load } }],
+    ["components/course-lecturer/PreviewDetailComponent.tsx", { selectedPreviewProject: project(10) }],
+    ["components/dashboard-scc/ProjectDetailScc.tsx", { selectedDetailProject: project(10) }, { "@/app/(pages)/(scc)/dashboard-scc/actions": {} }],
+    ["components/dashboard-hop/ProjectDetailHop.tsx", { selectedDetailProject: project(10) }, { "@/app/(pages)/(hop)/dashboard-hop/actions": {} }],
+    ["(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
+      "next/navigation": { useParams: routeParams },
+      "./actions": { getAllCategory: none, getAllMajor: none, getAllTech: none, getProjectDetail: load },
+    }],
+    ["(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
+      "./action": { getAllSemester: none, getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }), getHistoryByLecturer: load },
+    }],
+    ["(pages)/(student)/profile/page.tsx", {}, {
+      "./actions": { getCurrStudentProject: load }, "@/app/context/AuthContext": { useAuth: signedIn },
+    }],
+    ["(pages)/(student)/profile/[id]/page.tsx", {}, {
+      "../actions": { getCurrStudentProject: load }, "next/navigation": { useParams: routeParams, useSearchParams: searchParams },
+    }],
+  ];
+  for (const [path, props, imports] of pages) {
+    const page = await harness(path, props, imports);
+    await page.settle();
+    elements(page.render()).find((node) => node.type === "div" && text(node).trim() === "Preview")?.props.onClick();
+    const tree = page.render();
+    const keysOf = (src) => elements(tree).filter((node) => node.type === "Image" && node.props.src === src).map((node) => node.key);
+    const profile = path.includes("/profile/");
+    assert.deepEqual(keysOf(image), profile ? [11, 12, 21, 22] : [11, 12], path);
+    if (profile) {
+      const projects = elements(tree).filter((node) => node.type === "div" && elements(node.props.children).some((child) => child.props.src === "/cover.png") && node.key !== undefined);
+      assert.deepEqual(projects.map((node) => node.key), [10, 20], path);
+    }
     page.unmount();
   }
 });

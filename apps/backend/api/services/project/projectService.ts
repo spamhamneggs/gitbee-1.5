@@ -9,7 +9,11 @@ type FormattableProject = {
     projectTechnologies: { id: number; project_id: number; technology_id: number }[];
 };
 
-/** Drops the row ids from a project's child rows and adds each technology's name. */
+/**
+ * Drops the row ids from a project's group and technology rows, and adds each
+ * technology's name. Gallery rows keep their id: a project can have the same
+ * image twice, and the pages need to tell the two apart.
+ */
 export const formatProjects = async <T extends FormattableProject>(projects: T[]) => {
     return Promise.all(projects.map(async (project) => {
         const updatedProjectGroups = project.projectGroups.map(group => {
@@ -18,7 +22,7 @@ export const formatProjects = async <T extends FormattableProject>(projects: T[]
         });
 
         const updatedGalleries = project.galleries.map(gallery => {
-            const { id, project_id, ...otherAttributes } = gallery;
+            const { project_id, ...otherAttributes } = gallery;
             return otherAttributes;
         });
 

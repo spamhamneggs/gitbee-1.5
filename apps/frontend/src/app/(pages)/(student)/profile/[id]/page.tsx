@@ -57,7 +57,7 @@ const Page = () => {
           <span className="text-primary-orange">~</span> Portofolio
         </h1>
         {studentProjects?.map((project: any, index: number) => (
-          <div key={project?.projectDetail?.thumbnail}
+          <div key={project?.id}
             className={`flex flex-col justify-start ${
               index % 2 == 0 ? "items-end" : "items-start"
             } w-full my-5 gap-2`}
@@ -80,7 +80,7 @@ const Page = () => {
             <div className="w-full grid grid-cols-1 md:grid-cols-2 justify-start items-center gap-5">
               {project?.galleries.map((gallery: any) => (
                 <Image
-                  key={gallery?.image}
+                  key={gallery?.id}
                   src={gallery?.image}
                   width={1280}
                   height={320}

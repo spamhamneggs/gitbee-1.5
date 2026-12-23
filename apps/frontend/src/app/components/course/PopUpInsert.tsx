@@ -940,7 +940,8 @@ function PopUpInsert(props: PopUpInsertProps) {
               <div className="my-4 grid w-full gap-3 sm:grid-cols-2">
                 {gallery.map((file, index) => (
                   <Image
-                    key={file.name}
+                    // eslint-disable-next-line @eslint-react/no-array-index-key -- two files can have the same name, and the list doesn't reorder
+                    key={index}
                     src={URL.createObjectURL(file)}
                     width={576}
                     height={384}

@@ -322,7 +322,7 @@ const Page = () => {
                   <div className="w-full h-96 my-3 flex overflow-auto gap-3">
                     {selectedPreviewProject?.galleries?.map((gallery: any) => (
                       <Image
-                        key={gallery?.image}
+                        key={gallery?.id}
                         src={gallery?.image}
                         width={576}
                         height={384}

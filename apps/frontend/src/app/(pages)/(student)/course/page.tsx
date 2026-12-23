@@ -355,7 +355,7 @@ const Page = () => {
                     <h3 id="gallery-heading" className="mb-4 text-sm font-semibold text-slate-900">Project gallery</h3>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {gallery.map((file: any, index: number) => (
-                        <Image key={file.image} src={file.image} width={576} height={384} alt={`Project gallery image ${index + 1}`} unoptimized className="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 object-contain" />
+                        <Image key={file.id} src={file.image} width={576} height={384} alt={`Project gallery image ${index + 1}`} unoptimized className="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 object-contain" />
                       ))}
                     </div>
                   </section>

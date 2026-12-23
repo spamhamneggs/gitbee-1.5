@@ -41,7 +41,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
   const body = {};
   const document = { body, activeElement: body };
   const attachedRefs = new Set();
-  const jsx = (type, props) => {
+  const jsx = (type, props, key) => {
     if (props.ref && typeof props.ref === "object") props.ref.current = {
       focus() { if (!props.disabled) document.activeElement = { type, props }; },
     };
@@ -49,7 +49,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
       attachedRefs.add(props.ref);
       props.ref({});
     }
-    return { type, props };
+    return { type, props, key };
   };
   const modules = {
     react: {
@@ -144,6 +144,13 @@ test("pending submissions do not show an empty state or allow uploads", async ()
   finish(response([]));
   await settle();
   assert.ok(button(course.render(), "Upload project"));
+});
+
+test("identical gallery images get their own React keys, so a re-upload can't leave one behind", async () => {
+  const image = "data:image/png;base64,AAAA";
+  const course = courseHarness(async () => response([{ ...project(1), galleries: [{ id: 7, image }, { id: 8, image }] }]));
+  const images = elements(await course.load()).filter((node) => node.props.src === image);
+  assert.deepEqual(images.map((node) => node.key), [7, 8]);
 });
 
 test("an empty course shows a real empty state and opens the first upload", async () => {

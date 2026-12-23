@@ -32,7 +32,7 @@ const defaultProps = {
 function harness(name, overrides = {}, actions = {}) {
   const state = [];
   let cursor = 0;
-  const jsx = (type, props) => ({ type, props });
+  const jsx = (type, props, key) => ({ type, props, key });
   const props = { ...defaultProps, ...overrides };
   const exports = {};
   runInNewContext(sources[name], {
@@ -126,13 +126,16 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   }
   for (const id of ["cover", "gallery", "documentation"]) {
     const file = new File(["sample"], id === "documentation" ? "project.pdf" : "project.png");
-    elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { files: [file] } });
+    const files = id === "gallery" ? [file, new File(["another folder"], file.name)] : [file];
+    elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { files } });
   }
   elements(upload.render()).find((node) => node.props.id === "category").props.onChange({ target: { value: "1" } });
   elements(upload.render()).find((node) => node.props.id === "major").props.onChange({ target: { value: "1" } });
   await control(upload.render(), "Review project").props.onClick();
   assert.ok(control(upload.render(), "Submit project"), "valid files reach the preview");
   assert.match(text(upload.render()), /Major: Computer Science/);
+  const previews = elements(upload.render()).filter((node) => /^Gallery Image/.test(node.props.alt));
+  assert.equal(new Set(previews.map((node) => node.key)).size, 2, "files with the same name get their own keys");
   await control(upload.render(), "Submit project").props.onClick();
   assert.equal(closed, false);
   assert.equal(refreshed, false);
