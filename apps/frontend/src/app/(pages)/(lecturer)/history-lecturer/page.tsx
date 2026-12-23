@@ -5,6 +5,7 @@ import DDMenu from "@/app/components/DDMenu";
 import { BsCalendar4Range, BsGlobe2 } from "react-icons/bs";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import Card from "@/app/components/Card";
+import HiddenNote from "@/app/components/HiddenNote";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -188,6 +189,7 @@ const Page = () => {
                 </TableCell>
                 <TableCell className="text-center">
                   {project?.projectDetail?.title}
+                  <HiddenNote project={project} />
                 </TableCell>
                 <TableCell className="text-center">
                   {project?.assessment?.grade}

@@ -569,7 +569,8 @@ test("user editor uses the shared modal, restores focus and preserves failed sav
 });
 
 test("Admin visibility buttons expose selection, block pending updates and retain failed updates", async () => {
-  let finish, hidden = 0, updates = 0;
+  let finish, hidden = 0;
+  const sent = [];
   const routeParams = () => ({ id: "42" });
   const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
     "next/navigation": { useParams: routeParams },
@@ -578,7 +579,7 @@ test("Admin visibility buttons expose selection, block pending updates and retai
       getAllMajor: async () => ({ success: true, data: [] }),
       getAllTech: async () => ({ success: true, data: [] }),
       getProjectDetail: async () => ({ success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] }),
-      toggleIsDisable: () => { updates++; return new Promise((resolve) => { finish = resolve; }); },
+      setProjectVisibility: (...args) => { sent.push(args); return new Promise((resolve) => { finish = resolve; }); },
     },
   });
   await page.settle();
@@ -588,7 +589,7 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   buttons()[1].props.onClick();
   assert.ok(buttons().every((node) => !node.props.disabled && node.props["aria-disabled"]));
   buttons()[1].props.onClick();
-  assert.equal(updates, 1);
+  assert.deepEqual(sent, [["42", 1]]);
   finish({ success: false });
   await page.settle();
   assert.match(text(page.render()), /visibility could not be updated/);
@@ -601,7 +602,50 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   assert.equal(buttons()[1].props["aria-pressed"], true);
   assert.ok(buttons().every((node) => !node.props.disabled && !node.props["aria-disabled"]));
   assert.doesNotMatch(text(page.render()), /visibility could not be updated/);
+
+  // Another admin may have changed it since this page loaded. So each button asks for
+  // its own state, even when the page says that the project is already in it.
+  sent.length = 0;
+  for (const isDisable of [1, 0, 0]) {
+    buttons()[isDisable].props.onClick();
+    hidden = isDisable;
+    finish({ success: true });
+    await page.settle();
+    assert.equal(buttons()[isDisable].props["aria-pressed"], true);
+  }
+  assert.deepEqual(sent, [["42", 1], ["42", 0], ["42", 0]]);
   page.unmount();
+});
+
+test("a project that an admin hid says so on its students' and lecturer's own pages", async () => {
+  const note = async (project) => text((await harness("components/HiddenNote.tsx", { project })).render());
+  assert.equal(await note({ is_disable: 1 }), "Hidden from Explore by an admin");
+  assert.equal(await note({ is_disable: 0 }), "");
+
+  const projects = [submission(1, 1, { id: 1 }), submission(2, 1, { id: 2 })].map((project) => ({ ...project, galleries: [] }));
+  const load = async () => ({ success: true, data: projects });
+  const routeParams = () => ({ id: "42" });
+  const searchParams = () => new URLSearchParams();
+  const signedIn = () => ({ session: { nim: "001", name: "Student" } });
+  const pages = {
+    portfolio: await harness("(pages)/(student)/profile/page.tsx", {}, {
+      "./actions": { getCurrStudentProject: load }, "@/app/context/AuthContext": { useAuth: signedIn },
+    }),
+    "portfolio by id": await harness("(pages)/(student)/profile/[id]/page.tsx", {}, {
+      "../actions": { getCurrStudentProject: load }, "next/navigation": { useParams: routeParams, useSearchParams: searchParams },
+    }),
+    history: await harness("(pages)/(lecturer)/history-lecturer/page.tsx", {}, { "./action": {
+      getAllSemester: async () => ({ success: true, data: semesters }),
+      getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }),
+      getHistoryByLecturer: load,
+    } }),
+    class: (await lecturerClass([projects])).page,
+  };
+  for (const [name, page] of Object.entries(pages)) {
+    const notes = elements(await page.settle()).filter((node) => node.type === "HiddenNote");
+    assert.deepEqual(notes.map((node) => node.props.project), projects, name);
+    page.unmount();
+  }
 });
 
 test("admin dashboard and lecturer history wait for currentSemester before fetching filtered rows", async () => {

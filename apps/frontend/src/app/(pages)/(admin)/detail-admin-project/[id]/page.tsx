@@ -13,7 +13,7 @@ import {
   getAllMajor,
   getAllTech,
   getProjectDetail,
-  toggleIsDisable,
+  setProjectVisibility,
 } from "./actions";
 import DashboardHopComponent from "@/app/components/dashboard-hop/DashboardHopComponent";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
@@ -141,12 +141,12 @@ const Page = () => {
     });
   };
 
-  const handleToggleIsDisabled = async () => {
+  const handleSetVisibility = async (isDisable: 0 | 1) => {
     if (loading || updatingVisibility) return;
     setUpdatingVisibility(true);
     setVisibilityError(null);
     try {
-      const result = await toggleIsDisable(id);
+      const result = await setProjectVisibility(id, isDisable);
       if (result?.success) await fetchProjectData();
       else setVisibilityError(result?.message ?? "Project visibility could not be updated. Please try again.");
     } catch {
@@ -305,11 +305,7 @@ const Page = () => {
           <div className="w-full h-auto flex justify-end items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">
               <button type="button" aria-pressed={toggleStatus === 0} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
-                onClick={() => {
-                  if (toggleStatus === 1) {
-                    handleToggleIsDisabled();
-                  }
-                }}
+                onClick={() => handleSetVisibility(0)}
                 className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 0
                     ? "bg-green-500 text-white"
@@ -319,11 +315,7 @@ const Page = () => {
                 Show Project
               </button>
               <button type="button" aria-pressed={toggleStatus === 1} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
-                onClick={() => {
-                  if (toggleStatus === 0) {
-                    handleToggleIsDisabled();
-                  }
-                }}
+                onClick={() => handleSetVisibility(1)}
                 className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 1
                     ? "bg-red-500 text-white"

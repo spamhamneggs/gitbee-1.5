@@ -111,14 +111,20 @@ export default class ProjectHandler {
         }
     }
 
-    static async toggleProjectDisabled(req: Request, res: Response, next: NextFunction) {
+    static async setProjectVisibility(req: Request, res: Response, next: NextFunction) {
         try {
-            const validationResult = validateSchema(z.object({ project_id: positiveIntegerQuery }), req.query);
+            const schema = z.object({
+                project_id: z.number().int().positive(),
+                is_disable: z.number().int().min(0).max(1)
+            });
+
+            const validationResult = validateSchema(schema, req.body);
             if (validationResult.error) {
-                return sendErrorResponse(res, validationResult.message);
+                return sendErrorResponse(res, validationResult.details);
             }
 
-            sendSuccessResponse(res, await ProjectService.toggleProjectDisabled(Number(validationResult.data.project_id)));
+            const { project_id, is_disable } = validationResult.data;
+            sendSuccessResponse(res, await ProjectService.setProjectVisibility(project_id, is_disable));
         } catch (error) {
             next(error);
         }

@@ -144,6 +144,27 @@ describe("local RoleMiddleware access", () => {
     assert.equal(studentResponse.status, 403);
   });
 
+  it("lets only Admins hide a project, and only by naming the state they want", async (t) => {
+    const saved: number[][] = [];
+    t.mock.method(ProjectService, "setProjectVisibility", async (...args: number[]) => { saved.push(args); });
+    const hide = (body: object, token: string) => request(app).patch("/api/project/admin/visibility")
+      .set("Cookie", cookieFor(token)).send(body);
+
+    const adminToken = createLocalToken(account).token;
+    assert.equal((await hide({ project_id: 17, is_disable: 1 }, adminToken)).status, 200);
+    assert.equal((await hide({ project_id: 17, is_disable: 0 }, adminToken)).status, 200);
+    for (const body of [{}, { project_id: 17 }, { project_id: 17, is_disable: 2 }, { project_id: 17, is_disable: -1 },
+      { project_id: 17, is_disable: "1" }, { project_id: 17, is_disable: null }, { project_id: "17", is_disable: 1 }, { project_id: 0, is_disable: 1 }]) {
+      assert.equal((await hide(body, adminToken)).status, 400, JSON.stringify(body));
+    }
+
+    for (const role of ["Lecturer", "SCC", "HoP", "Student"]) {
+      user = { ...account, role, ...(role === "Student" ? { user_type: "student", student_id: "LOCAL1" } : {}) };
+      assert.equal((await hide({ project_id: 17, is_disable: 1 }, createLocalToken(user).token)).status, 403, role);
+    }
+    assert.deepEqual(saved, [[17, 1], [17, 0]]);
+  });
+
   it("rejects absent, forged, expired and deleted-account sessions", async () => {
     const valid = createLocalToken(account).token;
     assert.equal((await request(app).get("/Admin").set("Cookie", cookieFor(valid))).status, 200);

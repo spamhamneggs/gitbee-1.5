@@ -24,9 +24,10 @@ export const getProjectDetail = (id_project: string) =>
     fallbackMessage: "Could not load project detail. Please try again.",
   });
 
-export const toggleIsDisable = (id_project: string) =>
-  apiFetch("project/admin/disable-toggle", {
+/** Hides the project from Explore (1) or shows it there again (0). */
+export const setProjectVisibility = (id_project: string, is_disable: 0 | 1) =>
+  apiFetch("project/admin/visibility", {
     method: "PATCH",
-    params: { project_id: id_project },
+    body: { project_id: Number(id_project), is_disable },
     fallbackMessage: "Project visibility could not be updated. Please try again.",
   });

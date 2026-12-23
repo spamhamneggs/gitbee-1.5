@@ -96,6 +96,7 @@ function courseHarness(getProjects = async () => response([]), options = {}) {
       getAllTech: async () => ({ success: true, data: [] }),
     },
     "@/app/context/AuthContext": { useAuth: () => ({ session: { nim: "2702000001" } }) },
+    "@/app/components/HiddenNote": { __esModule: true, default: "HiddenNote" },
     "@/app/components/Loading": { __esModule: true, default: "Loading" },
     "next/link": { __esModule: true, default: "a" },
     "next/image": { __esModule: true, default: "img" },
@@ -200,6 +201,14 @@ test("a refresh after grading hides Upload and an already-open upload form", asy
   await upload.props.fetchData();
   assert.equal(button(course.render(), "Upload project"), undefined);
   assert.ok(!elements(course.render()).some((node) => node.type === "PopUpInsert"));
+});
+
+test("a hidden project stays on the course page, marked, and can still be uploaded again", async () => {
+  const hidden = { ...project(1), is_disable: 1 };
+  const tree = await courseHarness(async () => response([hidden])).load();
+  assert.match(text(tree), /Student Gallery/);
+  assert.deepEqual(elements(tree).filter((node) => node.type === "HiddenNote").map((node) => node.props.project), [hidden]);
+  assert.ok(button(tree, "Upload project"));
 });
 
 test("refreshing a group keeps the open wizard mounted while its data loads", async () => {
