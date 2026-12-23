@@ -126,17 +126,24 @@ const authContextMockUrl = toDataUrl(`
   });
 `);
 
+const authSource = await readFile(
+  new URL("../src/lib/auth.ts", import.meta.url),
+  "utf8"
+);
+const realLibAuthUrl = toDataUrl(
+  ts.transpileModule(authSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  }).outputText
+);
+
 const libAuthMockUrl = toDataUrl(`
+  export {
+    MICROSOFT_SCOPES,
+    isInteractionRequired,
+    dashboardPathForRole,
+  } from ${JSON.stringify(realLibAuthUrl)};
   export let SSO_BYPASS_ENABLED = false;
   export const setBypassSso = (value) => { SSO_BYPASS_ENABLED = value; };
-  export const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
-  export const isInteractionRequired = (error) =>
-    typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    error.name === "InteractionRequiredAuthError";
-  export const dashboardPathForRole = (role) =>
-    role === "Admin" ? "/dashboard-admin" : "/dashboard";
 `);
 
 const reactSpyUrl = toDataUrl(`
