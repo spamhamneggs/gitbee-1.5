@@ -432,6 +432,30 @@ test("a refused finalize keeps the lecturer's ratings and marks the projects the
   course.page.unmount();
 });
 
+test("a project uploaded after the class was finalized can still be graded, on its own", async () => {
+  // Group 1 was graded when the class was finalized; group 2 uploaded afterwards.
+  const course = await lecturerClass([
+    [submission(1, 2, { grade: 5 }), submission(2, 1)],
+    [submission(1, 2, { grade: 5 }), submission(2, 2, { grade: 3 })],
+  ], [{ success: true }]);
+  // The first project's status used to decide, so Finalize was hidden here.
+  assert.equal(course.all("button", /Finalized/).length, 1);
+  assert.match(text(course.page.render()), /Not Yet Graded/);
+
+  // Position 1: the graded project's read-only rating comes first.
+  course.rate(1, 3);
+  const popup = course.popup();
+  assert.deepEqual(course.all("ConfirmationFinalized")[0].props.projects.map((project) => project.id), [2]);
+  assert.deepEqual(popup.ratings, [3]);
+  await popup.finalize();
+  // Only the ungraded project, so the graded one isn't graded again.
+  assert.deepEqual(course.sent, [[{ project_id: "2", version: 1, grade: 3, reason: "" }]]);
+
+  // Once every project has a grade, Finalize goes away.
+  assert.equal(course.all("button", /Finalized/).length, 0);
+  course.page.unmount();
+});
+
 test("deleting a waiting group keeps the lecturer's ratings", async () => {
   const course = await lecturerClass([[submission(1, 1), submission(2, 1)], [submission(1, 1), submission(2, 1)]]);
   course.rate(0, 5, "Works offline");

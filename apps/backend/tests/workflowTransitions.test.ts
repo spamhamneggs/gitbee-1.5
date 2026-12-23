@@ -54,16 +54,21 @@ describe("SCC review transition", () => {
       },
       findUnique: async () => exists ? { id: 122 } : null,
     },
-    assessment: { findUnique: async () => grade === null ? null : { grade } },
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      calls.push(`read ${sql.join("?").replace(/\s+/g, " ").trim()}`);
+      return grade === null ? [] : [{ grade }];
+    },
     reviewedProject: { create: async ({ data }: Args) => { calls.push(`review ${String(data?.is_recommended)}`); return {}; } },
   });
+  const lockingRead = "read SELECT grade FROM assessment WHERE project_id = ? LOCK IN SHARE MODE";
 
   it("moves the project from Graded to Reviewed before it writes the review", async (t) => {
     const calls: string[] = [];
     useTransaction(t, reviewTx(calls, 1, 4));
     assert.equal(await ReviewedProjectService.recordReview({ project_id: 22, is_recommended: 1 }), "Project Successfully Reviewed");
     // The project_detail row by its own id, 122, not by project_id (see ProjectStatus).
-    assert.deepEqual(calls, ['status {"id":122,"status_id":2} -> 3', "review 1"]);
+    // The grade with a locking read, after the status: a lecturer may have corrected it.
+    assert.deepEqual(calls, ['status {"id":122,"status_id":2} -> 3', lockingRead, "review 1"]);
   });
 
   it("tries again after a deadlock", async (t) => {
@@ -156,37 +161,42 @@ describe("grading transition", () => {
     course_id: "COMP-1",
     class: "LA01",
     lecturer_id: "D5001",
-    assessments: [{ project_id: "17", version: 1, grade: 5 }, { project_id: "18", version: 3, grade: 3, reason: "ok" }],
+    assessments: [{ project_id: 17, version: 1, grade: 5 }, { project_id: 18, version: 3, grade: 3, reason: "ok" }],
   };
+  type Upsert = { where: { project_id: number }; create: Record<string, unknown>; update: Record<string, unknown> };
   const gradingTx = (calls: string[], moved: number, notListed = 0) => ({
     classTransaction: { findFirst: async () => ({ id: 1 }) },
     projectDetail: {
       findMany: async () => [{ id: 117 }, { id: 118 }],
       updateMany: async ({ where, data }: Args) => {
-        calls.push(`status ${JSON.stringify(where)} -> ${String(data?.status_id)}`);
+        calls.push(`status ${JSON.stringify(where)} -> ${JSON.stringify(data)}`);
         return { count: moved };
       },
       count: async ({ where }: Args) => { calls.push(`left ${JSON.stringify(where)}`); return notListed; },
     },
-    assessment: { createMany: async ({ data }: { data: { project_id: number; grade: number }[] }) => {
-      calls.push(`grades ${data.map((row) => `${row.project_id}:${row.grade}`).join(",")}`);
-      return { count: data.length };
+    assessment: { upsert: async ({ where, create, update }: Upsert) => {
+      calls.push(`grade ${where.project_id}:${String(create.grade)} update ${JSON.stringify(update)}`);
+      return {};
     } },
-    class: { create: async () => { calls.push("class"); return {}; } },
+    class: { upsert: async ({ where, update }: { where: object; update: object }) => {
+      calls.push(`class ${JSON.stringify(where)} update ${JSON.stringify(update)}`);
+      return {};
+    } },
   });
 
+  const moved = 'status {"id":{"in":[117,118]},"status_id":{"in":[1,2]},"OR":[{"project_id":17,"version":1},{"project_id":18,"version":3}]}'
+    + ' -> {"status_id":2,"version":{"increment":1}}';
+  const grades = ['grade 17:5 update {"grade":5,"reason":""}', 'grade 18:3 update {"grade":3,"reason":"ok"}'];
   const left = 'left {"semester_id":"sem-1","course_id":"COMP-1","class":"LA01","status_id":1}';
+  // The first finalization's row is kept as it is.
+  const finalized = 'class {"class_finalization_key":{"semester_id":"sem-1","course_id":"COMP-1","class":"LA01"}} update {}';
 
-  it("moves only Submitted projects of the class, at the versions the page loaded, before it writes the grades", async (t) => {
+  it("moves Submitted and Graded projects of the class, at the versions the page loaded, before it saves the grades", async (t) => {
     const calls: string[] = [];
     useTransaction(t, gradingTx(calls, 2));
     await AssessmentService.gradeClass(input, "D5001");
-    assert.deepEqual(calls, [
-      'status {"id":{"in":[117,118]},"status_id":1,"OR":[{"project_id":17,"version":1},{"project_id":18,"version":3}]} -> 2',
-      "grades 17:5,18:3",
-      left,
-      "class",
-    ]);
+    // A corrected grade replaces the grade and reason but keeps created_at.
+    assert.deepEqual(calls, [moved, ...grades, left, finalized]);
   });
 
   it("tries again after a deadlock", async (t) => {
@@ -194,23 +204,48 @@ describe("grading transition", () => {
     const attempts = useTransactionAfterDeadlock(t, gradingTx(calls, 2));
     await AssessmentService.gradeClass(input, "D5001");
     assert.equal(attempts(), 2);
-    assert.deepEqual(calls.slice(1), ["grades 17:5,18:3", left, "class"]);
+    assert.deepEqual(calls, [moved, ...grades, left, finalized]);
   });
 
-  it("writes no grades and doesn't finalize the class when a project was graded or changed", async (t) => {
+  it("writes no grades and doesn't finalize the class when a project was graded, reviewed or changed", async (t) => {
     const calls: string[] = [];
     useTransaction(t, gradingTx(calls, 1));
     await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/changed or graded after the page loaded/));
-    assert.equal(calls.length, 1);
+    assert.deepEqual(calls, [moved]);
   });
 
-  it("doesn't finalize the class while a submitted project isn't in the list, even an empty one", async (t) => {
-    for (const assessments of [input.assessments, []]) {
-      const calls: string[] = [];
-      useTransaction(t, gradingTx(calls, 2, 1));
-      await assert.rejects(AssessmentService.gradeClass({ ...input, assessments }, "D5001"), conflict(/uploaded, changed or graded after/));
-      assert.equal(calls.at(-1), left);
+  it("doesn't finalize the class while a submitted project isn't in the list", async (t) => {
+    const calls: string[] = [];
+    useTransaction(t, gradingTx(calls, 2, 1));
+    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/uploaded, changed or graded after/));
+    assert.equal(calls.at(-1), left);
+  });
+
+  it("refuses an empty list, a grade outside 1-5 and a bad project id before it opens a transaction", async (t) => {
+    const calls: string[] = [];
+    useTransaction(t, gradingTx(calls, 2));
+    const one = input.assessments[0]!;
+    for (const assessments of [
+      [],
+      ...[0, 6, 999, 2.5, -1, Number.NaN].map((grade) => [{ ...one, grade }]),
+      ...[0, -3, 1.5, Number.NaN].map((project_id) => [{ ...one, project_id }]),
+      [one, { ...one, grade: 4 }],
+    ]) {
+      await assert.rejects(AssessmentService.gradeClass({ ...input, assessments }, "D5001"),
+        { name: "ServiceError", status: 400 }, JSON.stringify(assessments));
     }
+    assert.deepEqual(calls, []);
+  });
+
+  it("answers 409 when another grading of the class saved its class row first", async (t) => {
+    const tx = gradingTx([], 2);
+    tx.class.upsert = async () => {
+      throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002", clientVersion: "test", meta: { modelName: "Class" },
+      });
+    };
+    useTransaction(t, tx);
+    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/graded after the page loaded/));
   });
 });
 
@@ -473,6 +508,33 @@ describe("workflow handlers' errors", () => {
     const response = await request(serve(grading.handler, grading.locals)).post("/").send(body);
     assert.equal(response.status, 400);
     assert.equal(graded.mock.callCount(), 0);
+  });
+
+  it("refuses a grade outside 1-5, a project id that isn't a positive integer and an empty list before grading", async (t) => {
+    const graded = t.mock.method(AssessmentService, "gradeClass", async () => ({}));
+    const app = serve(grading.handler, grading.locals);
+    const one = grading.body.assessments[0]!;
+    const invalid = [
+      [],
+      ...[0, 6, 999, 2.5, -1, "5", null].map((grade) => [{ ...one, grade }]),
+      ...["abc", "", "0", "-1", "1.5", "1e3", " 7", "0x10", 0, -1, 1.5, true, null, "9007199254740993"]
+        .map((project_id) => [{ ...one, project_id }]),
+    ];
+    for (const assessments of invalid) {
+      const response = await request(app).post("/").send({ ...grading.body, assessments });
+      assert.equal(response.status, 400, `${JSON.stringify(assessments)}: ${JSON.stringify(response.body)}`);
+    }
+    const missing = await request(app).post("/").send({ ...grading.body, assessments: undefined });
+    assert.equal(missing.status, 400);
+    assert.equal(graded.mock.callCount(), 0);
+
+    // The page sends the id as a string of digits; a number works too.
+    for (const [project_id, grade] of [["17", 1], [17, 5]] as const) {
+      const response = await request(app).post("/").send({ ...grading.body, assessments: [{ ...one, project_id, grade }] });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+    }
+    assert.deepEqual(graded.mock.calls.map((call) => call.arguments[0]!.assessments[0]),
+      [{ project_id: 17, version: 1, grade: 1 }, { project_id: 17, version: 1, grade: 5 }]);
   });
 
   it("refuses an upload whose semester, course or class is longer than project_detail's column", async (t) => {

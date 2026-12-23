@@ -83,6 +83,13 @@ const Page = () => {
 
   const ratingOf = (project: any): number => ratings[project.id] ?? 1;
 
+  // Projects still waiting for a grade (status 1, Submitted), wherever they
+  // are in the list: a group can upload after the class was finalized.
+  // Finalizing grades only these.
+  const ungradedProjects: any[] = (groupsClassData?.updatedProjects ?? []).filter(
+    (project: any) => project.projectDetail?.status_id === 1
+  );
+
   // A reload can bring in a version the lecturer hasn't seen, and grading it
   // would then be accepted. Say so until they open its preview.
   const uploadNote = (project: any): string => {
@@ -122,12 +129,7 @@ const Page = () => {
   const handleFinalize = async () => {
     setLoading(true);
 
-    for (
-      let index = 0;
-      index < groupsClassData?.updatedProjects?.length;
-      index++
-    ) {
-      const project = groupsClassData.updatedProjects[index];
+    for (const project of ungradedProjects) {
       const grade = ratingOf(project);
       const reason = reasons[project.id];
 
@@ -141,7 +143,7 @@ const Page = () => {
       }
     }
 
-    const assessments = groupsClassData?.updatedProjects?.map(
+    const assessments = ungradedProjects.map(
       (project: any) => ({
         project_id: String(project.id),
         // The version this page shows, so a project resubmitted since it
@@ -352,7 +354,7 @@ const Page = () => {
                 <span className="text-primary-binus font-semibold">
                   Status:
                 </span>{" "}
-                {status.id == 1 ? (
+                {ungradedProjects.length > 0 ? (
                   <span className="text-red-500 font-semibold">
                     Not Yet Graded
                   </span>
@@ -368,7 +370,7 @@ const Page = () => {
               </h1>
             </div>
             <div>
-              {status.id == 1 ? (
+              {ungradedProjects.length > 0 ? (
                 <button
                   className="bg-purple-600 text-white px-4 py-2 rounded-md flex justify-center items-center gap-2"
                   onClick={() => setShowConfirmationFinalized(true)}
@@ -621,10 +623,10 @@ const Page = () => {
       )}
       {showConfirmationFinalized && (
         <ConfirmationFinalized
-          groupsClassData={groupsClassData}
+          projects={ungradedProjects}
           setShowConfirmationFinalized={setShowConfirmationFinalized}
-          ratings={groupsClassData?.updatedProjects?.map(ratingOf) ?? []}
-          uploadNotes={groupsClassData?.updatedProjects?.map(uploadNote) ?? []}
+          ratings={ungradedProjects.map(ratingOf)}
+          uploadNotes={ungradedProjects.map(uploadNote)}
           handleFinalize={handleFinalize}
         />
       )}

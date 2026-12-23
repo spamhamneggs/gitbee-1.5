@@ -16,7 +16,7 @@ const input = {
   course_id: "COMP-1",
   class: "LA01",
   lecturer_id: "client-controlled-id",
-  assessments: [{ project_id: "17", version: 1, grade: 85 }],
+  assessments: [{ project_id: 17, version: 1, grade: 5 }],
 };
 
 const mockTransaction = (
@@ -32,9 +32,9 @@ const mockTransaction = (
       updateMany: async () => { writes.push("project"); return { count: projectIds.length }; },
       count: async () => 0,
     },
-    assessment: { createMany: async () => { writes.push("assessment"); return { count: projectIds.length }; } },
-    class: { create: async ({ data }: { data: Record<string, unknown> }) => {
-      writes.push(`class:${String(data.lecturer_id)}`);
+    assessment: { upsert: async () => { writes.push("assessment"); return {}; } },
+    class: { upsert: async ({ create }: { create: Record<string, unknown> }) => {
+      writes.push(`class:${String(create.lecturer_id)}`);
       return {};
     } },
   };

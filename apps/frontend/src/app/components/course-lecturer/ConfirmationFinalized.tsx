@@ -5,7 +5,8 @@ interface ConfirmationFinalzedProps {
   ratings: any;
   /** For each project, a warning that it was uploaded after the page opened, or "". */
   uploadNotes: string[];
-  groupsClassData: any;
+  /** The projects this finalize grades: the ones not graded yet. */
+  projects: any[];
   handleFinalize: any;
 }
 
@@ -21,7 +22,7 @@ const ConfirmationFinalized = (props: ConfirmationFinalzedProps) => {
       >
         <h1 className="text-5xl">Are you sure you want to finalized?</h1>
         <ul>
-          {props.groupsClassData?.updatedProjects.map(
+          {props.projects.map(
             (groupDetail: any, index: number) => (
               <li
                 key={groupDetail?.projectDetail?.group}

@@ -190,14 +190,20 @@ async function main() {
                 },
             });
 
-            await prisma.class.create({
-                data: {
-                    semester_id: params.semester_id,
-                    course_id: params.course_id,
-                    class: params.class,
+            // One row per class (class_finalization_key), however many of its projects are graded.
+            const classRef = {
+                semester_id: params.semester_id,
+                course_id: params.course_id,
+                class: params.class,
+            };
+            await prisma.class.upsert({
+                where: { class_finalization_key: classRef },
+                create: {
+                    ...classRef,
                     lecturer_id: params.lecturer_id,
                     finalized_at: new Date()
-                }
+                },
+                update: {}
             })
         }
         
