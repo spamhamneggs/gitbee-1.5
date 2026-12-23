@@ -569,16 +569,19 @@ test("user editor uses the shared modal, restores focus and preserves failed sav
 });
 
 test("Admin visibility buttons expose selection, block pending updates and retain failed updates", async () => {
-  let finish, hidden = 0;
+  let finish, hidden = 0, id = "42", loaded;
   const sent = [];
-  const routeParams = () => ({ id: "42" });
+  const routeParams = () => ({ id });
   const page = await harness("(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
     "next/navigation": { useParams: routeParams },
     "./actions": {
       getAllCategory: async () => ({ success: true, data: [] }),
       getAllMajor: async () => ({ success: true, data: [] }),
       getAllTech: async () => ({ success: true, data: [] }),
-      getProjectDetail: async () => ({ success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] }),
+      getProjectDetail: async (project) => {
+        loaded = project;
+        return { success: true, data: [{ projectDetail: { title: "Project" }, is_disable: hidden, projectGroups: [], galleries: [] }] };
+      },
       setProjectVisibility: (...args) => { sent.push(args); return new Promise((resolve) => { finish = resolve; }); },
     },
   });
@@ -586,7 +589,10 @@ test("Admin visibility buttons expose selection, block pending updates and retai
   const buttons = () => elements(page.render()).filter((node) => node.type === "button" && /^(Show|Hide) Project$/.test(text(node).trim()));
   assert.equal(buttons().length, 2);
   assert.equal(buttons()[0].props["aria-pressed"], true);
-  buttons()[1].props.onClick();
+  // Both clicks use the handlers of one render, so the second can't rely on a redraw to block it.
+  const [show, hide] = buttons().map((node) => node.props.onClick);
+  hide();
+  show();
   assert.ok(buttons().every((node) => !node.props.disabled && node.props["aria-disabled"]));
   buttons()[1].props.onClick();
   assert.deepEqual(sent, [["42", 1]]);
@@ -614,6 +620,28 @@ test("Admin visibility buttons expose selection, block pending updates and retai
     assert.equal(buttons()[isDisable].props["aria-pressed"], true);
   }
   assert.deepEqual(sent, [["42", 1], ["42", 0], ["42", 0]]);
+
+  // A save that ends after another project was opened leaves that project's page alone.
+  const error = /visibility could not be updated/;
+  for (const result of [() => ({ success: true }), () => ({ success: false }), () => Promise.reject(new Error("Offline"))]) {
+    id = "42";
+    await page.settle();
+    buttons()[1].props.onClick();
+    id = "43";
+    await page.settle();
+    finish(result());
+    await page.settle();
+    assert.equal(loaded, "43", "the first project isn't loaded again");
+    assert.doesNotMatch(text(page.render()), error);
+  }
+  // An error that was already showing doesn't move along either.
+  buttons()[1].props.onClick();
+  finish({ success: false });
+  await page.settle();
+  assert.match(text(page.render()), error);
+  id = "42";
+  await page.settle();
+  assert.doesNotMatch(text(page.render()), error);
   page.unmount();
 });
 

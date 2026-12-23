@@ -29,6 +29,7 @@ import { useParams } from "next/navigation";
 const Page = () => {
   const { id } = useParams<{ id: string }>();
   const projectRequestRef = useRef(0);
+  const visibilityPendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
@@ -74,6 +75,7 @@ const Page = () => {
     const requestId = ++projectRequestRef.current;
     setLoading(true);
     setError(null);
+    setVisibilityError(null);
     try {
       const result = await getProjectDetail(id);
       if (requestId !== projectRequestRef.current) return;
@@ -90,7 +92,7 @@ const Page = () => {
     } finally {
       if (requestId === projectRequestRef.current) setLoading(false);
     }
-  }, [id, setLoading, setError, setProject, setToggleStatus]);
+  }, [id, setLoading, setError, setVisibilityError, setProject, setToggleStatus]);
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -142,16 +144,21 @@ const Page = () => {
   };
 
   const handleSetVisibility = async (isDisable: 0 | 1) => {
-    if (loading || updatingVisibility) return;
+    if (loading || visibilityPendingRef.current) return;
+    visibilityPendingRef.current = true;
+    const requestId = projectRequestRef.current;
     setUpdatingVisibility(true);
     setVisibilityError(null);
     try {
       const result = await setProjectVisibility(id, isDisable);
+      // Another project may have been opened in the meantime.
+      if (requestId !== projectRequestRef.current) return;
       if (result?.success) await fetchProjectData();
       else setVisibilityError(result?.message ?? "Project visibility could not be updated. Please try again.");
     } catch {
-      setVisibilityError("Project visibility could not be updated. Please try again.");
+      if (requestId === projectRequestRef.current) setVisibilityError("Project visibility could not be updated. Please try again.");
     } finally {
+      visibilityPendingRef.current = false;
       setUpdatingVisibility(false);
     }
   };
