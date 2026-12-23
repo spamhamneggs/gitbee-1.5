@@ -281,6 +281,7 @@ export default class UserService {
         const updatedUserRole = await prisma.user.update({
             where: { id: Number(params.id) },
             data: { role: params.role },
+            select: userListSelect,
         });
 
         if (params.role == "HoP" && params.major_ids) {
