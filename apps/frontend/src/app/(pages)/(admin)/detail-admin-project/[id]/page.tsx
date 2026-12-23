@@ -289,7 +289,7 @@ const Page = () => {
             <div className="w-full h-96 my-3 flex overflow-auto gap-3">
               {project?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((file: any) => (
                 <Image
-                  key={file?.image}
+                  key={file?.id}
                   src={file?.image}
                   width={576}
                   height={384}

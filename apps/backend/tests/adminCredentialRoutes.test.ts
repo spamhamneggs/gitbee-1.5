@@ -5,7 +5,6 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import request from "supertest";
 
-process.env.DATABASE_URL ??= "******127.0.0.1:3306/test";
 process.env.DATABASE_URL = "mysql://test:test@127.0.0.1:3306/test";
 process.env.JWT_SECRET = "admin-credential-route-test-secret";
 process.env.COOKIE_NAME = "test_auth";
@@ -37,6 +36,8 @@ const adminAccount = {
   student_id: null,
   binusian_id: null,
   lecturer_code: "D5000",
+  import_batch_id: null,
+  created_at: new Date("2026-12-01T00:00:00Z"),
   credential_version: 0,
   microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
   microsoft_subject: "test-microsoft-subject",
@@ -234,6 +235,33 @@ describe("admin local credentials", () => {
     assert.equal(queries.length, 4);
     assert.ok(queries.every(({ select }) => select && !("credential_version" in select)));
     assert.equal(JSON.stringify(response.body).includes("credential_version"), false);
+  });
+
+  it("returns a changed role without the credential version or Microsoft binding", async () => {
+    // Answers like Prisma: the selected columns, or the whole row without a select.
+    stub(prisma.user, "update", async ({ data, select }: { data: { role: string }; select?: Record<string, boolean> }) => {
+      const row = Object.entries({ ...victimAdmin, ...data });
+      return Object.fromEntries(select ? row.filter(([column]) => select[column]) : row);
+    });
+
+    const response = await request(app)
+      .patch("/api/user/admin/update-role")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ id: String(victimAdmin.id), role: "SCC" });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.data, {
+      id: 3,
+      email: "victim@example.com",
+      name: "Victim",
+      role: "SCC",
+      user_type: null,
+      student_id: null,
+      binusian_id: null,
+      lecturer_code: "D5002",
+      import_batch_id: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+    });
   });
 
   it("sends cookies with the cross-origin Manage Users requests", async () => {

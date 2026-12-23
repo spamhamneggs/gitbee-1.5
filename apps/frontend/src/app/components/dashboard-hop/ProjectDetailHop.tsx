@@ -188,7 +188,7 @@ function ProjectDetailHop(props: ProjectDetailHopProps) {
           <div className="w-full h-96 my-3 flex overflow-auto gap-3">
             {props.selectedDetailProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
-                key={gallery?.image}
+                key={gallery?.id}
                 src={gallery?.image}
                 width={576}
                 height={384}
