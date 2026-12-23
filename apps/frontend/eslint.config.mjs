@@ -19,6 +19,19 @@ export default [
   // keep eslint-react's copies so each finding is reported once.
   eslintReact.configs["disable-conflict-eslint-plugin-react-hooks"],
   next.configs["core-web-vitals"],
+  // Keep React Compiler coverage at error level after removing the superseded
+  // eslint-plugin-react-compiler RC: restore rules that eslint-react's
+  // disable-conflict preset turned off without a replacement, and keep purity
+  // and set-state-in-effect as errors.
+  {
+    rules: {
+      "react-hooks/refs": "error",
+      "react-hooks/immutability": "error",
+      "react-hooks/globals": "error",
+      "@eslint-react/purity": "error",
+      "@eslint-react/set-state-in-effect": "error",
+    },
+  },
   // Every effect rule as an error.
   effect.configs.strict,
   {

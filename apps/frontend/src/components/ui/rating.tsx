@@ -466,6 +466,7 @@ function Rating(props: RatingProps) {
   const element = useRender({
     defaultTagName: "div",
     props: mergeProps<"div">(
+      // eslint-disable-next-line react-hooks/refs -- mergeProps composes event handlers and attaches refs without reading ref.current during render
       {
         id: rootId,
         role: "radiogroup" as React.AriaRole,
@@ -910,6 +911,7 @@ function RatingItem(props: RatingItemProps) {
   const element = useRender({
     defaultTagName: "button",
     props: mergeProps<"button">(
+      // eslint-disable-next-line react-hooks/refs -- mergeProps composes event handlers and attaches refs without reading ref.current during render
       {
         role: "radio" as React.AriaRole,
         type: "button" as const,

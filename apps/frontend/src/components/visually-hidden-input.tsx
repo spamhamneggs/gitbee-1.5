@@ -33,22 +33,9 @@ function VisuallyHiddenInput<T = InputValue>(
   );
   const inputRef = React.useRef<HTMLInputElement>(null);
 
-  const prevValueRef = React.useRef<{
-    value: T | boolean | undefined;
-    previous: T | boolean | undefined;
-  }>({
-    value: isCheckInput ? checked : value,
-    previous: isCheckInput ? checked : value,
-  });
-
-  const prevValue = React.useMemo(() => {
-    const currentValue = isCheckInput ? checked : value;
-    if (prevValueRef.current.value !== currentValue) {
-      prevValueRef.current.previous = prevValueRef.current.value;
-      prevValueRef.current.value = currentValue;
-    }
-    return prevValueRef.current.previous;
-  }, [isCheckInput, value, checked]);
+  const prevValueRef = React.useRef<T | boolean | undefined>(
+    isCheckInput ? checked : value,
+  );
 
   const [controlSize, setControlSize] = React.useState<{
     width?: number;
@@ -108,6 +95,8 @@ function VisuallyHiddenInput<T = InputValue>(
     const propertyKey = isCheckInput ? "checked" : "value";
     const eventType = isCheckInput ? "click" : "input";
     const currentValue = isCheckInput ? checked : value;
+    const prevValue = prevValueRef.current;
+    prevValueRef.current = currentValue;
 
     const serializedCurrentValue = isCheckInput
       ? checked
@@ -125,7 +114,7 @@ function VisuallyHiddenInput<T = InputValue>(
       setter.call(input, serializedCurrentValue);
       input.dispatchEvent(event);
     }
-  }, [prevValue, value, checked, bubbles, isCheckInput]);
+  }, [value, checked, bubbles, isCheckInput]);
 
   const composedStyle = React.useMemo<React.CSSProperties>(() => {
     return {
