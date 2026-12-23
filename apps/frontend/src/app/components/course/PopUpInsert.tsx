@@ -102,7 +102,18 @@ function PopUpInsert(props: PopUpInsertProps) {
     undefined
   );
   const [pdfUrl, setPdfUrl] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!pdfUrl) return;
+    return () => URL.revokeObjectURL(pdfUrl);
+  }, [pdfUrl]);
   const [gallery, setGallery] = useState<File[]>([]);
+  const galleryUrls = useMemo(
+    () => gallery.map((file) => URL.createObjectURL(file)),
+    [gallery]
+  );
+  useEffect(() => {
+    return () => galleryUrls.forEach((url) => URL.revokeObjectURL(url));
+  }, [galleryUrls]);
   const [categoryId, setCategoryId] = useState("");
   const [selectedTechnologies, setSelectedTechnologies] = useState<string[]>(
     []
@@ -938,11 +949,10 @@ function PopUpInsert(props: PopUpInsertProps) {
                 </div>
               </div>
               <div className="my-4 grid w-full gap-3 sm:grid-cols-2">
-                {gallery.map((file, index) => (
+                {galleryUrls.map((url, index) => (
                   <Image
-                    // eslint-disable-next-line @eslint-react/no-array-index-key -- two files can have the same name, and the list doesn't reorder
-                    key={index}
-                    src={URL.createObjectURL(file)}
+                    key={url}
+                    src={url}
                     width={576}
                     height={384}
                     alt={`Gallery Image ${index + 1}`}

@@ -30,14 +30,18 @@ const defaultProps = {
 
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
 function harness(name, overrides = {}, actions = {}) {
-  const state = [];
-  let cursor = 0;
+  const state = [], hooks = [], effects = [], openUrls = new Set();
+  let cursor = 0, hookCursor = 0, urls = 0;
+  const changed = (index, next) => !hooks[index] || next.some((value, i) => !Object.is(value, hooks[index].next[i]));
   const jsx = (type, props, key) => ({ type, props, key });
   const props = { ...defaultProps, ...overrides };
   const exports = {};
   runInNewContext(sources[name], {
     exports, console,
-    URL: { createObjectURL: () => "blob:preview", revokeObjectURL() {} },
+    URL: {
+      createObjectURL() { const url = `blob:${++urls}`; openUrls.add(url); return url; },
+      revokeObjectURL: (url) => openUrls.delete(url),
+    },
     FileReader: class {
       readAsDataURL() { this.result = "data:application/pdf;base64,JVBERg=="; queueMicrotask(() => this.onload()); }
     },
@@ -49,10 +53,22 @@ function harness(name, overrides = {}, actions = {}) {
           if (!(index in state)) state[index] = initial;
           return [state[index], (next) => { state[index] = typeof next === "function" ? next(state[index]) : next; }];
         },
-        useMemo: (callback) => callback(), useRef: (current) => ({ current }), useEffect() {},
+        useRef: (current) => ({ current }),
+        useMemo(callback, next) {
+          const index = hookCursor++;
+          if (changed(index, next)) hooks[index] = { next, value: callback() };
+          return hooks[index].value;
+        },
+        useEffect(effect, next) {
+          const index = hookCursor++;
+          if (!changed(index, next)) return;
+          const cleanup = hooks[index]?.cleanup;
+          hooks[index] = { next };
+          effects.push(() => { cleanup?.(); hooks[index].cleanup = effect(); });
+        },
       };
       if (module === "@/app/context/AuthContext") return { useAuth: () => ({ session: { nim: member.student_id } }) };
-      if (module === "@/app/(pages)/(student)/course/actions") return actions;
+      if (module === "@/app/(pages)/(student)/course/actions") return { getStudentDataInClass: async () => ({ data: [] }), ...actions };
       if (module === "@/lib/utils") return { cn: (...names) => names.filter(Boolean).join(" ") };
       if (module === "framer-motion") return { motion: { div: "div" } };
       if (module.startsWith("@/components/ui/") || module.startsWith("react-icons/") || ["lucide-react", "next/link", "next/image", "./PopUpJoinGroup"].includes(module)) {
@@ -61,8 +77,14 @@ function harness(name, overrides = {}, actions = {}) {
       throw new Error(`Unexpected module: ${module}`);
     },
   });
-  const render = () => { cursor = 0; return exports.default(props); };
-  return { render, props };
+  const render = () => {
+    cursor = 0; hookCursor = 0;
+    const tree = exports.default(props);
+    for (const effect of effects.splice(0)) effect();
+    return tree;
+  };
+  const unmount = () => { for (const hook of hooks) hook.cleanup?.(); };
+  return { render, unmount, openUrls, props };
 }
 /* eslint-enable @eslint-react/no-unnecessary-use-prefix */
 
@@ -112,7 +134,7 @@ test("an existing group opens its review and the dialog restores focus to Upload
   assert.equal(closed, true);
 });
 
-test("a failed project submission keeps the filled preview open for retry", async () => {
+test("a failed project submission keeps the filled preview open for retry, without leaking file links", async () => {
   let closed = false;
   let refreshed = false;
   const messages = [];
@@ -124,7 +146,8 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   for (const [id, value] of [["project_name", "Campus Connect"], ["project_description", "A".repeat(110)], ["github_link", "https://github.com/example/project"], ["project_link", "https://example.com"]]) {
     elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { value } });
   }
-  for (const id of ["cover", "gallery", "documentation"]) {
+  // The second gallery choice replaces the first.
+  for (const id of ["cover", "gallery", "gallery", "documentation"]) {
     const file = new File(["sample"], id === "documentation" ? "project.pdf" : "project.png");
     const files = id === "gallery" ? [file, new File(["another folder"], file.name)] : [file];
     elements(upload.render()).find((node) => node.props.id === id).props.onChange({ target: { files } });
@@ -134,8 +157,9 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   await control(upload.render(), "Review project").props.onClick();
   assert.ok(control(upload.render(), "Submit project"), "valid files reach the preview");
   assert.match(text(upload.render()), /Major: Computer Science/);
-  const previews = elements(upload.render()).filter((node) => /^Gallery Image/.test(node.props.alt));
-  assert.equal(new Set(previews.map((node) => node.key)).size, 2, "files with the same name get their own keys");
+  const previews = () => elements(upload.render()).filter((node) => /^Gallery Image/.test(node.props.alt)).map(({ key, props }) => [key, props.src]);
+  const shown = previews();
+  assert.equal(new Set(shown.map(([key]) => key)).size, 2, "files with the same name get their own keys");
   await control(upload.render(), "Submit project").props.onClick();
   assert.equal(closed, false);
   assert.equal(refreshed, false);
@@ -144,6 +168,10 @@ test("a failed project submission keeps the filled preview open for retry", asyn
   const alert = elements(upload.render()).find((node) => node.props.role === "alert");
   assert.match(text(alert), /Project could not be submitted.*Please retry/);
   assert.ok(control(upload.render(), "Submit project"));
+  assert.deepEqual(previews(), shown, "the retry shows the same images");
+  assert.equal(upload.openUrls.size, 3, "one link for the cover and one for each gallery image");
+  upload.unmount();
+  assert.equal(upload.openUrls.size, 0, "closing the form releases the links");
 });
 
 
