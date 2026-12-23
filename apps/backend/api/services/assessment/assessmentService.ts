@@ -26,8 +26,8 @@ export default class AssessmentService {
      * transaction. A listed project may be Submitted (its first grade) or
      * Graded (a corrected grade); either way it ends up Graded with this grade.
      * Nothing is written (409) if a listed project has moved past Graded, or
-     * changed since the lecturer's page loaded it, or if a Submitted project of
-     * the class isn't in the list.
+     * changed since the lecturer's page loaded it, or if the request grades a
+     * Submitted project but leaves another Submitted project of the class out.
      *
      * Each grade adds 1 to the project's version, like a resubmission does, so
      * a second grading sent from a page loaded before the first is refused
@@ -79,25 +79,32 @@ export default class AssessmentService {
                 }
 
                 // Move the status first, only from Submitted or Graded, and only
-                // for the version the lecturer's page showed. The UPDATE locks
-                // each row and checks its latest committed status and version, so
-                // a project resubmitted, graded or reviewed by another request
+                // for the version the lecturer's page showed. Each UPDATE locks
+                // its rows and checks their latest committed status and version,
+                // so a project resubmitted, graded or reviewed by another request
                 // since the page loaded is caught here and the whole batch rolls
                 // back. The version always changes, so a Graded project that
                 // stays Graded still counts as 1 whatever the driver reports.
-                // It names the rows by id for the reason given in ProjectStatus.
-                const graded = await tx.projectDetail.updateMany({
-                    where: {
-                        id: { in: classProjects.map((project) => project.id) },
-                        status_id: { in: [ProjectStatus.Submitted, ProjectStatus.Graded] },
-                        OR: params.assessments.map((assessment) => ({
-                            project_id: assessment.project_id,
-                            version: assessment.version,
-                        })),
-                    },
+                // Two UPDATEs, so the counts say whether this request grades a
+                // Submitted project (a finalize) or only corrects grades.
+                // They name the rows by id for the reason given in ProjectStatus.
+                const atLoadedVersions = {
+                    id: { in: classProjects.map((project) => project.id) },
+                    OR: params.assessments.map((assessment) => ({
+                        project_id: assessment.project_id,
+                        version: assessment.version,
+                    })),
+                };
+                const firstGrades = await tx.projectDetail.updateMany({
+                    where: { ...atLoadedVersions, status_id: ProjectStatus.Submitted },
                     data: { status_id: ProjectStatus.Graded, version: { increment: 1 } },
                 });
-                if (graded.count !== projectIds.length) {
+                const corrections = firstGrades.count === projectIds.length ? { count: 0 } : await tx.projectDetail.updateMany({
+                    // A row the first UPDATE moved now has a new version, so it can't match here.
+                    where: { ...atLoadedVersions, status_id: ProjectStatus.Graded },
+                    data: { version: { increment: 1 } },
+                });
+                if (firstGrades.count + corrections.count !== projectIds.length) {
                     throw new ServiceError(PAGE_OUT_OF_DATE, 409);
                 }
 
@@ -114,19 +121,24 @@ export default class AssessmentService {
                     });
                 }
 
-                // The page lists every ungraded project of the class, so one that
-                // is still Submitted here was uploaded after the page loaded.
+                // Finalizing lists every ungraded project of the class, so one
+                // that is still Submitted here was uploaded after the page loaded.
                 // Finalizing now would leave it without a grade. Graded projects
                 // don't have to be listed, so one uploaded after the class was
-                // finalized can still be graded on its own.
-                const notListed = await tx.projectDetail.count({
-                    where: { ...inThisClass, status_id: ProjectStatus.Submitted },
-                });
-                if (notListed > 0) {
-                    throw new ServiceError(PAGE_OUT_OF_DATE, 409);
+                // finalized can still be graded on its own. A request that only
+                // corrects grades isn't a finalize and doesn't need the list.
+                if (firstGrades.count > 0) {
+                    const notListed = await tx.projectDetail.count({
+                        where: { ...inThisClass, status_id: ProjectStatus.Submitted },
+                    });
+                    if (notListed > 0) {
+                        throw new ServiceError(PAGE_OUT_OF_DATE, 409);
+                    }
                 }
 
-                // The first finalization's row stays as it is.
+                // The first finalization's row stays as it is. A correction
+                // upserts it too, in case its class has none (the student and
+                // lecturer pages show grades only once the class has a row).
                 return tx.class.upsert({
                     where: { class_finalization_key: inThisClass },
                     create: {

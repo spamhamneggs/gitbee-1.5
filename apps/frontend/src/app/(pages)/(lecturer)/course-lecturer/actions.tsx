@@ -27,6 +27,26 @@ export const deleteGroup = (
     fallbackMessage: "Could not remove group. Please try again.",
   });
 
+/** Replaces the grade of one Graded project. `version` is the one the page shows. */
+export const correctProjectGrade = (
+  semester_id: string,
+  course_id: string,
+  class_id: string,
+  lecturer_id: string,
+  assessment: { project_id: string; version: number; grade: number; reason: string }
+) =>
+  apiFetch("assessment/insert", {
+    method: "POST",
+    body: {
+      semester_id,
+      course_id,
+      class: class_id,
+      lecturer_id,
+      assessments: [assessment],
+    },
+    fallbackMessage: "Could not save the corrected grade. Please try again.",
+  });
+
 export const finalizeClassProject = (
   semester_id: string,
   course_id: string,

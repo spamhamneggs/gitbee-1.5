@@ -652,6 +652,24 @@ describe("workflow state transitions against MySQL", {
     assert.equal(await prisma.class.count({ where: { semester_id: semesterId, class: className } }), 1);
   });
 
+  it("corrects a grade on its own while a later upload still waits for its first grade", async () => {
+    const project = await createProject(Submitted);
+    assert.equal((await grade([project.id], 5)).status, 200);
+    const late = await createProject(Submitted);
+
+    // A correction isn't a finalize, so the late project doesn't have to be in it.
+    const corrected = await grade([project.id], 2, [2]);
+    assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+    assert.equal((await state(project.id))?.grade, 2);
+    assert.equal((await state(late.id))?.status, Submitted);
+
+    // Grading the late project together with a correction is a finalize again.
+    const both = await grade([late.id, project.id], 4, [1, 3]);
+    assert.equal(both.status, 200, JSON.stringify(both.body));
+    assert.equal((await state(late.id))?.grade, 4);
+    assert.equal((await state(project.id))?.grade, 4);
+  });
+
   it("refuses a correction sent from a page loaded before another grading, and keeps that grade", async () => {
     const project = await createProject(Submitted);
     // Two lecturers' pages both loaded version 1.

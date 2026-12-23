@@ -375,6 +375,7 @@ async function lecturerClass(loads, answers = []) {
       getAllGroupByClass: async () => ({ success: true, data: { updatedProjects: loads.shift(), sortedGroups: [{ group: 9, students: [] }] } }),
       deleteGroup: async () => ({ success: true }),
       finalizeClassProject: async (...args) => { sent.push(JSON.parse(JSON.stringify(args.at(-1)))); return answers.shift(); },
+      correctProjectGrade: async (...args) => { sent.push({ corrected: JSON.parse(JSON.stringify(args.at(-1))) }); return answers.shift(); },
     },
   });
   const all = (type, label = /(?:)/) => elements(page.render()).filter((node) => node.type === type && label.test(text(node)));
@@ -453,6 +454,53 @@ test("a project uploaded after the class was finalized can still be graded, on i
 
   // Once every project has a grade, Finalize goes away.
   assert.equal(course.all("button", /Finalized/).length, 0);
+  course.page.unmount();
+});
+
+test("a lecturer corrects a grade while the project waits for the SCC, and keeps what they typed if it's refused", async () => {
+  const graded = (id, version, grade, status_id = 2) => ({
+    id, assessment: { grade, reason: grade > 3 ? "First reason" : "" }, projectGroups: [],
+    projectDetail: { group: id, version, status_id },
+  });
+  // Group 2 was reviewed by the SCC, so its grade is final.
+  const course = await lecturerClass([
+    [graded(1, 2, 3), graded(2, 2, 5, 3)],
+    [graded(1, 2, 3), graded(2, 2, 5, 3)],
+    [graded(1, 3, 4), graded(2, 2, 5, 3)],
+  ], [{ success: false, message: "Nothing was saved" }, { success: true }]);
+  const editButtons = () => course.all("button", /^Edit Grade$/);
+  const editable = () => course.all("Rating").filter((rating) => rating.props.onValueChange);
+  assert.equal(editButtons().length, 1);
+  assert.equal(editable().length, 0);
+
+  editButtons()[0].props.onClick();
+  assert.equal(editable().length, 1);
+  assert.equal(editable()[0].props.value, 3);
+  editable()[0].props.onValueChange(4);
+  // Above 3 needs a reason, so nothing is sent without one.
+  await course.all("button", /^Save Grade$/)[0].props.onClick();
+  assert.deepEqual(course.sent, []);
+
+  course.all("Textarea")[0].props.onChange({ target: { value: "Looked again" } });
+  await course.all("button", /^Save Grade$/)[0].props.onClick();
+  await course.page.settle();
+  // Refused: the form stays open with the lecturer's grade and reason.
+  assert.equal(editable()[0].props.value, 4);
+  assert.equal(course.all("Textarea")[0].props.value, "Looked again");
+
+  await course.all("button", /^Save Grade$/)[0].props.onClick();
+  await course.page.settle();
+  const correction = { project_id: "1", version: 2, grade: 4, reason: "Looked again" };
+  assert.deepEqual(course.sent, [{ corrected: correction }, { corrected: correction }]);
+  // Saved: the form closes and the page shows the reloaded grade.
+  assert.equal(editable().length, 0);
+  assert.match(text(course.page.render()), /4 of 5/);
+
+  // Cancel drops the edit without sending anything.
+  editButtons()[0].props.onClick();
+  course.all("button", /^Cancel$/)[0].props.onClick();
+  assert.equal(editable().length, 0);
+  assert.equal(course.sent.length, 2);
   course.page.unmount();
 });
 

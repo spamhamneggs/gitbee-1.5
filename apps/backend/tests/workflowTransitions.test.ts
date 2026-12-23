@@ -164,13 +164,14 @@ describe("grading transition", () => {
     assessments: [{ project_id: 17, version: 1, grade: 5 }, { project_id: 18, version: 3, grade: 3, reason: "ok" }],
   };
   type Upsert = { where: { project_id: number }; create: Record<string, unknown>; update: Record<string, unknown> };
-  const gradingTx = (calls: string[], moved: number, notListed = 0) => ({
+  // `counts`: what each projectDetail.updateMany reports, in order (first grades, then corrections).
+  const gradingTx = (calls: string[], counts: number[], notListed = 0) => ({
     classTransaction: { findFirst: async () => ({ id: 1 }) },
     projectDetail: {
       findMany: async () => [{ id: 117 }, { id: 118 }],
       updateMany: async ({ where, data }: Args) => {
         calls.push(`status ${JSON.stringify(where)} -> ${JSON.stringify(data)}`);
-        return { count: moved };
+        return { count: counts[calls.filter((call) => call.startsWith("status ")).length - 1] ?? 0 };
       },
       count: async ({ where }: Args) => { calls.push(`left ${JSON.stringify(where)}`); return notListed; },
     },
@@ -184,46 +185,65 @@ describe("grading transition", () => {
     } },
   });
 
-  const moved = 'status {"id":{"in":[117,118]},"status_id":{"in":[1,2]},"OR":[{"project_id":17,"version":1},{"project_id":18,"version":3}]}'
-    + ' -> {"status_id":2,"version":{"increment":1}}';
+  const atVersions = '"id":{"in":[117,118]},"OR":[{"project_id":17,"version":1},{"project_id":18,"version":3}]';
+  const firstGrades = `status {${atVersions},"status_id":1} -> {"status_id":2,"version":{"increment":1}}`;
+  const corrections = `status {${atVersions},"status_id":2} -> {"version":{"increment":1}}`;
   const grades = ['grade 17:5 update {"grade":5,"reason":""}', 'grade 18:3 update {"grade":3,"reason":"ok"}'];
   const left = 'left {"semester_id":"sem-1","course_id":"COMP-1","class":"LA01","status_id":1}';
   // The first finalization's row is kept as it is.
   const finalized = 'class {"class_finalization_key":{"semester_id":"sem-1","course_id":"COMP-1","class":"LA01"}} update {}';
 
-  it("moves Submitted and Graded projects of the class, at the versions the page loaded, before it saves the grades", async (t) => {
+  it("moves Submitted projects of the class, at the versions the page loaded, before it saves the grades", async (t) => {
     const calls: string[] = [];
-    useTransaction(t, gradingTx(calls, 2));
+    useTransaction(t, gradingTx(calls, [2]));
+    await AssessmentService.gradeClass(input, "D5001");
+    // Every project was Submitted, so there is nothing to correct.
+    assert.deepEqual(calls, [firstGrades, ...grades, left, finalized]);
+  });
+
+  it("corrects Graded projects at the versions the page loaded, with first grades or on their own", async (t) => {
+    const mixed: string[] = [];
+    useTransaction(t, gradingTx(mixed, [1, 1]));
     await AssessmentService.gradeClass(input, "D5001");
     // A corrected grade replaces the grade and reason but keeps created_at.
-    assert.deepEqual(calls, [moved, ...grades, left, finalized]);
+    assert.deepEqual(mixed, [firstGrades, corrections, ...grades, left, finalized]);
+
+    // Only corrections isn't a finalize, so a Submitted project left out doesn't stop it.
+    const alone: string[] = [];
+    useTransaction(t, gradingTx(alone, [0, 2], 1));
+    await AssessmentService.gradeClass(input, "D5001");
+    assert.deepEqual(alone, [firstGrades, corrections, ...grades, finalized]);
   });
 
   it("tries again after a deadlock", async (t) => {
     const calls: string[] = [];
-    const attempts = useTransactionAfterDeadlock(t, gradingTx(calls, 2));
+    const attempts = useTransactionAfterDeadlock(t, gradingTx(calls, [2]));
     await AssessmentService.gradeClass(input, "D5001");
     assert.equal(attempts(), 2);
-    assert.deepEqual(calls, [moved, ...grades, left, finalized]);
+    assert.deepEqual(calls, [firstGrades, ...grades, left, finalized]);
   });
 
   it("writes no grades and doesn't finalize the class when a project was graded, reviewed or changed", async (t) => {
-    const calls: string[] = [];
-    useTransaction(t, gradingTx(calls, 1));
-    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/changed or graded after the page loaded/));
-    assert.deepEqual(calls, [moved]);
+    for (const counts of [[1, 0], [0, 1], [0, 0]]) {
+      const calls: string[] = [];
+      useTransaction(t, gradingTx(calls, counts));
+      await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/changed or graded after the page loaded/));
+      assert.deepEqual(calls, [firstGrades, corrections]);
+    }
   });
 
   it("doesn't finalize the class while a submitted project isn't in the list", async (t) => {
-    const calls: string[] = [];
-    useTransaction(t, gradingTx(calls, 2, 1));
-    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/uploaded, changed or graded after/));
-    assert.equal(calls.at(-1), left);
+    for (const counts of [[2], [1, 1]]) {
+      const calls: string[] = [];
+      useTransaction(t, gradingTx(calls, counts, 1));
+      await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/uploaded, changed or graded after/));
+      assert.equal(calls.at(-1), left);
+    }
   });
 
   it("refuses an empty list, a grade outside 1-5 and a bad project id before it opens a transaction", async (t) => {
     const calls: string[] = [];
-    useTransaction(t, gradingTx(calls, 2));
+    useTransaction(t, gradingTx(calls, [2]));
     const one = input.assessments[0]!;
     for (const assessments of [
       [],
@@ -238,7 +258,7 @@ describe("grading transition", () => {
   });
 
   it("answers 409 when another grading of the class saved its class row first", async (t) => {
-    const tx = gradingTx([], 2);
+    const tx = gradingTx([], [2]);
     tx.class.upsert = async () => {
       throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
         code: "P2002", clientVersion: "test", meta: { modelName: "Class" },

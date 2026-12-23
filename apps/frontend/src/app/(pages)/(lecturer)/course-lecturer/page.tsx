@@ -39,6 +39,7 @@ import { StarIcon } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import ConfirmationFinalized from "@/app/components/course-lecturer/ConfirmationFinalized";
 import {
+  correctProjectGrade,
   deleteGroup,
   finalizeClassProject,
   getAllGroupByClass,
@@ -80,6 +81,12 @@ const Page = () => {
     useState(false);
 
   const [selectedPreviewProject, setSelectedPreviewProject] = useState<any>();
+  // The graded project whose grade the lecturer is correcting, one at a time.
+  const [correction, setCorrection] = useState<{
+    projectId: number;
+    grade: number;
+    reason: string;
+  } | null>(null);
 
   const ratingOf = (project: any): number => ratings[project.id] ?? 1;
 
@@ -187,6 +194,47 @@ const Page = () => {
     fetchData();
     setLoading(false);
     setShowConfirmationFinalized(false);
+  };
+
+  const handleSaveCorrection = async (project: any) => {
+    if (!correction || correction.projectId !== project.id) return;
+    if (correction.grade > 3 && correction.reason.trim() === "") {
+      toast({
+        title: "Oops! Something went wrong!",
+        description: "A rating above 3 must have a reason",
+      });
+      return;
+    }
+
+    setLoading(true);
+    const result = await correctProjectGrade(
+      semester_id ? semester_id : "",
+      course_code ? course_code : "",
+      class_id ? class_id : "",
+      session?.nim ? session?.nim : "",
+      {
+        project_id: String(project.id),
+        // Refused if another grading or the SCC review got there first.
+        version: project.projectDetail?.version,
+        grade: correction.grade,
+        reason: correction.reason,
+      }
+    );
+
+    if (result?.success) {
+      toast({
+        title: "Grade corrected.",
+        description: `Group ${project.projectDetail?.group} now has ${correction.grade} of 5`,
+      });
+      setCorrection(null);
+    } else {
+      // Keep what the lecturer typed; the reload shows what changed.
+      toast({
+        title: "Oops! Something went wrong!",
+        description: result?.message || "The grade wasn't changed. You can try again later",
+      });
+    }
+    await fetchData();
   };
 
   useEffect(() => {
@@ -453,7 +501,74 @@ const Page = () => {
                       </TableBody>
                     </Table>
                   </div>
-                  {groupDetail?.assessment ? (
+                  {correction &&
+                  correction.projectId === groupDetail?.id &&
+                  groupDetail?.assessment &&
+                  groupDetail?.projectDetail?.status_id === 2 ? (
+                    <div className="w-full flex flex-col gap-3 border-t pt-3 min-h-[6rem]">
+                      <div className="w-full flex justify-between items-end gap-5">
+                        <div className="w-1/2">
+                          {correction.grade > 3 && (
+                            <Label className="text-lg">Reason:</Label>
+                          )}
+                          {correction.grade > 3 && (
+                            <Textarea
+                              aria-label={`Reason for Group ${groupDetail?.projectDetail?.group}`}
+                              onChange={(event) => {
+                                const reason = event.target.value;
+                                setCorrection((current) =>
+                                  current && { ...current, reason }
+                                );
+                              }}
+                              value={correction.reason}
+                              maxLength={4000}
+                              className="w-auto"
+                              placeholder="Reason will be deliver to SCC & HoP"
+                            />
+                          )}
+                        </div>
+                        <div className="w-1/2 flex flex-col justify-end items-end text-primary-binus  cursor-pointer">
+                          <Rating
+                            value={correction.grade}
+                            onValueChange={(newRating) =>
+                              setCorrection((current) =>
+                                current && { ...current, grade: newRating }
+                              )
+                            }
+                          >
+                            {[0, 1, 2, 3, 4].map((i) => (
+                              <RatingItem key={i}>
+                                {(state) =>
+                                  state === "empty" ? (
+                                    <RiStarSLine className="fill-yellow-500 w-6 h-6" />
+                                  ) : (
+                                    <LiaStarSolid className="fill-yellow-500 w-6 h-6" />
+                                  )
+                                }
+                              </RatingItem>
+                            ))}
+                          </Rating>
+                          {correction.grade} of 5
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          className="border px-3 py-1 rounded-md"
+                          onClick={() => setCorrection(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="bg-purple-600 text-white px-3 py-1 rounded-md"
+                          onClick={() => handleSaveCorrection(groupDetail)}
+                        >
+                          Save Grade
+                        </button>
+                      </div>
+                    </div>
+                  ) : groupDetail?.assessment ? (
                     <div className="w-full flex justify-between items-end gap-5 border-t pt-3 min-h-[6rem] ">
                       <div className="w-1/2 self-center flex flex-col">
                         <Label className="text-lg font-normal">Reason:</Label>
@@ -486,6 +601,22 @@ const Page = () => {
                           ))}
                         </Rating>
                         {groupDetail?.assessment?.grade} of 5
+                        {/* Only while Graded (2): after the SCC review the grade is final. */}
+                        {groupDetail?.projectDetail?.status_id === 2 && (
+                          <button
+                            type="button"
+                            className="mt-1 text-sm underline text-primary-binus"
+                            onClick={() =>
+                              setCorrection({
+                                projectId: groupDetail.id,
+                                grade: groupDetail.assessment.grade,
+                                reason: groupDetail.assessment.reason ?? "",
+                              })
+                            }
+                          >
+                            Edit Grade
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
