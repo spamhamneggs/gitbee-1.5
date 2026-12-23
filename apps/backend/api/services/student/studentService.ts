@@ -6,6 +6,27 @@ export interface ClassRef {
     class: string;
 }
 
+/**
+ * The longest semester, course and class that temporary_group,
+ * class_group_counter and project_detail hold. The roster and the class
+ * records allow longer values (150, 50 and 50 characters).
+ */
+export const CLASS_REF_MAX = { semester_id: 100, course_id: 50, class: 20 } as const;
+
+/**
+ * The class as `stored` spells it (the roster or the class record), except
+ * that a value too long for CLASS_REF_MAX keeps the request's spelling. The
+ * database matches the two ignoring case, accents and characters such as
+ * zero-width spaces, so a stored spelling can be longer than the request's,
+ * which the handlers limit. Lengths count code points, as the columns and
+ * Zod's limits do, so an emoji counts once.
+ */
+export function storableClassRef(stored: ClassRef, requested: ClassRef): ClassRef {
+    const fitting = (key: keyof ClassRef) =>
+        [...stored[key]].length <= CLASS_REF_MAX[key] ? stored[key] : requested[key];
+    return { semester_id: fitting("semester_id"), course_id: fitting("course_id"), class: fitting("class") };
+}
+
 export interface StudentIdentity {
     student_id: string;
     student_name: string;
@@ -72,11 +93,14 @@ export default class StudentService {
      * Checks the IDs against the class roster (student_list_transaction) and
      * resolves each enrolled member's name from the user table.
      * `notEnrolled` lists the IDs that are not on this class's roster.
+     * `rosterClass` is the class as the roster spells it, from the first
+     * enrolled member's row, or undefined when nobody listed is enrolled.
      */
     static async resolveClassMembers(classRef: ClassRef, studentIds: string[]) {
         const ids = normalizeStudentIds(studentIds);
+        let rosterClass: ClassRef | undefined;
         if (ids.length === 0) {
-            return { members: [] as StudentIdentity[], notEnrolled: [] as string[] };
+            return { members: [] as StudentIdentity[], notEnrolled: [] as string[], rosterClass };
         }
 
         const [rosterRows, users] = await Promise.all([
@@ -87,7 +111,7 @@ export default class StudentService {
                     class: classRef.class,
                     student_id: { in: ids },
                 },
-                select: { student_id: true, student_name: true },
+                select: { student_id: true, student_name: true, semester_id: true, course_code: true, class: true },
             }),
             prisma.user.findMany({
                 where: { student_id: { in: ids } },
@@ -108,12 +132,15 @@ export default class StudentService {
                 notEnrolled.push(studentId);
                 continue;
             }
+            // The query matched the class ignoring case, accents and width
+            // (the column collation), so the request may spell it differently.
+            rosterClass ??= { semester_id: rosterRow.semester_id, course_id: rosterRow.course_code, class: rosterRow.class };
             // Save the ID as it was requested (trimmed), not the roster's spelling.
             // Existing roster rows can carry stray whitespace from earlier imports,
             // and project submission compares the saved ID with the signed-in
             // student's NIM exactly; the requested ID is that NIM.
             members.push(toStudentIdentity(studentId, userById.get(idKey(studentId)), rosterRow.student_name));
         }
-        return { members, notEnrolled };
+        return { members, notEnrolled, rosterClass };
     }
 }

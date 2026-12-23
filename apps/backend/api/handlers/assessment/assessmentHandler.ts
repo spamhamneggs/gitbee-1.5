@@ -1,11 +1,11 @@
 import { z } from "zod";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import validateSchema from "../../utils/validator/validateSchema.js";
-import { sendErrorResponse, sendServiceError, sendSuccessResponse } from "../../utils/response/response.js";
+import { sendErrorResponse, sendSuccessResponse } from "../../utils/response/response.js";
 import AssessmentService from "../../services/assessment/assessmentService.js";
 
 export default class AssessmentHandler {
-    static async gradeClass(req: Request, res: Response) {
+    static async gradeClass(req: Request, res: Response, next: NextFunction) {
         try {
             const schema = z.object({
                 semester_id: z.string(),
@@ -14,8 +14,12 @@ export default class AssessmentHandler {
                 lecturer_id: z.string(),
                 assessments: z.array(z.object({
                     project_id: z.string(),
+                    // The project's version when the page loaded, so a project
+                    // resubmitted since then isn't graded unseen.
+                    version: z.number().int().positive(),
                     grade: z.number(),
-                    reason: z.string().optional()
+                    // The column is TEXT; the same limit as SCC and HoP feedback.
+                    reason: z.string().max(4000).optional()
                 }))
             });
 
@@ -37,7 +41,9 @@ export default class AssessmentHandler {
                 await AssessmentService.gradeClass(validationResult.data, claims.nim),
             );
         } catch (error) {
-            sendServiceError(res, error, "Insert Failed");
+            // The central error handler sends a ServiceError as it is and hides
+            // anything unexpected, such as a database error's text.
+            next(error);
         }
     }
 }

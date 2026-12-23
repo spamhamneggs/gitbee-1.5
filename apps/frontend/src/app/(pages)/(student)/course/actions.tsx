@@ -38,7 +38,6 @@ export const insertProject = async ({
   categoryId,
   selectedTechnologies,
   majorId,
-  groupMembersId,
   group,
 }: {
   lecturerId: string;
@@ -57,7 +56,6 @@ export const insertProject = async ({
   categoryId: string;
   selectedTechnologies: (string | number)[];
   majorId: number;
-  groupMembersId: string[];
   group: number;
 }) => {
   try {
@@ -87,11 +85,9 @@ export const insertProject = async ({
       documentation: documentationBase64,
       thumbnail: thumbnailBase64,
       description,
-      status_id: 1,
       category_id: Number(categoryId),
       major_id: majorId,
       gallery: galleryBase64,
-      group_members: groupMembersId,
       technology_ids: technologyIds,
       group: Number(group),
     };

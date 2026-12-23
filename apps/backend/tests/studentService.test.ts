@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 process.env.DATABASE_URL ??= "mysql://test:test@127.0.0.1:3306/test";
 const { prisma } = await import("../api/prisma/client.js");
-const { default: StudentService, idKey, normalizeStudentIds, toStudentIdentity } =
+const { default: StudentService, CLASS_REF_MAX, idKey, normalizeStudentIds, storableClassRef, toStudentIdentity } =
   await import("../api/services/student/studentService.js");
 
 // Replaces one Prisma model method for the duration of `run`, so no database is needed.
@@ -23,10 +23,12 @@ describe("resolveClassMembers", () => {
 
   it("saves the requested NIM, not the roster's spelling of it", async () => {
     // MySQL matches "2701000001 " (a trailing space kept by the Excel import)
-    // and "ab-1" in another case, so the roster query returns both rows.
+    // and "ab-1" in another case, so the roster query returns both rows. It
+    // also matches the class ignoring case, so the rows can spell it "la01".
+    const rosterClass = { semester_id: "semester", course_code: "COMP6100001", class: "la01" };
     const roster = [
-      { student_id: "2701000001 ", student_name: "Ayu Roster" },
-      { student_id: "AB-1", student_name: "Budi Roster" },
+      { ...rosterClass, student_id: "2701000001 ", student_name: "Ayu Roster" },
+      { ...rosterClass, student_id: "AB-1", student_name: "Budi Roster" },
     ];
     const users = [{ student_id: "2701000001", name: "Ayu User", binusian_id: "BN001" }];
 
@@ -39,8 +41,65 @@ describe("resolveClassMembers", () => {
             { student_id: "ab-1", student_name: "Budi Roster", student_binusian_id: "ab-1" },
           ],
           notEnrolled: ["2799999999"],
+          rosterClass: { semester_id: "semester", course_id: "COMP6100001", class: "la01" },
         });
       }));
+  });
+
+  it("takes the roster's spelling of the class from the first enrolled member's row", async () => {
+    const roster = [
+      { semester_id: "semester", course_code: "COMP6100001", class: "LA01 ", student_id: "2701000002", student_name: "B" },
+      { semester_id: "semester", course_code: "COMP6100001", class: "la01", student_id: "2701000003", student_name: "C" },
+    ];
+    await withStub(prisma.studentListTransaction, "findMany", async () => roster, () =>
+      withStub(prisma.user, "findMany", async () => [], async () => {
+        const result = await StudentService.resolveClassMembers(classRef, ["2799999999", "2701000003", "2701000002"]);
+        assert.deepEqual(result.rosterClass, { semester_id: "semester", course_id: "COMP6100001", class: "la01" });
+      }));
+  });
+
+  it("has no roster spelling when nobody listed is enrolled", async () => {
+    await withStub(prisma.studentListTransaction, "findMany", async () => [], () =>
+      withStub(prisma.user, "findMany", async () => [], async () => {
+        const result = await StudentService.resolveClassMembers(classRef, ["2799999999"]);
+        assert.deepEqual(result, { members: [], notEnrolled: ["2799999999"], rosterClass: undefined });
+      }));
+  });
+});
+
+describe("storableClassRef", () => {
+  const requested = { semester_id: "semester", course_id: "comp6100001", class: "la01" };
+
+  it("keeps the stored spelling of every value that fits its column, up to the limit", () => {
+    const stored = {
+      semester_id: "S".repeat(CLASS_REF_MAX.semester_id),
+      course_id: "C".repeat(CLASS_REF_MAX.course_id),
+      class: "L".repeat(CLASS_REF_MAX.class),
+    };
+    assert.deepEqual(storableClassRef(stored, requested), stored);
+  });
+
+  it("keeps the request's spelling of each value whose stored spelling is too long", () => {
+    // The database ignores combining accents, so this 22-character class is
+    // the one the request calls LA01, but it doesn't fit a 20-character column.
+    const accented = `L${"\u0301".repeat(18)}A01`;
+    assert.equal(accented.length, CLASS_REF_MAX.class + 2);
+    assert.deepEqual(
+      storableClassRef({ semester_id: "Semester", course_id: "COMP6100001", class: accented }, requested),
+      { semester_id: "Semester", course_id: "COMP6100001", class: "la01" },
+    );
+    assert.deepEqual(
+      storableClassRef({ semester_id: `Semester${" ".repeat(93)}`, course_id: `COMP6100001${"\u200b".repeat(40)}`, class: "LA01" }, requested),
+      { semester_id: "semester", course_id: "comp6100001", class: "LA01" },
+    );
+  });
+
+  it("counts characters as the database does, so a 4-byte character counts once", () => {
+    // Each emoji is one character to MariaDB, but two UTF-16 units to `length`.
+    const twenty = "\u{1F600}".repeat(CLASS_REF_MAX.class);
+    const stored = { semester_id: "Semester", course_id: "COMP6100001", class: twenty };
+    assert.equal(storableClassRef(stored, requested).class, twenty);
+    assert.equal(storableClassRef({ ...stored, class: `${twenty}\u{1F600}` }, requested).class, "la01");
   });
 });
 

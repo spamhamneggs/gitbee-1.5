@@ -41,7 +41,7 @@ async function harness(path, props = {}, imports = {}) {
   };
   const exports = {};
   runInNewContext(outputText, {
-    exports, AbortController, console,
+    exports, AbortController, console, confirm: () => true,
     window: { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {}, scrollTo() {} },
     require(name) {
       if (name in imports) return imports[name];
@@ -312,6 +312,89 @@ test("lecturer requests wait for semester loading and ignore a late response aft
   assert.doesNotMatch(text(tree), /Old semester class/);
   assert.deepEqual(calls, ["semester-A", "semester-B"]);
   page.unmount();
+});
+
+const submission = (id, version, assessment) => ({
+  id, assessment, projectGroups: [], projectDetail: { group: id, version, status_id: assessment ? 2 : 1 },
+});
+/** The lecturer's class page. Each load of it answers with the next list of projects. */
+async function lecturerClass(loads, answers = []) {
+  const sent = [];
+  const searchParams = () => new URLSearchParams({ semester_id: "2026-1", course_code: "COMP1", class_id: "LA01" });
+  const page = await harness("(pages)/(lecturer)/course-lecturer/page.tsx", {}, {
+    "lucide-react": {},
+    "next/navigation": { useSearchParams: searchParams },
+    "./actions": {
+      getAllGroupByClass: async () => ({ success: true, data: { updatedProjects: loads.shift(), sortedGroups: [{ group: 9, students: [] }] } }),
+      deleteGroup: async () => ({ success: true }),
+      finalizeClassProject: async (...args) => { sent.push(JSON.parse(JSON.stringify(args.at(-1)))); return answers.shift(); },
+    },
+  });
+  const all = (type, label = /(?:)/) => elements(page.render()).filter((node) => node.type === type && label.test(text(node)));
+  await page.settle();
+  return {
+    page, sent, all,
+    rate(position, rating, reason) {
+      all("Rating")[position].props.onValueChange(rating);
+      if (reason) all("Textarea")[position].props.onChange({ target: { value: reason } });
+    },
+    popup() {
+      all("button", /Finalized/)[0].props.onClick();
+      const { ratings, uploadNotes, handleFinalize } = all("ConfirmationFinalized")[0].props;
+      return { ratings: [...ratings], uploadNotes: [...uploadNotes], async finalize() { await handleFinalize(); await page.settle(); } };
+    },
+    notes: () => text(page.render()).match(/Uploaded (?:again )?after you opened this page/g) ?? [],
+  };
+}
+const UPLOADED = "Uploaded after you opened this page. Check its preview.";
+const UPLOADED_AGAIN = "Uploaded again after you opened this page. Check its preview.";
+
+test("a refused finalize keeps the lecturer's ratings and marks the projects they haven't seen", async () => {
+  // While the page is open, group 2 uploads again and group 3 uploads for the first time.
+  const course = await lecturerClass([
+    [submission(1, 1), submission(2, 1)],
+    [submission(3, 1), submission(1, 1), submission(2, 2)],
+    [submission(3, 1, { grade: 1 }), submission(1, 1, { grade: 5 }), submission(2, 2, { grade: 4 })],
+  ], [{ success: false, message: "Nothing was saved" }, { success: true }]);
+  course.rate(0, 5, "Works offline");
+  course.rate(1, 4, "Clear design");
+  let popup = course.popup();
+  assert.deepEqual([popup.ratings, popup.uploadNotes], [[5, 4], ["", ""]]);
+  assert.deepEqual(course.notes(), []);
+
+  await popup.finalize();
+  assert.equal(course.notes().length, 2);
+  popup = course.popup();
+  assert.deepEqual(popup.ratings, [1, 5, 4]);
+  assert.deepEqual(popup.uploadNotes, [UPLOADED, "", UPLOADED_AGAIN]);
+
+  // Opening a preview clears that project's mark.
+  course.all("button", /Preview/)[2].props.onClick();
+  course.all("PreviewDetailComponent")[0].props.setShowPreviewDetailProject(false);
+  popup = course.popup();
+  assert.deepEqual(popup.uploadNotes, [UPLOADED, "", ""]);
+
+  await popup.finalize();
+  assert.deepEqual(course.sent[1], [
+    { project_id: "3", version: 1, grade: 1, reason: "" },
+    { project_id: "1", version: 1, grade: 5, reason: "Works offline" },
+    { project_id: "2", version: 2, grade: 4, reason: "Clear design" },
+  ]);
+  // Once graded, no project needs a mark.
+  assert.deepEqual(course.notes(), []);
+  course.page.unmount();
+});
+
+test("deleting a waiting group keeps the lecturer's ratings", async () => {
+  const course = await lecturerClass([[submission(1, 1), submission(2, 1)], [submission(1, 1), submission(2, 1)]]);
+  course.rate(0, 5, "Works offline");
+  course.rate(1, 2);
+  course.all("button", /Delete Group/)[0].props.onClick();
+  await course.page.settle();
+  assert.deepEqual(course.popup().ratings, [5, 2]);
+  assert.equal(course.all("Textarea")[0].props.value, "Works offline");
+  assert.deepEqual(course.notes(), []);
+  course.page.unmount();
 });
 
 test("HoP requests use the selected semester, discard stale projects and refresh the current selection", async () => {

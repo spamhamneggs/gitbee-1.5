@@ -1,7 +1,10 @@
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
+import { retryOnDeadlock } from "../../utils/database/retryOnDeadlock.js";
 import { ServiceError } from "../../utils/response/response.js";
 import { groupByNumber } from "../group/groupService.js";
+import { storableClassRef } from "../student/studentService.js";
+import { ProjectStatus } from "./projectStatus.js";
 
 type FormattableProject = {
     projectGroups: { id: number; project_id: number }[];
@@ -64,11 +67,9 @@ export interface SubmitProjectInput {
     video_link: string;
     thumbnail: string;
     description: string;
-    status_id: number;
     category_id: number;
     major_id: number;
     gallery: string[];
-    group_members?: string[] | undefined;
     technology_ids: number[];
     group: number;
 }
@@ -88,18 +89,15 @@ export interface ClassFilter {
 
 export default class ProjectService {
     /**
-     * Creates the group's project, or replaces the one it already has, in one
-     * transaction. Only the signed-in student can lead, and only a member of
-     * the saved project (or, on a first submit, of the reserved group) can submit.
+     * Creates the group's project, or updates the one it already has while it
+     * is still Submitted, in one transaction. Only the signed-in student can
+     * lead, only a member can submit, and the lecturer must be one assigned to
+     * the class. The members never come from the request: a first submit saves
+     * the reserved group as it is, and a resubmit keeps the saved members.
      */
     static async submitProject(params: SubmitProjectInput, requesterNim: unknown) {
         if (typeof requesterNim !== "string" || !requesterNim || requesterNim !== params.student_leader_id) {
             throw new ServiceError("The project leader must match the signed-in student.", 403);
-        }
-
-        const groupMembers = params.group_members || [];
-        if (!groupMembers.includes(params.student_leader_id)) {
-            groupMembers.push(params.student_leader_id);
         }
 
         const whereCondition = {
@@ -109,82 +107,137 @@ export default class ProjectService {
             group: Number(params.group)
         };
 
-        // Local lookups replace the two external HTTP calls per group member:
-        // the user table wins, then the group's temporary roster (members who
-        // have not logged in yet), then the names on the project being
-        // replaced, then the NIM.
-        const memberUsers = await prisma.user.findMany({
-            where: { student_id: { in: groupMembers } },
-            select: { student_id: true, name: true, binusian_id: true }
-        });
-        const memberByIdentifier = new Map(
-            memberUsers.map((member) => [member.student_id, member])
-        );
-
         try {
-            const submitted = await prisma.$transaction(async (tx) => {
+            const submitted = await retryOnDeadlock(() => prisma.$transaction(async (tx) => {
                 // Match the same columns as the project_detail unique key
                 // (semester/course/class/group). If the lookup filtered on other
                 // columns (lecturer, group member), a resubmit could miss the old
                 // project, hit the unique key on insert, and 409 on every try.
                 const existingProject = await tx.project.findFirst({
                     where: { projectDetail: whereCondition },
-                    include: {
-                        projectDetail: true,
-                        projectGroups: true
-                    }
+                    select: { id: true, projectGroups: { select: { student_id: true } } }
                 });
-                const roster = await tx.temporaryGroup.findMany({ where: whereCondition });
-                const allowedMembers = existingProject?.projectGroups ?? roster;
-                if (!allowedMembers.some((member) => member.student_id === requesterNim)) {
+                // A resubmit checks the members saved by the first submit, which
+                // saved the reserved group.
+                const roster = existingProject ? [] : await tx.temporaryGroup.findMany({
+                    where: whereCondition,
+                    orderBy: { id: "asc" }
+                });
+                const members = existingProject?.projectGroups ?? roster;
+                if (!members.some((member) => member.student_id === requesterNim)) {
                     return null;
                 }
-                const rosterById = new Map(
-                    roster.map((member) => [member.student_id, member])
-                );
 
+                // The project's lecturer decides whose history and review cards
+                // show it, so a student can't name one who doesn't teach the class.
+                const lecturerAssignment = await tx.classTransaction.findFirst({
+                    where: {
+                        semester_id: params.semester_id,
+                        course_code: params.course_id,
+                        class: params.class,
+                        lecturer_code: params.lecturer_id,
+                    },
+                    select: { semester_id: true, course_code: true, class: true, lecturer_code: true },
+                });
+                if (!lecturerAssignment) {
+                    throw new ServiceError("The lecturer must be assigned to this class.", 400);
+                }
+                // The match above ignores case, trailing spaces and accents (the
+                // column collation), so save the class record's spelling, not the
+                // request's: code that compares these values exactly still finds them.
+                // A semester, course or class too long for project_detail keeps the
+                // request's spelling. The lecturer code always fits project's column.
+                const canonical = {
+                    lecturer_id: lecturerAssignment.lecturer_code,
+                    ...storableClassRef({
+                        semester_id: lecturerAssignment.semester_id,
+                        course_id: lecturerAssignment.course_code,
+                        class: lecturerAssignment.class,
+                    }, params),
+                };
+
+                const content = {
+                    title: params.title,
+                    github_link: params.github_link,
+                    project_link: params.project_link,
+                    documentation: params.documentation,
+                    video_link: params.video_link,
+                    thumbnail: params.thumbnail,
+                    description: params.description,
+                    category_id: params.category_id,
+                    major_id: params.major_id,
+                };
+
+                let project;
+                let projectDetail;
                 if (existingProject) {
                     const projectId = existingProject.id;
 
-                    // deleteMany, not delete: a concurrent resubmit may have already
-                    // removed these rows, and that must not throw here. Its own
-                    // project_detail insert then hits the group unique key and the
-                    // whole transaction rolls back (409).
-                    await tx.gallery.deleteMany({ where: { project_id: projectId } });
-                    await tx.projectTechnology.deleteMany({ where: { project_id: projectId } });
-                    await tx.projectGroup.deleteMany({ where: { project_id: projectId } });
-                    await tx.projectDetail.deleteMany({ where: { project_id: projectId } });
-                    await tx.project.deleteMany({ where: { id: projectId } });
+                    // Edit the project in place, and only while it is Submitted.
+                    // Deleting and recreating it would cascade to its grade, SCC
+                    // review and HoP decision. The UPDATE locks the row and checks
+                    // its latest committed status, so a grade committed after the
+                    // reads above still blocks the edit. The new version makes
+                    // grading from a page loaded before this upload fail, and since
+                    // it always changes the row, an upload that changes nothing
+                    // else still counts as 1 whatever the driver reports.
+                    // It names the row by id for the reason given in ProjectStatus.
+                    const { id: detailId } = await tx.projectDetail.findUniqueOrThrow({
+                        where: { project_id: projectId },
+                        select: { id: true },
+                    });
+                    const edited = await tx.projectDetail.updateMany({
+                        where: { id: detailId, status_id: ProjectStatus.Submitted },
+                        data: { ...content, version: { increment: 1 } },
+                    });
+                    if (edited.count === 0) {
+                        throw new ServiceError("This project has already been graded, so it can't be changed.", 409);
+                    }
+
+                    // is_disable keeps whatever an admin set. created_at moves so the
+                    // student's "Uploaded on" still shows the latest upload.
+                    project = await tx.project.update({
+                        where: { id: projectId },
+                        data: {
+                            lecturer_id: canonical.lecturer_id,
+                            student_leader_id: params.student_leader_id,
+                            created_at: new Date()
+                        },
+                    });
+                    projectDetail = await tx.projectDetail.findUniqueOrThrow({
+                        where: { project_id: projectId },
+                    });
+                } else {
+                    // The server sets the starting state; the request can't.
+                    project = await tx.project.create({
+                        data: {
+                            lecturer_id: canonical.lecturer_id,
+                            student_leader_id: params.student_leader_id,
+                            is_disable: 0
+                        },
+                    });
+
+                    projectDetail = await tx.projectDetail.create({
+                        data: {
+                            ...content,
+                            project_id: project.id,
+                            semester_id: canonical.semester_id,
+                            course_id: canonical.course_id,
+                            class: canonical.class,
+                            status_id: ProjectStatus.Submitted,
+                            group: params.group
+                        },
+                    });
                 }
 
-                const project = await tx.project.create({
-                    data: {
-                        lecturer_id: params.lecturer_id,
-                        student_leader_id: params.student_leader_id,
-                        is_disable: 0
-                    },
-                });
-
-                const projectDetail = await tx.projectDetail.create({
-                    data: {
-                        project_id: project.id,
-                        title: params.title,
-                        semester_id: params.semester_id,
-                        course_id: params.course_id,
-                        class: params.class,
-                        github_link: params.github_link,
-                        project_link: params.project_link,
-                        documentation: params.documentation,
-                        video_link: params.video_link,
-                        thumbnail: params.thumbnail,
-                        description: params.description,
-                        status_id: params.status_id,
-                        category_id: params.category_id,
-                        major_id: params.major_id,
-                        group: params.group
-                    },
-                });
-
+                // A resubmit replaces each list just before it moves on to the
+                // next table, in the order a first submit inserts them (gallery,
+                // then technologies). Both then lock these tables in the same
+                // order, so a resubmit can't deadlock with a first submit
+                // running at the same time.
+                if (existingProject) {
+                    await tx.gallery.deleteMany({ where: { project_id: project.id } });
+                }
                 await tx.gallery.createMany({
                     data: params.gallery.map(image => ({
                         project_id: project.id,
@@ -192,6 +245,9 @@ export default class ProjectService {
                     }))
                 });
 
+                if (existingProject) {
+                    await tx.projectTechnology.deleteMany({ where: { project_id: project.id } });
+                }
                 await tx.projectTechnology.createMany({
                     data: params.technology_ids.map(technology_id => ({
                         project_id: project.id,
@@ -199,35 +255,41 @@ export default class ProjectService {
                     }))
                 });
 
-                if (groupMembers.length > 0) {
-                    const newProjectGroup = groupMembers.map((student_id) => {
-                        const member = memberByIdentifier.get(student_id);
-                        const rosterMember = rosterById.get(student_id);
-                        // The first submit cleared temporary_group, so a resubmit
-                        // falls back to the names saved on the project it replaces.
-                        const previousMember = existingProject?.projectGroups.find(
-                            (row) => row.student_id === student_id
-                        );
-
-                        return {
-                            project_id: project.id,
-                            student_id,
-                            student_name: member?.name ?? rosterMember?.student_name ?? previousMember?.student_name ?? student_id,
-                            student_binusian_id: member?.binusian_id ?? rosterMember?.student_binusian_id ?? previousMember?.student_binusian_id ?? student_id
-                        };
+                // A first submit turns the reserved group into the project's
+                // members. Names come from the user table, or from the group's
+                // copy for members who haven't logged in yet.
+                if (!existingProject) {
+                    const users = await tx.user.findMany({
+                        where: { student_id: { in: roster.map((member) => member.student_id) } },
+                        select: { student_id: true, name: true, binusian_id: true }
                     });
-
+                    const userByStudentId = new Map(users.map((user) => [user.student_id, user]));
                     await tx.projectGroup.createMany({
-                        data: newProjectGroup
+                        data: roster.map((member) => {
+                            const user = userByStudentId.get(member.student_id);
+                            return {
+                                project_id: project.id,
+                                student_id: member.student_id,
+                                student_name: user?.name ?? member.student_name,
+                                student_binusian_id: user?.binusian_id ?? member.student_binusian_id
+                            };
+                        })
                     });
+                    // The roster read above doesn't lock the rows. If a member
+                    // deleted the group since, fewer are left to delete: refuse,
+                    // which rolls the upload back, rather than save someone who
+                    // left the group. (Two uploads of one group don't get here:
+                    // the second stops at the project_detail group key first.)
+                    const removed = await tx.temporaryGroup.deleteMany({
+                        where: { id: { in: roster.map((member) => member.id) } }
+                    });
+                    if (removed.count !== roster.length) {
+                        throw new ServiceError("Your group changed while you were uploading. Check your group and upload again.", 409);
+                    }
                 }
 
-                await tx.temporaryGroup.deleteMany({
-                    where: { ...whereCondition, student_id: { in: groupMembers } }
-                });
-
                 return { newProject: project, newProjectDetail: projectDetail };
-            });
+            }));
 
             if (!submitted) {
                 throw new ServiceError("You are not a member of this group.", 409);
