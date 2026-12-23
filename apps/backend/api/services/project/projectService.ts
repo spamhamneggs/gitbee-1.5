@@ -377,18 +377,21 @@ export default class ProjectService {
         return formatProjects(projects);
     }
 
-    static async toggleProjectDisabled(projectId: number) {
-        const project = await prisma.project.findUnique({
-            where: { id: projectId },
-            select: { is_disable: true }
-        });
-        if (!project) {
-            throw new ServiceError("Project not found");
+    /**
+     * Hides a project (1) or shows it again (0). The request names the state it
+     * wants instead of flipping the current one, so repeated or simultaneous
+     * requests can't undo each other. Only Explore leaves a hidden project out:
+     * its students, lecturer and reviewers still work with it, so their pages
+     * keep it and mark it as hidden.
+     */
+    static async setProjectVisibility(projectId: number, isDisable: number) {
+        if (!Number.isSafeInteger(projectId) || projectId <= 0 || (isDisable !== 0 && isDisable !== 1)) {
+            throw new ServiceError("Invalid project visibility");
         }
 
         await prisma.project.update({
             where: { id: projectId },
-            data: { is_disable: project.is_disable === 0 ? 1 : 0 }
+            data: { is_disable: isDisable }
         });
         return "Update completed successfully!";
     }

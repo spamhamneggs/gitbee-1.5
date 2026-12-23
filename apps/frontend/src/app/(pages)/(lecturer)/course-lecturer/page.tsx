@@ -34,6 +34,7 @@ import { Label } from "@/components/ui/label";
 import { SiGithub } from "react-icons/si";
 import { BsGlobe2 } from "react-icons/bs";
 import PreviewDetailComponent from "@/app/components/course-lecturer/PreviewDetailComponent";
+import HiddenNote from "@/app/components/HiddenNote";
 import { StarIcon } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import ConfirmationFinalized from "@/app/components/course-lecturer/ConfirmationFinalized";
@@ -416,6 +417,7 @@ const Page = () => {
                       <FaEye fill="white" /> Preview
                     </button>
                   </div>
+                  <HiddenNote project={groupDetail} />
                   {uploadNote(groupDetail) && (
                     <p className="mt-1 text-sm font-semibold text-red-500">
                       {uploadNote(groupDetail)}

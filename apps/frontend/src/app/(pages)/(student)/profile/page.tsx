@@ -7,6 +7,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { SiGithub } from "react-icons/si";
 import { useAuth } from "@/app/context/AuthContext";
+import HiddenNote from "@/app/components/HiddenNote";
 import { getCurrStudentProject } from "./actions";
 import { IoIosVideocam } from "react-icons/io";
 
@@ -63,6 +64,7 @@ const Page = () => {
             <h1 className="text-xl font-semibold text-primary-orange relative after:absolute after:bottom-px after:left-0 after:w-full after:h-px after:bg-primary-binus">
               {project?.projectDetail?.title}
             </h1>
+            <HiddenNote project={project} />
             <h3 className="text-justify">
               {project?.projectDetail?.description}
             </h3>

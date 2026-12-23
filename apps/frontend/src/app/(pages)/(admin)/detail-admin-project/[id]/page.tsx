@@ -13,7 +13,7 @@ import {
   getAllMajor,
   getAllTech,
   getProjectDetail,
-  toggleIsDisable,
+  setProjectVisibility,
 } from "./actions";
 import DashboardHopComponent from "@/app/components/dashboard-hop/DashboardHopComponent";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
@@ -29,6 +29,7 @@ import { useParams } from "next/navigation";
 const Page = () => {
   const { id } = useParams<{ id: string }>();
   const projectRequestRef = useRef(0);
+  const visibilityPendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
@@ -74,6 +75,7 @@ const Page = () => {
     const requestId = ++projectRequestRef.current;
     setLoading(true);
     setError(null);
+    setVisibilityError(null);
     try {
       const result = await getProjectDetail(id);
       if (requestId !== projectRequestRef.current) return;
@@ -90,7 +92,7 @@ const Page = () => {
     } finally {
       if (requestId === projectRequestRef.current) setLoading(false);
     }
-  }, [id, setLoading, setError, setProject, setToggleStatus]);
+  }, [id, setLoading, setError, setVisibilityError, setProject, setToggleStatus]);
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -141,17 +143,22 @@ const Page = () => {
     });
   };
 
-  const handleToggleIsDisabled = async () => {
-    if (loading || updatingVisibility) return;
+  const handleSetVisibility = async (isDisable: 0 | 1) => {
+    if (loading || visibilityPendingRef.current) return;
+    visibilityPendingRef.current = true;
+    const requestId = projectRequestRef.current;
     setUpdatingVisibility(true);
     setVisibilityError(null);
     try {
-      const result = await toggleIsDisable(id);
+      const result = await setProjectVisibility(id, isDisable);
+      // Another project may have been opened in the meantime.
+      if (requestId !== projectRequestRef.current) return;
       if (result?.success) await fetchProjectData();
       else setVisibilityError(result?.message ?? "Project visibility could not be updated. Please try again.");
     } catch {
-      setVisibilityError("Project visibility could not be updated. Please try again.");
+      if (requestId === projectRequestRef.current) setVisibilityError("Project visibility could not be updated. Please try again.");
     } finally {
+      visibilityPendingRef.current = false;
       setUpdatingVisibility(false);
     }
   };
@@ -305,11 +312,7 @@ const Page = () => {
           <div className="w-full h-auto flex justify-end items-center gap-5 mt-10">
             <div className="flex justify-center items-center gap-1 bg-white rounded-md border p-1">
               <button type="button" aria-pressed={toggleStatus === 0} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
-                onClick={() => {
-                  if (toggleStatus === 1) {
-                    handleToggleIsDisabled();
-                  }
-                }}
+                onClick={() => handleSetVisibility(0)}
                 className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 0
                     ? "bg-green-500 text-white"
@@ -319,11 +322,7 @@ const Page = () => {
                 Show Project
               </button>
               <button type="button" aria-pressed={toggleStatus === 1} aria-disabled={loading || updatingVisibility} aria-busy={loading || updatingVisibility}
-                onClick={() => {
-                  if (toggleStatus === 0) {
-                    handleToggleIsDisabled();
-                  }
-                }}
+                onClick={() => handleSetVisibility(1)}
                 className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus aria-disabled:opacity-50 px-5 py-1 ${
                   toggleStatus == 1
                     ? "bg-red-500 text-white"

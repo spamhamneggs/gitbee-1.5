@@ -184,7 +184,7 @@ test("every action file returns a failure object instead of undefined on network
     () => detailAdmin.getAllMajor(),
     () => detailAdmin.getAllTech(),
     () => detailAdmin.getProjectDetail("1"),
-    () => detailAdmin.toggleIsDisable("1"),
+    () => detailAdmin.setProjectVisibility("1", 1),
     () => manageCategories.getAllCategory(),
     () => manageCategories.getAllTech(),
     () => manageCategories.AddCategory("AI"),
@@ -277,10 +277,11 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
     return Response.json({ status: true, message: "successful", data: [] });
   });
 
-  const [courseLecturer, studentCourse, dashboardAdmin] = await Promise.all([
+  const [courseLecturer, studentCourse, dashboardAdmin, detailAdmin] = await Promise.all([
     loadActionModule("../src/app/(pages)/(lecturer)/course-lecturer/actions.tsx"),
     loadActionModule("../src/app/(pages)/(student)/course/actions.tsx"),
     loadActionModule("../src/app/(pages)/(admin)/dashboard-admin/actions.tsx"),
+    loadActionModule("../src/app/(pages)/(admin)/detail-admin-project/[id]/actions.tsx"),
   ]);
 
   // 1. deleteGroup sends numeric group matching z.number().int().positive()
@@ -318,4 +319,10 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
   await dashboardAdmin.getAllProjects("hello & world", "", "", undefined);
   assert.equal(requests.at(-1).url.searchParams.get("search"), "hello & world");
   assert.equal(requests.at(-1).url.searchParams.has("semester_id"), false);
+
+  // 4. setProjectVisibility names the state it wants, so it can be repeated (AR-12)
+  await detailAdmin.setProjectVisibility("42", 1);
+  assert.equal(requests.at(-1).url.pathname, "/api/project/admin/visibility");
+  assert.equal(requests.at(-1).init.method, "PATCH");
+  assert.deepEqual(JSON.parse(requests.at(-1).init.body), { project_id: 42, is_disable: 1 });
 });

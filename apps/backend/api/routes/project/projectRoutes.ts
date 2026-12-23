@@ -24,6 +24,6 @@ projectRoutes.get("/scc/dashboard", AuthMiddleware(), RoleMiddleware("SCC"), Pro
 projectRoutes.get("/hop/dashboard", AuthMiddleware(), RoleMiddleware("HoP"), ProjectHandler.getHopDashboard);
 projectRoutes.get("/hop/majors", AuthMiddleware(), RoleMiddleware("HoP"), ProjectHandler.getHopMajors);
 projectRoutes.get("/admin/dashboard", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.getAdminDashboard);
-projectRoutes.patch("/admin/disable-toggle", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.toggleProjectDisabled);
+projectRoutes.patch("/admin/visibility", AuthMiddleware(), RoleMiddleware("Admin"), ProjectHandler.setProjectVisibility);
 
 export default projectRoutes;

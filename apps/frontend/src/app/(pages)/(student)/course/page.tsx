@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import PopUpInsert from "@/app/components/course/PopUpInsert";
+import HiddenNote from "@/app/components/HiddenNote";
 import {
   deleteGroup,
   getAllCategory,
@@ -274,6 +275,7 @@ const Page = () => {
                       <TableCell role="cell" className="order-1 min-w-0 p-0 font-medium text-slate-900 sm:py-5 sm:pr-4">
                         <span className="mb-1 block text-xs font-normal text-slate-500 sm:hidden">Project</span>
                         {project?.projectDetail?.title}
+                        <HiddenNote project={project} />
                       </TableCell>
                       <TableCell role="cell" className="order-3 p-0 text-slate-600 sm:p-4">
                         <span className="mb-1 block text-xs text-slate-500 sm:hidden">Uploaded by</span>

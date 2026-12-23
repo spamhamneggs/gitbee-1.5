@@ -58,9 +58,9 @@ describe("API route table", () => {
 
       "POST /outstanding-project/hop/insert",
 
-      "PATCH /project/admin/disable-toggle",
       "GET /project/admin/dashboard",
       "GET /project/admin/detail",
+      "PATCH /project/admin/visibility",
       "GET /project/all",
       "GET /project/detail",
       "GET /project/hop/dashboard",
