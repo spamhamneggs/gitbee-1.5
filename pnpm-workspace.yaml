@@ -1,5 +1,8 @@
 packages:
   - apps/*
+overrides:
+  prisma>mysql2: ^3.25.0
+  '@prisma/config>effect': ^3.22.1
 allowBuilds:
   '@parcel/watcher': true
   '@prisma/client': true
