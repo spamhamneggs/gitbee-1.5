@@ -36,6 +36,8 @@ const adminAccount = {
   student_id: null,
   binusian_id: null,
   lecturer_code: "D5000",
+  import_batch_id: null,
+  created_at: new Date("2026-12-01T00:00:00Z"),
   credential_version: 0,
   microsoft_tenant_id: "11111111-2222-4333-8444-555555555555",
   microsoft_subject: "test-microsoft-subject",
@@ -257,6 +259,8 @@ describe("admin local credentials", () => {
       student_id: null,
       binusian_id: null,
       lecturer_code: "D5002",
+      import_batch_id: null,
+      created_at: "2026-12-01T00:00:00.000Z",
     });
   });
 
