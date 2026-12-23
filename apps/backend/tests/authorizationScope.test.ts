@@ -157,12 +157,16 @@ describe("resource-level authorization boundaries", () => {
     }, 1), /Unauthorized/);
   });
 
-  it("rejects malformed SCC and HoP decisions before any database write", async () => {
+  it("rejects malformed SCC, HoP and visibility decisions before any database write", async () => {
     await assert.rejects(ReviewedProjectService.recordReview({
       project_id: 22, is_recommended: 2,
     }), /Invalid review decision/);
     await assert.rejects(OutstandingProjectService.recordDecision({
       project_id: 22, is_outstanding: 2,
     }, 7), /Invalid outstanding decision/);
+    for (const [projectId, isDisable] of [[22, 2], [22, 0.5], [0, 1]] as const) {
+      // The whole message: a Prisma error quotes the code around the query, so a pattern could match that.
+      await assert.rejects(ProjectService.setProjectVisibility(projectId, isDisable), { message: "Invalid project visibility" });
+    }
   });
 });

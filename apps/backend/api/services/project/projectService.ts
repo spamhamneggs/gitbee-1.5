@@ -381,6 +381,10 @@ export default class ProjectService {
      * keep it and mark it as hidden.
      */
     static async setProjectVisibility(projectId: number, isDisable: number) {
+        if (!Number.isSafeInteger(projectId) || projectId <= 0 || (isDisable !== 0 && isDisable !== 1)) {
+            throw new ServiceError("Invalid project visibility");
+        }
+
         await prisma.project.update({
             where: { id: projectId },
             data: { is_disable: isDisable }

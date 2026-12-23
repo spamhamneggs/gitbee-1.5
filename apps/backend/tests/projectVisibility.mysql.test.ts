@@ -56,7 +56,7 @@ const read = async (path: string, query: object, role?: Role) => {
 
 /** Everyone's answer about the project: its is_disable, or "not listed". */
 const seenBy = async () => {
-  const [explore, exploreById, course, portfolio, classPage, history, scc, hop, admin] = await Promise.all([
+  const [explore, exploreById, course, portfolio, classPage, history, scc, hop, adminDashboard, admin] = await Promise.all([
     read("all", { search: title }),
     read("detail", { id: projectId }),
     read("student/history", { ...classQuery, student_id: nim }, "Student"),
@@ -65,6 +65,7 @@ const seenBy = async () => {
     read("lecturer/all-reviewed", { semester_id: semesterId, lecturer_id: lecturerCode }, "Lecturer"),
     read("scc/dashboard", { semester_id: semesterId }, "SCC"),
     read("hop/dashboard", { semester_id: semesterId, major_id: majorId }, "HoP"),
+    read("admin/dashboard", { semester_id: semesterId }, "Admin"),
     read("admin/detail", { id: projectId }, "Admin"),
   ]);
   const lists = {
@@ -76,6 +77,7 @@ const seenBy = async () => {
     "the lecturer's history": history,
     "the SCC dashboard": scc.reviewed,
     "the HoP dashboard": hop["not reviewed"],
+    "the admin dashboard": adminDashboard.reviewed,
     "the admin's page": admin,
   };
   return Object.fromEntries(Object.entries(lists).map(([page, projects]) =>
@@ -142,6 +144,7 @@ describe("hiding a project against MySQL", {
       "the lecturer's history": 1,
       "the SCC dashboard": 1,
       "the HoP dashboard": 1,
+      "the admin dashboard": 1,
       "the admin's page": 1,
     });
 

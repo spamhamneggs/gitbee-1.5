@@ -154,9 +154,12 @@ describe("local RoleMiddleware access", () => {
     assert.equal((await hide({ project_id: 17, is_disable: 1 }, adminToken)).status, 200);
     assert.equal((await hide({ project_id: 17, is_disable: 0 }, adminToken)).status, 200);
     for (const body of [{}, { project_id: 17 }, { project_id: 17, is_disable: 2 }, { project_id: 17, is_disable: -1 },
-      { project_id: 17, is_disable: "1" }, { project_id: 17, is_disable: null }, { project_id: "17", is_disable: 1 }, { project_id: 0, is_disable: 1 }]) {
+      { project_id: 17, is_disable: 0.5 }, { project_id: 17, is_disable: 1.5 }, { project_id: 17, is_disable: "1" }, { project_id: 17, is_disable: null },
+      { project_id: "17", is_disable: 1 }, { project_id: 0, is_disable: 1 }, { project_id: 1.5, is_disable: 1 }]) {
       assert.equal((await hide(body, adminToken)).status, 400, JSON.stringify(body));
     }
+    const signedOut = await request(app).patch("/api/project/admin/visibility").send({ project_id: 17, is_disable: 1 });
+    assert.equal(signedOut.status, 401);
 
     for (const role of ["Lecturer", "SCC", "HoP", "Student"]) {
       user = { ...account, role, ...(role === "Student" ? { user_type: "student", student_id: "LOCAL1" } : {}) };
