@@ -201,18 +201,22 @@ describe("grading transition", () => {
     assert.deepEqual(calls, [firstGrades, ...grades, left, finalized]);
   });
 
-  it("corrects Graded projects at the versions the page loaded, with first grades or on their own", async (t) => {
-    const mixed: string[] = [];
-    useTransaction(t, gradingTx(mixed, [1, 1]));
-    await AssessmentService.gradeClass(input, "D5001");
-    // A corrected grade replaces the grade and reason but keeps created_at.
-    assert.deepEqual(mixed, [firstGrades, corrections, ...grades, left, finalized]);
-
+  it("corrects Graded projects at the versions the page loaded", async (t) => {
     // Only corrections isn't a finalize, so a Submitted project left out doesn't stop it.
-    const alone: string[] = [];
-    useTransaction(t, gradingTx(alone, [0, 2], 1));
+    // A corrected grade replaces the grade and reason but keeps created_at.
+    const calls: string[] = [];
+    useTransaction(t, gradingTx(calls, [0, 2], 1));
     await AssessmentService.gradeClass(input, "D5001");
-    assert.deepEqual(alone, [firstGrades, corrections, ...grades, finalized]);
+    assert.deepEqual(calls, [firstGrades, corrections, ...grades, finalized]);
+  });
+
+  it("refuses a finalize that also lists a Graded project, and writes no grades", async (t) => {
+    // The page before Task 7.2 sent every project of the class, with 1 star for
+    // those it hadn't rated. Saving those as corrections would reset them.
+    const calls: string[] = [];
+    useTransaction(t, gradingTx(calls, [1, 1]));
+    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/Check them and try again/));
+    assert.deepEqual(calls, [firstGrades]);
   });
 
   it("tries again after a deadlock", async (t) => {
@@ -224,21 +228,23 @@ describe("grading transition", () => {
   });
 
   it("writes no grades and doesn't finalize the class when a project was graded, reviewed or changed", async (t) => {
-    for (const counts of [[1, 0], [0, 1], [0, 0]]) {
+    for (const [counts, expected] of [
+      [[1, 0], [firstGrades]],
+      [[0, 1], [firstGrades, corrections]],
+      [[0, 0], [firstGrades, corrections]],
+    ] as const) {
       const calls: string[] = [];
-      useTransaction(t, gradingTx(calls, counts));
+      useTransaction(t, gradingTx(calls, [...counts]));
       await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/changed or graded after the page loaded/));
-      assert.deepEqual(calls, [firstGrades, corrections]);
+      assert.deepEqual(calls, expected);
     }
   });
 
   it("doesn't finalize the class while a submitted project isn't in the list", async (t) => {
-    for (const counts of [[2], [1, 1]]) {
-      const calls: string[] = [];
-      useTransaction(t, gradingTx(calls, counts, 1));
-      await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/uploaded, changed or graded after/));
-      assert.equal(calls.at(-1), left);
-    }
+    const calls: string[] = [];
+    useTransaction(t, gradingTx(calls, [2], 1));
+    await assert.rejects(AssessmentService.gradeClass(input, "D5001"), conflict(/uploaded, changed or graded after/));
+    assert.equal(calls.at(-1), left);
   });
 
   it("refuses an empty list, a grade outside 1-5 and a bad project id before it opens a transaction", async (t) => {

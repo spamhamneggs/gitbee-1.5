@@ -17,17 +17,18 @@ export interface GradeClassInput {
     assessments: { project_id: number; version: number; grade: number; reason?: string | undefined }[];
 }
 
+// Also sent for a refused correction, so it doesn't say "finalize".
 const PAGE_OUT_OF_DATE =
-    "Some of this class's projects were uploaded, changed or graded after the page loaded, so nothing was saved. Check them and finalize again.";
+    "Some of this class's projects were uploaded, changed or graded after the page loaded, so nothing was saved. Check them and try again.";
 
 export default class AssessmentService {
     /**
      * Grades the listed projects of the class and finalizes the class, in one
-     * transaction. A listed project may be Submitted (its first grade) or
-     * Graded (a corrected grade); either way it ends up Graded with this grade.
-     * Nothing is written (409) if a listed project has moved past Graded, or
-     * changed since the lecturer's page loaded it, or if the request grades a
-     * Submitted project but leaves another Submitted project of the class out.
+     * transaction. A request is either a finalize, which gives Submitted
+     * projects their first grade, or corrections of Graded projects, never
+     * both. Nothing is written (409) if a listed project has moved past Graded,
+     * or changed since the lecturer's page loaded it, or if a finalize leaves
+     * out a Submitted project of the class or lists a Graded one.
      *
      * Each grade adds 1 to the project's version, like a resubmission does, so
      * a second grading sent from a page loaded before the first is refused
@@ -87,6 +88,10 @@ export default class AssessmentService {
                 // stays Graded still counts as 1 whatever the driver reports.
                 // Two UPDATEs, so the counts say whether this request grades a
                 // Submitted project (a finalize) or only corrects grades.
+                // A finalize that also lists Graded projects is refused: the page
+                // before Task 7.2 finalized with every project of the class and
+                // 1 star for any it hadn't rated, so a page left open across the
+                // deploy would otherwise reset the class's grades to 1 star.
                 // They name the rows by id for the reason given in ProjectStatus.
                 const atLoadedVersions = {
                     id: { in: classProjects.map((project) => project.id) },
@@ -99,8 +104,10 @@ export default class AssessmentService {
                     where: { ...atLoadedVersions, status_id: ProjectStatus.Submitted },
                     data: { status_id: ProjectStatus.Graded, version: { increment: 1 } },
                 });
-                const corrections = firstGrades.count === projectIds.length ? { count: 0 } : await tx.projectDetail.updateMany({
-                    // A row the first UPDATE moved now has a new version, so it can't match here.
+                if (firstGrades.count > 0 && firstGrades.count !== projectIds.length) {
+                    throw new ServiceError(PAGE_OUT_OF_DATE, 409);
+                }
+                const corrections = firstGrades.count > 0 ? { count: 0 } : await tx.projectDetail.updateMany({
                     where: { ...atLoadedVersions, status_id: ProjectStatus.Graded },
                     data: { version: { increment: 1 } },
                 });

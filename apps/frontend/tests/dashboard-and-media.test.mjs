@@ -372,7 +372,12 @@ async function lecturerClass(loads, answers = []) {
     "lucide-react": {},
     "next/navigation": { useSearchParams: searchParams },
     "./actions": {
-      getAllGroupByClass: async () => ({ success: true, data: { updatedProjects: loads.shift(), sortedGroups: [{ group: 9, students: [] }] } }),
+      // A load is the list of projects, or the whole response (e.g. with finalizedAt).
+      getAllGroupByClass: async () => {
+        const load = loads.shift();
+        const sortedGroups = [{ group: 9, students: [] }];
+        return { success: true, data: Array.isArray(load) ? { updatedProjects: load, sortedGroups } : { sortedGroups, ...load } };
+      },
       deleteGroup: async () => ({ success: true }),
       finalizeClassProject: async (...args) => { sent.push(JSON.parse(JSON.stringify(args.at(-1)))); return answers.shift(); },
       correctProjectGrade: async (...args) => { sent.push({ corrected: JSON.parse(JSON.stringify(args.at(-1))) }); return answers.shift(); },
@@ -457,11 +462,12 @@ test("a project uploaded after the class was finalized can still be graded, on i
   course.page.unmount();
 });
 
+const graded = (id, version, grade, status_id = 2, reason = grade > 3 ? "First reason" : "") => ({
+  id, assessment: { grade, reason }, projectGroups: [],
+  projectDetail: { group: id, version, status_id },
+});
+
 test("a lecturer corrects a grade while the project waits for the SCC, and keeps what they typed if it's refused", async () => {
-  const graded = (id, version, grade, status_id = 2) => ({
-    id, assessment: { grade, reason: grade > 3 ? "First reason" : "" }, projectGroups: [],
-    projectDetail: { group: id, version, status_id },
-  });
   // Group 2 was reviewed by the SCC, so its grade is final.
   const course = await lecturerClass([
     [graded(1, 2, 3), graded(2, 2, 5, 3)],
@@ -501,6 +507,100 @@ test("a lecturer corrects a grade while the project waits for the SCC, and keeps
   course.all("button", /^Cancel$/)[0].props.onClick();
   assert.equal(editable().length, 0);
   assert.equal(course.sent.length, 2);
+  course.page.unmount();
+});
+
+/** Opens Edit Grade on the first card and picks `rating` stars with `reason`. */
+const editFirstGrade = (course, rating, reason) => {
+  course.all("button", /^Edit Grade$/)[0].props.onClick();
+  course.all("Rating").find((node) => node.props.onValueChange).props.onValueChange(rating);
+  if (reason !== undefined) course.all("Textarea")[0].props.onChange({ target: { value: reason } });
+};
+const saveGrade = async (course) => {
+  await course.all("button", /^Save Grade$/)[0].props.onClick();
+  await course.page.settle();
+};
+const CHANGED = /Graded again since you opened this: now 2 of 5\. Save Grade replaces it\./;
+
+test("a correction refused because another lecturer changed the grade shows that grade before it can replace it", async () => {
+  // The other lecturer lowered it from 5 to 2 while this form was open.
+  const course = await lecturerClass([
+    [graded(1, 2, 5)],
+    [graded(1, 3, 2, 2, "Copied code found")],
+    [graded(1, 4, 4, 2, "Looked again")],
+  ], [{ success: false, message: "Nothing was saved" }, { success: true }]);
+  editFirstGrade(course, 4, "Looked again");
+  assert.doesNotMatch(text(course.page.render()), CHANGED);
+
+  await saveGrade(course);
+  assert.match(text(course.page.render()), CHANGED);
+  // What the lecturer typed stays.
+  assert.equal(course.all("Textarea")[0].props.value, "Looked again");
+
+  // Saving again is a choice made after seeing the 2, so it sends the version that has it.
+  await saveGrade(course);
+  assert.deepEqual(course.sent.map(({ corrected }) => corrected.version), [2, 3]);
+  assert.equal(course.all("button", /^Save Grade$/).length, 0);
+  course.page.unmount();
+});
+
+test("a reload for another reason shows a grade changed meanwhile before a save can replace it", async () => {
+  // Deleting a waiting group reloads the page, which brings the other lecturer's grade.
+  const course = await lecturerClass([
+    [graded(1, 2, 5)],
+    [graded(1, 3, 2, 2, "Copied code found")],
+    [graded(1, 4, 4, 2, "Looked again")],
+  ], [{ success: true }]);
+  editFirstGrade(course, 4, "Looked again");
+  course.all("button", /Delete Group/)[0].props.onClick();
+  await course.page.settle();
+  // Nothing was sent, and the 2 shows before the lecturer saves.
+  assert.deepEqual(course.sent, []);
+  assert.match(text(course.page.render()), CHANGED);
+  assert.equal(course.all("Textarea")[0].props.value, "Looked again");
+
+  await saveGrade(course);
+  assert.deepEqual(course.sent.map(({ corrected }) => corrected.version), [3]);
+  course.page.unmount();
+});
+
+test("an unrelated reload doesn't move an open correction's version", async () => {
+  // Nobody graded it meanwhile, so the save still says which version the form started on.
+  const course = await lecturerClass([[graded(1, 2, 5)], [graded(1, 2, 5)], [graded(1, 3, 4)]], [{ success: true }]);
+  editFirstGrade(course, 4, "Looked again");
+  course.all("button", /Delete Group/)[0].props.onClick();
+  await course.page.settle();
+  assert.doesNotMatch(text(course.page.render()), /Graded again since/);
+  await saveGrade(course);
+  assert.deepEqual(course.sent.map(({ corrected }) => corrected.version), [2]);
+  course.page.unmount();
+});
+
+test("an open correction closes once the SCC has reviewed the project", async () => {
+  const course = await lecturerClass([[graded(1, 2, 5)], [graded(1, 2, 5, 3)]], [{ success: false, message: "Check them and try again." }]);
+  editFirstGrade(course, 4, "Looked again");
+  await saveGrade(course);
+  assert.equal(course.all("button", /^Save Grade$/).length, 0);
+  assert.equal(course.all("button", /^Edit Grade$/).length, 0);
+  course.page.unmount();
+});
+
+test("a grade lowered to 3 stars or less is sent without the hidden reason", async () => {
+  const course = await lecturerClass([[graded(1, 2, 5)], [graded(1, 3, 3)]], [{ success: true }]);
+  editFirstGrade(course, 3);
+  await saveGrade(course);
+  assert.deepEqual(course.sent, [{ corrected: { project_id: "1", version: 2, grade: 3, reason: "" } }]);
+  course.page.unmount();
+});
+
+test("Finalized At is the class's first finalization, not the latest grade", async () => {
+  const course = await lecturerClass([{
+    finalizedAt: "2026-03-01T08:30:00.000Z",
+    updatedProjects: [{ ...graded(1, 2, 5), assessment: { grade: 5, reason: "r", created_at: "2026-05-09T10:00:00.000Z" } }],
+  }]);
+  const shown = text(course.page.render());
+  assert.match(shown, /March 01, 2026/);
+  assert.doesNotMatch(shown, /May 09, 2026/);
   course.page.unmount();
 });
 

@@ -82,11 +82,24 @@ const Page = () => {
 
   const [selectedPreviewProject, setSelectedPreviewProject] = useState<any>();
   // The graded project whose grade the lecturer is correcting, one at a time.
+  // `version` is the one the form started from, or last caught up with: the
+  // save sends it, so a grade changed since then is refused, not replaced.
   const [correction, setCorrection] = useState<{
     projectId: number;
+    version: number;
     grade: number;
     reason: string;
+    /** Set when a reload brought a grade saved by someone else. */
+    changedTo?: { grade: number; reason: string };
   } | null>(null);
+
+  const startCorrection = (project: any) =>
+    setCorrection({
+      projectId: project.id,
+      version: project.projectDetail?.version,
+      grade: project.assessment.grade,
+      reason: project.assessment.reason ?? "",
+    });
 
   const ratingOf = (project: any): number => ratings[project.id] ?? 1;
 
@@ -113,6 +126,26 @@ const Page = () => {
       class_id ? class_id : ""
     );
     setGroupsClassData(resultAllGroupsData?.data);
+    // An open correction whose project was graded again since (by another
+    // lecturer, or in another tab) shows that grade, and the next save
+    // replaces it knowingly. One that left Graded (the SCC reviewed it) closes.
+    // Only a grading changes a Graded project's version.
+    setCorrection((current) => {
+      if (!current) return current;
+      const project = (resultAllGroupsData?.data?.updatedProjects ?? []).find(
+        (candidate: any) => candidate.id === current.projectId
+      );
+      if (!project?.assessment || project.projectDetail?.status_id !== 2) return null;
+      if (project.projectDetail.version === current.version) return current;
+      return {
+        ...current,
+        version: project.projectDetail.version,
+        changedTo: {
+          grade: project.assessment.grade,
+          reason: project.assessment.reason ?? "",
+        },
+      };
+    });
     if (opening) {
       setSeenVersions(
         Object.fromEntries(
@@ -126,8 +159,8 @@ const Page = () => {
     setStatus({
       id: resultAllGroupsData?.data?.updatedProjects[0]?.projectDetail
         ?.status_id,
-      created_at:
-        resultAllGroupsData?.data?.updatedProjects[0]?.assessment?.created_at,
+      // The class row's time, not a project's: grading a late upload doesn't move it.
+      created_at: resultAllGroupsData?.data?.finalizedAt,
     });
 
     setLoading(false);
@@ -157,7 +190,8 @@ const Page = () => {
         // loaded is refused instead of graded unseen.
         version: project.projectDetail?.version,
         grade: ratingOf(project),
-        reason: reasons[project.id] ?? "",
+        // The field is hidden at 3 stars or less, so its text isn't sent.
+        reason: ratingOf(project) > 3 ? reasons[project.id] ?? "" : "",
       })
     );
 
@@ -214,10 +248,12 @@ const Page = () => {
       session?.nim ? session?.nim : "",
       {
         project_id: String(project.id),
-        // Refused if another grading or the SCC review got there first.
-        version: project.projectDetail?.version,
+        // The form's version, not the latest reload's: refused if another
+        // grading or the SCC review got there since the lecturer last saw it.
+        version: correction.version,
         grade: correction.grade,
-        reason: correction.reason,
+        // The field is hidden at 3 stars or less, so its text isn't sent.
+        reason: correction.grade > 3 ? correction.reason : "",
       }
     );
 
@@ -228,7 +264,8 @@ const Page = () => {
       });
       setCorrection(null);
     } else {
-      // Keep what the lecturer typed; the reload shows what changed.
+      // Keep what the lecturer typed; the reload shows the grade saved since,
+      // or closes the form if the SCC has reviewed the project.
       toast({
         title: "Oops! Something went wrong!",
         description: result?.message || "The grade wasn't changed. You can try again later",
@@ -506,6 +543,17 @@ const Page = () => {
                   groupDetail?.assessment &&
                   groupDetail?.projectDetail?.status_id === 2 ? (
                     <div className="w-full flex flex-col gap-3 border-t pt-3 min-h-[6rem]">
+                      {correction.changedTo && (
+                        <p role="status" className="text-sm font-semibold text-red-500">
+                          Graded again since you opened this: now{" "}
+                          {correction.changedTo.grade} of 5
+                          {correction.changedTo.grade > 3 &&
+                          correction.changedTo.reason
+                            ? ` ("${correction.changedTo.reason}")`
+                            : ""}
+                          . Save Grade replaces it.
+                        </p>
+                      )}
                       <div className="w-full flex justify-between items-end gap-5">
                         <div className="w-1/2">
                           {correction.grade > 3 && (
@@ -606,13 +654,7 @@ const Page = () => {
                           <button
                             type="button"
                             className="mt-1 text-sm underline text-primary-binus"
-                            onClick={() =>
-                              setCorrection({
-                                projectId: groupDetail.id,
-                                grade: groupDetail.assessment.grade,
-                                reason: groupDetail.assessment.reason ?? "",
-                              })
-                            }
+                            onClick={() => startCorrection(groupDetail)}
                           >
                             Edit Grade
                           </button>

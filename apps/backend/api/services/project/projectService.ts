@@ -444,7 +444,10 @@ export default class ProjectService {
         const studentsInSortedGroups = sortedGroups.reduce((sum, group) => sum + group.students.length, 0);
         const countStudentSubmitted = studentsInProjectGroups + studentsInSortedGroups;
 
-        return { updatedProjects, sortedGroups, totalStudents, countStudentSubmitted };
+        // When the class was first finalized, which later gradings don't move.
+        const finalizedAt = classExists?.finalized_at ?? null;
+
+        return { updatedProjects, sortedGroups, totalStudents, countStudentSubmitted, finalizedAt };
     }
 
     /** A lecturer's projects graded 4 or higher. */
