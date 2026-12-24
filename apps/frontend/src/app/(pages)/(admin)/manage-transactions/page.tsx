@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion, useScroll } from "framer-motion";
 import { CiSearch } from "react-icons/ci";
 import {
@@ -11,30 +11,35 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import ImportCsv from "@/app/components/manage-transactions/ImportCsv";
-import { getAllTransactions } from "./actions";
+import {
+  getAllTransactions,
+  getClassTransactionScopes,
+  type ClassTransactionRow,
+  type ClassTransactionScopes,
+} from "./actions";
 import PopUpConfirmation from "@/app/components/manage-transactions/PopUpConfirmation";
 import { downloadCsvBackup } from "@/app/components/csv-import/csvExport";
 import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
 import Loading from "@/app/components/Loading";
-
-interface ClassTransactionRow {
-  id?: number;
-  semester_id: string;
-  lecturer_code: string;
-  lecturer_name: string;
-  course_code: string;
-  course_name: string;
-  class: string;
-  location: string;
-  import_batch_id?: string | null;
-}
+import PageControls from "@/app/components/PageControls";
+import { usePageNumber } from "@/hooks/use-page-number";
+import { useToast } from "@/hooks/use-toast";
+import { lastPageOf, rowNumberOf, type ListPage } from "@/lib/listPage";
 
 const Page = () => {
   const { scrollYProgress } = useScroll();
+  const { toast } = useToast();
   const prevScrollYRef = useRef(0);
+  const requestIdRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [search, setSearch] = useState("");
-  const [transactions, setTransactions] = useState<ClassTransactionRow[]>([]);
+  const [page, setPage, attempt] = usePageNumber([search]);
+  const [transactions, setTransactions] =
+    useState<ListPage<ClassTransactionRow>>();
+  const [scopes, setScopes] = useState<ClassTransactionScopes>({
+    semesterIds: [],
+    importBatchIds: [],
+  });
   const [openImportCsv, setOpenImportCsv] = useState(false);
   const [openPopUpConfirmation, setOpenPopUpConfirmation] = useState(false);
   const [lastBatchId, setLastBatchId] = useState("");
@@ -44,16 +49,28 @@ const Page = () => {
   const removeRef = useRef<HTMLButtonElement>(null);
 
   const fetchData = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
-    try {
-      const resultTransactions = await getAllTransactions(search);
-      setTransactions(
-        Array.isArray(resultTransactions?.data) ? resultTransactions.data : [],
-      );
-    } finally {
-      setLoading(false);
+    const result = await getAllTransactions(search, page);
+    if (requestId !== requestIdRef.current) return;
+    setLoading(false);
+    if (!result.success) {
+      toast({ title: "Could not load transactions", description: result.message });
+    } else if (page > lastPageOf(result.data)) {
+      setPage(lastPageOf(result.data));
+    } else {
+      setTransactions(result.data);
     }
-  }, [search]);
+  }, [search, page, setPage, toast]);
+
+  // The newest rows come first, so an import shows up on page 1.
+  const refreshTransactions = () => setPage(1);
+
+  const openRemovalDialog = async () => {
+    setOpenPopUpConfirmation(true);
+    const result = await getClassTransactionScopes();
+    if (result.success) setScopes(result.data);
+  };
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -92,22 +109,14 @@ const Page = () => {
 
   useEffect(() => {
     void fetchData();
-  }, [fetchData]);
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [fetchData, attempt]);
 
-  const availableSemesters = useMemo(
-    () =>
-      [...new Set(transactions.map((t) => t.semester_id).filter(Boolean))],
-    [transactions],
-  );
-
-  const availableBatches = useMemo(() => {
-    const batches = new Set<string>();
-    if (lastBatchId) batches.add(lastBatchId);
-    for (const row of transactions) {
-      if (row.import_batch_id) batches.add(row.import_batch_id);
-    }
-    return [...batches];
-  }, [transactions, lastBatchId]);
+  const availableBatches = [
+    ...new Set([lastBatchId, ...scopes.importBatchIds]),
+  ].filter(Boolean);
 
   const handleDownloadBackup = (
     _scope: RemovalScope,
@@ -171,7 +180,7 @@ const Page = () => {
         <button
           ref={removeRef}
           type="button"
-          onClick={() => setOpenPopUpConfirmation(true)}
+          onClick={() => void openRemovalDialog()}
           className="text-red-600 hover:underline cursor-pointer"
         >
           Remove Transactions
@@ -197,15 +206,10 @@ const Page = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {transactions.map((transaction, index) => (
-              <TableRow
-                key={
-                  transaction.id ??
-                  `${transaction.semester_id}-${transaction.lecturer_code}-${transaction.course_code}-${transaction.class}`
-                }
-              >
+            {transactions?.items.map((transaction, index) => (
+              <TableRow key={transaction.id}>
                 <TableCell className="text-start font-medium">
-                  {index + 1}.
+                  {rowNumberOf(transactions, index)}.
                 </TableCell>
                 <TableCell className="text-center">
                   {transaction.semester_id}
@@ -232,18 +236,23 @@ const Page = () => {
             ))}
           </TableBody>
         </Table>
-        {transactions.length < 1 && (
+        {transactions && transactions.items.length < 1 && (
           <div className="w-full text-center py-5 text-gray-500">
             No Data . . .
           </div>
         )}
+        <PageControls
+          list={transactions}
+          items="transactions"
+          onPage={setPage}
+        />
       </div>
       {openImportCsv && (
         <ImportCsv
           setOpenImportCsv={setOpenImportCsv}
           fetchData={(report) => {
             if (report?.importBatchId) setLastBatchId(report.importBatchId);
-            void fetchData();
+            refreshTransactions();
           }}
           restoreFocusRef={importCsvRef}
         />
@@ -255,9 +264,9 @@ const Page = () => {
             setNotice(
               `Removed ${deletedCount} class transaction${deletedCount === 1 ? "" : "s"}.`,
             );
-            void fetchData();
+            refreshTransactions();
           }}
-          availableSemesters={availableSemesters}
+          availableSemesters={scopes.semesterIds}
           availableBatches={availableBatches}
           defaultBatchId={lastBatchId}
           onDownloadBackup={handleDownloadBackup}

@@ -178,7 +178,7 @@ test("every action file returns a failure object instead of undefined on network
     () => dashboardAdmin.getAllMajor(),
     () => dashboardAdmin.getAllSemester(),
     () => dashboardAdmin.getCurrentSemester(),
-    () => dashboardAdmin.getAllProjects("q", "1", "2", "2026-1"),
+    () => dashboardAdmin.getAllProjects("q", "1", "2", "2026-1", "submitted", 1),
     () => dashboardAdmin.getProjectById("1"),
     () => detailAdmin.getAllCategory(),
     () => detailAdmin.getAllMajor(),
@@ -198,7 +198,8 @@ test("every action file returns a failure object instead of undefined on network
     () => manageTransactions.getAllCategory(),
     () => manageTransactions.getAllMajor(),
     () => manageTransactions.getAllTech(),
-    () => manageTransactions.getAllTransactions("q"),
+    () => manageTransactions.getAllTransactions("q", 1),
+    () => manageTransactions.getClassTransactionScopes(),
     () => manageTransactions.uploadTransactionsCsv(sampleFile),
     () => manageTransactions.deleteClassTransactions({ semester_id: "2026-1", confirm: false }),
     () => manageUsers.getAllMajor(),
@@ -209,7 +210,7 @@ test("every action file returns a failure object instead of undefined on network
     () => dashboardHop.getAllCategory(),
     () => dashboardHop.getAllMajor(),
     () => dashboardHop.getAllTech(),
-    () => dashboardHop.getAllProjects("q", "1", "2026-1"),
+    () => dashboardHop.getAllProjects("q", "1", "2026-1", "reviewed", 1),
     () => dashboardHop.setProjectStatus("1", 1),
     () => courseLecturer.getAllGroupByClass("2026-1", "COMP1", "LA01"),
     () => courseLecturer.deleteGroup("2026-1", "COMP1", "LA01", "2"),
@@ -218,11 +219,11 @@ test("every action file returns a failure object instead of undefined on network
     () => dashboardLecturer.getCoursesByLecturer("2026-1", "D001"),
     () => historyLecturer.getAllSemester(),
     () => historyLecturer.getCurrentSemester(),
-    () => historyLecturer.getHistoryByLecturer("2026-1", "D001", "q"),
+    () => historyLecturer.getHistoryByLecturer("2026-1", "D001", "q", 1),
     () => dashboardScc.getAllMajor(),
     () => dashboardScc.getAllSemester(),
     () => dashboardScc.getCurrentSemester(),
-    () => dashboardScc.getAllProjects("q", "1", "2026-1"),
+    () => dashboardScc.getAllProjects("q", "1", "2026-1", "reviewed", 1),
     () => dashboardScc.setProjectStatus("1", 1),
     () => studentCourse.getAllCategory(),
     () => studentCourse.getAllTech(),
@@ -238,7 +239,7 @@ test("every action file returns a failure object instead of undefined on network
     () => explore.getAllCategory(),
     () => explore.getAllMajor(),
     () => explore.getAllTech(),
-    () => explore.getAllProjects("q", "1", "2", "3"),
+    () => explore.getAllProjects("q", "1", "2", "3", 1),
     () => explore.getProjectById("1"),
   ];
 
@@ -316,7 +317,7 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
   assert.equal(submitBody.category_id, 5);
 
   // 3. dashboard-admin getAllProjects omits undefined semester_id
-  await dashboardAdmin.getAllProjects("hello & world", "", "", undefined);
+  await dashboardAdmin.getAllProjects("hello & world", "", "", undefined, "submitted", 1);
   assert.equal(requests.at(-1).url.searchParams.get("search"), "hello & world");
   assert.equal(requests.at(-1).url.searchParams.has("semester_id"), false);
 
@@ -325,4 +326,53 @@ test("endpoint payload fixes match the refactored backend schemas", async (t) =>
   assert.equal(requests.at(-1).url.pathname, "/api/project/admin/visibility");
   assert.equal(requests.at(-1).init.method, "PATCH");
   assert.deepEqual(JSON.parse(requests.at(-1).init.body), { project_id: 42, is_disable: 1 });
+});
+
+test("every paged list asks for its page, its page size and the list to show (GB-11)", async (t) => {
+  const [explore, dashboardAdmin, dashboardScc, dashboardHop, historyLecturer, manageTransactions] = await Promise.all([
+    loadActionModule("../src/app/(pages)/explore/actions.tsx"),
+    loadActionModule("../src/app/(pages)/(admin)/dashboard-admin/actions.tsx"),
+    loadActionModule("../src/app/(pages)/(scc)/dashboard-scc/actions.tsx"),
+    loadActionModule("../src/app/(pages)/(hop)/dashboard-hop/actions.tsx"),
+    loadActionModule("../src/app/(pages)/(lecturer)/history-lecturer/action.tsx"),
+    loadActionModule("../src/app/(pages)/(admin)/manage-transactions/actions.tsx"),
+  ]);
+  const answers = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    answers.push(new URL(url));
+    return Response.json({ status: true, message: "successful", data: null });
+  });
+  const lists = [
+    [
+      () => explore.getAllProjects("q", "1", "2", "3", 4),
+      "/api/project/all", { search: "q", categoryFilter: "1", majorFilter: "2", technologyFilter: "3", page: "4", pageSize: "12" },
+    ],
+    [
+      () => dashboardAdmin.getAllProjects("q", "1", "2", "2026-1", "graded", 4),
+      "/api/project/admin/dashboard", { search: "q", categoryFilter: "1", majorFilter: "2", semester_id: "2026-1", list: "graded", page: "4", pageSize: "20" },
+    ],
+    [
+      () => dashboardScc.getAllProjects("q", "1", "2026-1", "not reviewed", 4),
+      "/api/project/scc/dashboard", { search: "q", major_id: "1", semester_id: "2026-1", list: "not reviewed", page: "4", pageSize: "12" },
+    ],
+    [
+      () => dashboardHop.getAllProjects("q", "1", "2026-1", "not reviewed", 4),
+      "/api/project/hop/dashboard", { search: "q", major_id: "1", semester_id: "2026-1", list: "not reviewed", page: "4", pageSize: "12" },
+    ],
+    [
+      () => historyLecturer.getHistoryByLecturer("2026-1", "D001", "q", 4),
+      "/api/project/lecturer/all-reviewed", { semester_id: "2026-1", lecturer_id: "D001", search: "q", page: "4", pageSize: "20" },
+    ],
+    [() => manageTransactions.getAllTransactions("q", 4), "/api/user/admin/get-transaction", { search: "q", page: "4", pageSize: "20" }],
+  ];
+  for (const [load, pathname, params] of lists) {
+    // A page without a list can't be shown, so an answer without data counts as a failure.
+    assert.equal((await load()).success, false, pathname);
+    assert.equal(answers.at(-1).pathname, pathname);
+    assert.deepEqual(Object.fromEntries(answers.at(-1).searchParams), params);
+  }
+
+  // The removal dialog can do without suggestions, so there the lists are empty.
+  assert.deepEqual((await manageTransactions.getClassTransactionScopes()).data, { semesterIds: [], importBatchIds: [] });
+  assert.equal(answers.at(-1).pathname, "/api/user/admin/class-transaction-scopes");
 });

@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 
 export const getAllCategory = () =>
   apiFetch("category/all", {
@@ -35,15 +36,21 @@ export const getAllProjects = (
   search: string,
   categoryFilter: string,
   majorFilter: string,
-  semester_id?: string
+  semester_id: string | undefined,
+  list: string,
+  page: number
 ) =>
-  apiFetch("project/admin/dashboard", {
+  apiFetch<ListPage>("project/admin/dashboard", {
     params: {
       search,
       categoryFilter,
       majorFilter,
       semester_id: semester_id || undefined,
+      list,
+      page,
+      pageSize: 20,
     },
+    requireData: true,
     fallbackMessage: "Could not load projects. Please try again.",
   });
 

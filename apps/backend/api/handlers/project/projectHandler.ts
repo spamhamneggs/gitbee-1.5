@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { NextFunction, Request, Response } from "express";
+import { pageQuery } from "../../utils/paging/paging.js";
 import { sendErrorResponse, sendSuccessResponse } from "../../utils/response/response.js";
 import validateSchema from "../../utils/validator/validateSchema.js";
 import ProjectService from "../../services/project/projectService.js";
-import ProjectDashboardService from "../../services/project/projectDashboardService.js";
+import ProjectDashboardService, { adminLists, reviewerLists } from "../../services/project/projectDashboardService.js";
 import { CLASS_REF_MAX } from "../../services/student/studentService.js";
 
 const classQuery = {
@@ -20,6 +21,8 @@ const optionalPositiveIntegerQuery = z.preprocess(
     positiveIntegerQuery.optional()
 );
 const binaryQuery = z.enum(["0", "1"]);
+// Each project comes with its images and its PDF, so a page of them stays short.
+const projectPageQuery = pageQuery({ size: 20, max: 50 });
 
 export default class ProjectHandler {
     static async submitProject(req: Request, res: Response, next: NextFunction) {
@@ -72,7 +75,7 @@ export default class ProjectHandler {
                 majorFilter: optionalPositiveIntegerQuery,
                 technologyFilter: optionalPositiveIntegerQuery,
                 semester_id: z.string().optional()
-            });
+            }).and(projectPageQuery);
 
             const validationResult = validateSchema(schema, req.query);
             if (validationResult.error) {
@@ -153,7 +156,7 @@ export default class ProjectHandler {
                 semester_id: z.string().optional(),
                 lecturer_id: z.string(),
                 search: z.string().optional()
-            });
+            }).and(projectPageQuery);
 
             const validationResult = validateSchema(schema, req.query);
             if (validationResult.error) {
@@ -224,11 +227,12 @@ export default class ProjectHandler {
     static async getAdminDashboard(req: Request, res: Response, next: NextFunction) {
         try {
             const schema = z.object({
+                list: z.enum(adminLists).default("submitted"),
                 search: z.string().optional(),
                 majorFilter: optionalPositiveIntegerQuery,
                 categoryFilter: optionalPositiveIntegerQuery,
                 semester_id: z.string().optional()
-            });
+            }).and(projectPageQuery);
 
             const validationResult = validateSchema(schema, req.query);
             if (validationResult.error) {
@@ -244,11 +248,12 @@ export default class ProjectHandler {
     static async getHopDashboard(req: Request, res: Response, next: NextFunction) {
         try {
             const schema = z.object({
+                list: z.enum(reviewerLists).default("not reviewed"),
                 major_id: positiveIntegerQuery,
                 semester_id: z.string(),
                 is_outstanding: binaryQuery.optional(),
                 search: z.string().optional()
-            });
+            }).and(projectPageQuery);
 
             const validationResult = validateSchema(schema, req.query);
             if (validationResult.error) {
@@ -280,11 +285,12 @@ export default class ProjectHandler {
     static async getSccDashboard(req: Request, res: Response, next: NextFunction) {
         try {
             const schema = z.object({
+                list: z.enum(reviewerLists).default("not reviewed"),
                 major_id: optionalPositiveIntegerQuery,
                 semester_id: z.string(),
                 is_recommended: binaryQuery.optional(),
                 search: z.string().optional()
-            });
+            }).and(projectPageQuery);
 
             const validationResult = validateSchema(schema, req.query);
             if (validationResult.error) {

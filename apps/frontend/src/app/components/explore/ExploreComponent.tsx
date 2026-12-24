@@ -2,6 +2,8 @@
 import React from "react";
 import { motion } from "framer-motion";
 import Card from "../Card";
+import PageControls from "@/app/components/PageControls";
+import type { ListPage } from "@/lib/listPage";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface ExploreProps {
@@ -9,7 +11,8 @@ interface ExploreProps {
   setSelectedProjectId: (value: string) => void;
   showDevelopers: boolean;
   expand: boolean;
-  projects: any;
+  projects: ListPage | undefined;
+  onPage: (page: number) => void;
   handleScrollToTop: () => void;
 }
 
@@ -35,7 +38,7 @@ function ExploreComponent(props: ExploreProps) {
         }`}
       >
         <div className="p-2 my-5 rounded-md mb-4 border">
-          {props.projects.length} Results Found
+          {props.projects?.total ?? 0} Results Found
         </div>
       </div>
 
@@ -46,7 +49,7 @@ function ExploreComponent(props: ExploreProps) {
         variants={charVariants}
         transition={{ staggerChildren: 0.5, duration: 1 }}
       >
-        {props.projects.map((project: any, index: number) => (
+        {props.projects?.items.map((project) => (
           <div key={project.id}
             role="button"
             tabIndex={0}
@@ -76,6 +79,14 @@ function ExploreComponent(props: ExploreProps) {
           </div>
         ))}
       </motion.div>
+      <PageControls
+        list={props.projects}
+        items="projects"
+        onPage={(page) => {
+          props.onPage(page);
+          props.handleScrollToTop();
+        }}
+      />
     </motion.div>
   );
 }

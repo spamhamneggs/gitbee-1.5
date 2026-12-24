@@ -35,6 +35,7 @@ userRoutes.delete("/admin/users", ...adminAuth, UserHandler.deleteImportedUsers)
 
 // Class transactions (which lecturer teaches which class)
 userRoutes.get("/admin/get-transaction", ...adminAuth, UserHandler.listClassTransactions);
+userRoutes.get("/admin/class-transaction-scopes", ...adminAuth, UserHandler.listClassTransactionScopes);
 userRoutes.post("/admin/upload-transaction-csv", uploadOrigin, ...adminAuth, uploadCsv, UserHandler.importClassTransactionsCsv);
 userRoutes.delete("/admin/class-transactions", ...adminAuth, UserHandler.deleteClassTransactions);
 

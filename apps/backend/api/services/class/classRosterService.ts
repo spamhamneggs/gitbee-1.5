@@ -8,6 +8,7 @@ import {
     type CsvImportError,
     type CsvImportReport,
 } from "../../utils/csv/csvUserImport.js";
+import { rowsOf, type PageRequest } from "../../utils/paging/paging.js";
 import { getErrorMessage, ServiceError } from "../../utils/response/response.js";
 import {
     computeRemovalSnapshotToken,
@@ -197,27 +198,52 @@ function buildScopeSummary(scope: RosterRemovalScope): RosterRemovalScope {
     return summary;
 }
 
+/** The semesters and import batches in a roster: what a removal can be limited to. */
+export interface RosterScopeChoices {
+    semesterIds: string[];
+    importBatchIds: string[];
+}
+
+const scopeChoices = (
+    semesters: { semester_id: string }[],
+    batches: { import_batch_id: string | null }[]
+): RosterScopeChoices => ({
+    semesterIds: semesters.map((row) => row.semester_id).filter(Boolean),
+    importBatchIds: batches.map((row) => row.import_batch_id).filter((id): id is string => Boolean(id)),
+});
+
 /**
  * The class lists an admin imports from CSV exports: class transactions (which
  * lecturer teaches which class) and student lab enrolments.
  */
 export default class ClassRosterService {
-    static listClassTransactions(search?: string) {
-        return prisma.classTransaction.findMany({
-            where: {
-                ...(search && {
-                    OR: [
-                        { lecturer_code: { contains: search } },
-                        { lecturer_name: { contains: search } },
-                        { course_code: { contains: search } },
-                        { course_name: { contains: search } },
-                        { class: { contains: search } },
-                        { semester_id: { contains: search } },
-                        { import_batch_id: { contains: search } },
-                    ],
-                }),
-            },
-        });
+    /** One page of the class transactions, newest first, so a fresh import is on page 1. */
+    static async listClassTransactions({ search, page, pageSize }: { search?: string | undefined } & PageRequest) {
+        const where = {
+            ...(search && {
+                OR: [
+                    { lecturer_code: { contains: search } },
+                    { lecturer_name: { contains: search } },
+                    { course_code: { contains: search } },
+                    { course_name: { contains: search } },
+                    { class: { contains: search } },
+                    { semester_id: { contains: search } },
+                    { import_batch_id: { contains: search } },
+                ],
+            }),
+        };
+        const [total, items] = await Promise.all([
+            prisma.classTransaction.count({ where }),
+            prisma.classTransaction.findMany({ where, orderBy: { id: "desc" }, ...rowsOf({ page, pageSize }) }),
+        ]);
+        return { items, total, page, pageSize };
+    }
+
+    static async listClassTransactionScopes() {
+        return scopeChoices(...await Promise.all([
+            prisma.classTransaction.groupBy({ by: ["semester_id"], orderBy: { semester_id: "asc" } }),
+            prisma.classTransaction.groupBy({ by: ["import_batch_id"], orderBy: { import_batch_id: "asc" } }),
+        ]));
     }
 
     /**
@@ -532,56 +558,32 @@ export default class ClassRosterService {
         }, removalSnapshot);
     }
 
-    static listStudentEnrolments(search?: string) {
-        return prisma.studentListTransaction.findMany({
-            where: {
-                ...(search && {
-                    OR: [
-                        { student_id: { contains: search } },
-                        { student_name: { contains: search } },
-                        { course_code: { contains: search } },
-                        { class: { contains: search } },
-                        { semester_id: { contains: search } },
-                        { import_batch_id: { contains: search } },
-                    ],
-                }),
-            },
-        });
+    /** One page of the student enrolments, newest first, so a fresh import is on page 1. */
+    static async listStudentEnrolments({ search, page, pageSize }: { search?: string | undefined } & PageRequest) {
+        const where = {
+            ...(search && {
+                OR: [
+                    { student_id: { contains: search } },
+                    { student_name: { contains: search } },
+                    { course_code: { contains: search } },
+                    { class: { contains: search } },
+                    { semester_id: { contains: search } },
+                    { import_batch_id: { contains: search } },
+                ],
+            }),
+        };
+        const [total, items] = await Promise.all([
+            prisma.studentListTransaction.count({ where }),
+            prisma.studentListTransaction.findMany({ where, orderBy: { id: "desc" }, ...rowsOf({ page, pageSize }) }),
+        ]);
+        return { items, total, page, pageSize };
     }
 
-    static async listStudentEnrolmentScopes(): Promise<{
-        semesterIds: string[];
-        importBatchIds: string[];
-    }> {
-        const [semesters, batches] = await Promise.all([
-            prisma.studentListTransaction.findMany({
-                distinct: ["semester_id"],
-                select: { semester_id: true },
-                orderBy: { semester_id: "asc" },
-            }),
-            prisma.studentListTransaction.findMany({
-                where: { import_batch_id: { not: null } },
-                distinct: ["import_batch_id"],
-                select: { import_batch_id: true },
-                orderBy: { import_batch_id: "asc" },
-            }),
-        ]);
-        return {
-            semesterIds: [
-                ...new Set(
-                    semesters
-                        .map((row) => row.semester_id)
-                        .filter((id): id is string => Boolean(id))
-                ),
-            ],
-            importBatchIds: [
-                ...new Set(
-                    batches
-                        .map((row) => row.import_batch_id)
-                        .filter((id): id is string => Boolean(id))
-                ),
-            ],
-        };
+    static async listStudentEnrolmentScopes() {
+        return scopeChoices(...await Promise.all([
+            prisma.studentListTransaction.groupBy({ by: ["semester_id"], orderBy: { semester_id: "asc" } }),
+            prisma.studentListTransaction.groupBy({ by: ["import_batch_id"], orderBy: { import_batch_id: "asc" } }),
+        ]));
     }
 
     /**

@@ -25,20 +25,28 @@ import {
 } from "./action";
 import { CiSearch } from "react-icons/ci";
 import { useAuth } from "@/app/context/AuthContext";
+import PageControls from "@/app/components/PageControls";
+import { usePageNumber } from "@/hooks/use-page-number";
+import { useToast } from "@/hooks/use-toast";
+import { lastPageOf, type ListPage } from "@/lib/listPage";
 import { IoIosVideocam } from "react-icons/io";
 
 const Page = () => {
   const { session } = useAuth();
   const { scrollYProgress } = useScroll();
+  const { toast } = useToast();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [previewGroup, setPreviewGroup] = useState(false);
   const [listSemester, setListSemester] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
   const [historyOutstandingProject, setHistoryOutstandingProject] =
-    useState<any>();
+    useState<ListPage>();
   const [selectedPreviewProject, setSelectedPreviewProject] = useState<any>();
   const [search, setSearch] = useState("");
+  const semesterId: string | undefined =
+    currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+  const [page, setPage, attempt] = usePageNumber([search, semesterId]);
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -94,17 +102,24 @@ const Page = () => {
 
   useEffect(() => {
     const lecturerId = session?.nim ?? "";
-    const semesterId =
-      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
     if (!lecturerId || !semesterId) return;
     let cancelled = false;
     const fetchHistroyData = async () => {
       const resultHistoryOutstandingData = await getHistoryByLecturer(
         semesterId,
         lecturerId,
-        search
+        search,
+        page
       );
-      if (!cancelled && resultHistoryOutstandingData?.success) {
+      if (cancelled) return;
+      if (!resultHistoryOutstandingData.success) {
+        toast({
+          title: "Could not load your history",
+          description: resultHistoryOutstandingData.message,
+        });
+      } else if (page > lastPageOf(resultHistoryOutstandingData.data)) {
+        setPage(lastPageOf(resultHistoryOutstandingData.data));
+      } else {
         setHistoryOutstandingProject(resultHistoryOutstandingData.data);
       }
     };
@@ -112,7 +127,7 @@ const Page = () => {
     return () => {
       cancelled = true;
     };
-  }, [search, currentSemester, session?.nim]);
+  }, [search, semesterId, session?.nim, page, attempt, setPage, toast]);
 
   return (
     <motion.div className="relative min-h-screen flex flex-col justify-start items-center px-5 sm:px-10 xl:px-[6.25rem] ">
@@ -176,7 +191,7 @@ const Page = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {historyOutstandingProject?.map((project: any, index: number) => (
+            {historyOutstandingProject?.items.map((project) => (
               <TableRow key={project?.assessment?.id}>
                 <TableCell className="text-start font-medium">
                   {project?.projectDetail?.class}
@@ -226,11 +241,17 @@ const Page = () => {
             ))}
           </TableBody>
         </Table>
-        {historyOutstandingProject?.length < 1 && (
-          <div className="w-full text-center py-5 text-gray-500">
-            No Data . . .
-          </div>
-        )}
+        {historyOutstandingProject &&
+          historyOutstandingProject.items.length < 1 && (
+            <div className="w-full text-center py-5 text-gray-500">
+              No Data . . .
+            </div>
+          )}
+        <PageControls
+          list={historyOutstandingProject}
+          items="projects"
+          onPage={setPage}
+        />
       </div>
 
       {previewGroup &&

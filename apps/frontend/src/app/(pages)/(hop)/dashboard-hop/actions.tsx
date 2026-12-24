@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 
 export const getAllCategory = () =>
   apiFetch("category/all", {
@@ -21,7 +22,9 @@ export const getAllTech = () =>
 export const getAllProjects = (
   search: string,
   major_id: string,
-  semester_id: string
+  semester_id: string,
+  list: string,
+  page: number
 ) => {
   if (!semester_id || !major_id) {
     return Promise.resolve({
@@ -30,8 +33,9 @@ export const getAllProjects = (
       status: 0,
     });
   }
-  return apiFetch("project/hop/dashboard", {
-    params: { search, major_id, semester_id },
+  return apiFetch<ListPage>("project/hop/dashboard", {
+    params: { search, major_id, semester_id, list, page, pageSize: 12 },
+    requireData: true,
     fallbackMessage: "Could not load projects. Please try again.",
   });
 };

@@ -255,7 +255,7 @@ function ScopedRemovalDialog({
                 list="available_semesters"
                 value={semesterId}
                 disabled={busy}
-                placeholder="e.g. semester ID from loaded rows"
+                placeholder="Pick or type a semester ID"
                 onChange={(event) => {
                   const nextSemester = event.target.value;
                   setSemesterId(nextSemester);

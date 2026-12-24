@@ -14,21 +14,25 @@ function elements(node) {
 
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- Deterministic hook doubles for unit testing. */
 async function exploreHarness(actionsMock) {
-  const source = await readFile(
-    new URL("../src/app/(pages)/explore/page.tsx", import.meta.url),
-    "utf8"
-  );
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-  });
+  const compile = async (file) =>
+    ts.transpileModule(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+      },
+    }).outputText;
+  const source = await compile("app/(pages)/explore/page.tsx");
+  // The paging code is the real one, so the search is tested together with it.
+  const paging = {
+    "@/hooks/use-page-number": await compile("hooks/use-page-number.ts"),
+    "@/lib/listPage": await compile("lib/listPage.ts"),
+  };
 
   const states = [];
   const setters = [];
   const refs = [];
+  const callbacks = [];
   const dependencies = [];
   const cleanups = [];
   const pendingEffects = [];
@@ -37,15 +41,14 @@ async function exploreHarness(actionsMock) {
   let nextTimerId = 1;
   let cursor = 0;
   let refCursor = 0;
+  let callbackCursor = 0;
   let effectCursor = 0;
 
   const jsx = (type, props) => ({ type, props });
   const scroll = { onChange() {}, clearListeners() {} };
   const toast = (payload) => toasts.push(payload);
-  const exports = {};
 
-  runInNewContext(outputText, {
-    exports,
+  const globals = {
     AbortController,
     console,
     setTimeout(callback, delay) {
@@ -66,6 +69,7 @@ async function exploreHarness(actionsMock) {
     },
     require(name) {
       if (name === "./actions") return actionsMock;
+      if (name in paging) return run(paging[name]);
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "react") {
         return {
@@ -82,6 +86,16 @@ async function exploreHarness(actionsMock) {
             const index = refCursor++;
             refs[index] ??= { current: initial };
             return refs[index];
+          },
+          useCallback(callback, next) {
+            const index = callbackCursor++;
+            if (
+              !callbacks[index] ||
+              next.some((value, offset) => !Object.is(value, callbacks[index].next[offset]))
+            ) {
+              callbacks[index] = { callback, next };
+            }
+            return callbacks[index].callback;
           },
           useEffect(callback, next) {
             const index = effectCursor++;
@@ -114,13 +128,20 @@ async function exploreHarness(actionsMock) {
       }
       throw new Error(`Unexpected import: ${name}`);
     },
-  });
+  };
+  const run = (code) => {
+    const exports = {};
+    runInNewContext(code, { exports, ...globals });
+    return exports;
+  };
+  const { default: Page } = run(source);
 
   const render = () => {
     cursor = 0;
     refCursor = 0;
+    callbackCursor = 0;
     effectCursor = 0;
-    const tree = exports.default();
+    const tree = Page();
     for (const effect of pendingEffects.splice(0)) effect();
     return tree;
   };
@@ -143,15 +164,22 @@ async function exploreHarness(actionsMock) {
 }
 /* eslint-enable @eslint-react/no-unnecessary-use-prefix */
 
+/** A page of search results, as the backend answers it. */
+const found = (project, { page = 1, total = 1 } = {}) => ({
+  success: true,
+  data: { items: [project], total, page, pageSize: 12 },
+  status: 200,
+});
+
 test("Explore search debounces rapid typing by 300ms before requesting /project/all (AR-18)", async () => {
   const projectCalls = [];
   const page = await exploreHarness({
     getAllCategory: async () => ({ success: true, data: [], status: 200 }),
     getAllMajor: async () => ({ success: true, data: [], status: 200 }),
     getAllTech: async () => ({ success: true, data: [], status: 200 }),
-    getAllProjects: async (search, category, major, tech, signal) => {
-      projectCalls.push({ search, category, major, tech, signal });
-      return { success: true, data: [{ id: 1, title: search || "initial" }], status: 200 };
+    getAllProjects: async (search, category, major, tech, page, signal) => {
+      projectCalls.push({ search, category, major, tech, page, signal });
+      return found({ id: 1, title: search || "initial" });
     },
   });
 
@@ -183,7 +211,43 @@ test("Explore search debounces rapid typing by 300ms before requesting /project/
   assert.equal(projectCalls[1].search, "gitbee");
 
   const grid = elements(tree).find((node) => node.type === "ExploreComponent");
-  assert.deepEqual(grid.props.projects, [{ id: 1, title: "gitbee" }]);
+  assert.deepEqual(grid.props.projects.items, [{ id: 1, title: "gitbee" }]);
+  page.unmount();
+});
+
+test("Explore opens a page at once, and a search typed on a later page starts at page 1", async () => {
+  const projectCalls = [];
+  const page = await exploreHarness({
+    getAllCategory: async () => ({ success: true, data: [], status: 200 }),
+    getAllMajor: async () => ({ success: true, data: [], status: 200 }),
+    getAllTech: async () => ({ success: true, data: [], status: 200 }),
+    getAllProjects: async (search, _category, _major, _tech, number) => {
+      projectCalls.push([search, number]);
+      return found({ id: number }, { page: number, total: 60 });
+    },
+  });
+  const grid = () => elements(page.render()).find((node) => node.type === "ExploreComponent").props;
+  page.render();
+  await tick();
+
+  // A page button isn't typing, so it doesn't wait.
+  grid().onPage(3);
+  page.render();
+  await tick();
+  assert.equal(page.pendingTimers().length, 0);
+  assert.equal(grid().projects.page, 3);
+
+  for (const value of ["g", "git"]) {
+    elements(page.render())
+      .find((node) => node.type === "input" && node.props.name === "search")
+      .props.onChange({ target: { value } });
+    page.render();
+  }
+  assert.equal(grid().projects.page, 3, "the open page stays until the results are there");
+  page.flushTimers();
+  await tick();
+  assert.equal(grid().projects.page, 1);
+  assert.deepEqual(projectCalls, [["", 1], ["", 3], ["git", 1]]);
   page.unmount();
 });
 
@@ -195,7 +259,7 @@ test("Explore search aborts previous in-flight requests and drops out-of-order s
     getAllCategory: async () => ({ success: true, data: [], status: 200 }),
     getAllMajor: async () => ({ success: true, data: [], status: 200 }),
     getAllTech: async () => ({ success: true, data: [], status: 200 }),
-    getAllProjects: (search, _cat, _major, _tech, signal) => {
+    getAllProjects: (search, _cat, _major, _tech, _page, signal) => {
       signals.set(search, signal);
       return new Promise((resolve) => {
         resolvers.set(search, resolve);
@@ -204,7 +268,7 @@ test("Explore search aborts previous in-flight requests and drops out-of-order s
   });
 
   page.render();
-  resolvers.get("")({ success: true, data: [{ id: 0, title: "initial" }], status: 200 });
+  resolvers.get("")(found({ id: 0, title: "initial" }));
   await tick();
 
   const setSearch = (value) => {
@@ -226,26 +290,18 @@ test("Explore search aborts previous in-flight requests and drops out-of-order s
 
   // Debounce expires -> "gitbee" request fires and resolves FIRST.
   page.flushTimers();
-  resolvers.get("gitbee")({
-    success: true,
-    data: [{ id: 2, title: "gitbee result" }],
-    status: 200,
-  });
+  resolvers.get("gitbee")(found({ id: 2, title: "gitbee result" }));
   await tick();
 
   let grid = elements(page.render()).find((node) => node.type === "ExploreComponent");
-  assert.deepEqual(grid.props.projects, [{ id: 2, title: "gitbee result" }]);
+  assert.deepEqual(grid.props.projects.items, [{ id: 2, title: "gitbee result" }]);
 
   // Stale "gitb" response arrives LATE (both success and error shapes must be ignored).
-  resolvers.get("gitb")({
-    success: true,
-    data: [{ id: 1, title: "STALE gitb result" }],
-    status: 200,
-  });
+  resolvers.get("gitb")(found({ id: 1, title: "STALE gitb result" }));
   await tick();
 
   grid = elements(page.render()).find((node) => node.type === "ExploreComponent");
-  assert.deepEqual(grid.props.projects, [{ id: 2, title: "gitbee result" }]);
+  assert.deepEqual(grid.props.projects.items, [{ id: 2, title: "gitbee result" }]);
   assert.equal(page.toasts.length, 0);
 
   page.unmount();

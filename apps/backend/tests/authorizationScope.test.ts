@@ -98,7 +98,7 @@ describe("resource-level authorization boundaries", () => {
     });
 
     await assert.rejects(ProjectDashboardService.getHopDashboard({
-      major_id: "17", semester_id: "sem-1",
+      list: "not reviewed", major_id: "17", semester_id: "sem-1", page: 1, pageSize: 20,
     }, 7), /not assigned to this major/);
   });
 
