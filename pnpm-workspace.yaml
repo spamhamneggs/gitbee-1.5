@@ -1,5 +1,9 @@
 packages:
   - apps/*
+# Remove once Prisma ships patched mysql2 (>=3.25.0) and effect (>=3.22.1)
+overrides:
+  prisma>mysql2: ^3.25.0
+  '@prisma/config>effect': ^3.22.1
 allowBuilds:
   '@parcel/watcher': true
   '@prisma/client': true
