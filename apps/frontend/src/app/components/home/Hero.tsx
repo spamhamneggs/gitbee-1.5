@@ -12,6 +12,7 @@ import Image from "next/image";
 import useMeasure from "react-use-measure";
 
 import { useAuth } from "@/app/context/AuthContext";
+import { MICROSOFT_LOGIN_REQUEST } from "@/lib/auth";
 import { useMsal } from "@azure/msal-react";
 
 import splitStringUsingRegex from "../../utlis/splitStringUsingRegex";
@@ -88,12 +89,7 @@ export const Hero = () => {
   }, [yTranslationUp, yTranslationDown, height1, height2]);
 
   const loginMicrosoft = async () => {
-    const loginRequest = {
-      scopes: ["openid", "profile", "email", "user.read"],
-      prompt: "select_account",
-    };
-
-    instance.loginRedirect(loginRequest).catch((error: any) => {
+    instance.loginRedirect(MICROSOFT_LOGIN_REQUEST).catch((error: any) => {
       console.error(error);
     });
   };
