@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
+import { pageQuery } from "../../utils/paging/paging.js";
 import validateSchema from "../../utils/validator/validateSchema.js";
 import {
     getErrorMessage,
@@ -13,29 +14,18 @@ import { importCsvUsers } from "../../utils/csv/csvUserImport.js";
 import UserService from "../../services/user/userService.js";
 import ClassRosterService from "../../services/class/classRosterService.js";
 
-const searchQuery = z.object({ search: z.string().optional() });
-
-// The furthest a list can be paged: (page - 1) × pageSize, the rows skipped,
-// is at most 2^32 - 1. Prisma's query compiler wraps a larger skip round to the
-// first rows, so a page past this gets a 400 whatever the query looks like.
-export const MAX_ACCOUNT_LIST_OFFSET = 4_294_967_295;
-
-// Query for the paged account lists. A blank search means no filter.
-const accountListShape = {
-    search: z.string().trim().max(150).optional().transform((value) => value || undefined),
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(200).default(50),
-};
-const offsetWithinLimit = (query: { page: number; pageSize: number }) =>
-    (query.page - 1) * query.pageSize <= MAX_ACCOUNT_LIST_OFFSET;
-const offsetLimitError = {
-    error: `too high: (page - 1) × pageSize must be at most ${MAX_ACCOUNT_LIST_OFFSET}`,
-    path: ["page"],
-};
-const accountListQuery = z.object(accountListShape).refine(offsetWithinLimit, offsetLimitError);
+const rowPageQuery = pageQuery({ size: 50, max: 200 });
+const rosterListQuery = z.object({ search: z.string().optional() }).and(rowPageQuery);
+// A blank search means no filter.
+const accountSearch = z.string().trim().max(150).optional().transform((value) => value || undefined);
+const accountListQuery = z.object({ search: accountSearch }).and(rowPageQuery);
 const staffAccountListQuery = z
-    .object({ ...accountListShape, roleFilter: z.enum(staffRoles).optional() })
-    .refine(offsetWithinLimit, offsetLimitError);
+    .object({ search: accountSearch, roleFilter: z.enum(staffRoles).optional() })
+    .and(rowPageQuery);
+// A page holds up to pageSize accounts of each role.
+const userListQuery = z
+    .object({ search: z.string().optional(), roleFilter: z.string().optional() })
+    .and(pageQuery({ size: 200, max: 200 }));
 
 const optionalTrimmed = (max: number) =>
     z
@@ -109,14 +99,9 @@ function removalInput(req: Request): unknown {
 export default class UserHandler {
     static async listUsers(req: Request, res: Response) {
         try {
-            const schema = z.object({
-                roleFilter: z.string().optional(),
-                search: z.string().optional(),
-            });
-
-            const validationResult = validateSchema(schema, req.query);
+            const validationResult = validateSchema(userListQuery, req.query);
             if (validationResult.error) {
-                return sendErrorResponse(res, validationResult.message || "Validation Failed");
+                return sendErrorResponse(res, validationResult.details);
             }
 
             sendSuccessResponse(res, await UserService.listUsersByRole(validationResult.data));
@@ -280,12 +265,20 @@ export default class UserHandler {
 
     static async listClassTransactions(req: Request, res: Response) {
         try {
-            const validationResult = validateSchema(searchQuery, req.query);
+            const validationResult = validateSchema(rosterListQuery, req.query);
             if (validationResult.error) {
-                return sendErrorResponse(res, validationResult.message);
+                return sendErrorResponse(res, validationResult.details);
             }
 
-            sendSuccessResponse(res, await ClassRosterService.listClassTransactions(validationResult.data.search));
+            sendSuccessResponse(res, await ClassRosterService.listClassTransactions(validationResult.data));
+        } catch (error) {
+            sendServiceError(res, error, "Fetch Failed");
+        }
+    }
+
+    static async listClassTransactionScopes(_req: Request, res: Response) {
+        try {
+            sendSuccessResponse(res, await ClassRosterService.listClassTransactionScopes());
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
         }
@@ -333,12 +326,12 @@ export default class UserHandler {
 
     static async listStudentEnrolments(req: Request, res: Response) {
         try {
-            const validationResult = validateSchema(searchQuery, req.query);
+            const validationResult = validateSchema(rosterListQuery, req.query);
             if (validationResult.error) {
-                return sendErrorResponse(res, validationResult.message);
+                return sendErrorResponse(res, validationResult.details);
             }
 
-            sendSuccessResponse(res, await ClassRosterService.listStudentEnrolments(validationResult.data.search));
+            sendSuccessResponse(res, await ClassRosterService.listStudentEnrolments(validationResult.data));
         } catch (error) {
             sendServiceError(res, error, "Fetch Failed");
         }

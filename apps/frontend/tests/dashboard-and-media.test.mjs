@@ -13,21 +13,28 @@ function elements(node) {
 }
 function text(node) {
   if (Array.isArray(node)) return node.map(text).join("");
-  if (!node || typeof node === "boolean") return "";
+  if (node == null || typeof node === "boolean") return "";
   return typeof node === "object" ? text(node.props.children) : String(node);
 }
 
 // Run real request effects with deterministic state and UI-only module doubles.
 /* eslint-disable @eslint-react/no-unnecessary-use-prefix -- These hooks are deterministic test doubles. */
 async function harness(path, props = {}, imports = {}) {
-  const source = await readFile(new URL(`../src/app/${path}`, import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, {
+  const compile = async (file) => ts.transpileModule(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-  });
+  }).outputText;
+  const source = await compile(`app/${path}`);
+  // The paging code is the real one, so every list is tested together with it.
+  const paging = {
+    "@/hooks/use-page-number": await compile("hooks/use-page-number.ts"),
+    "@/lib/listPage": await compile("lib/listPage.ts"),
+  };
   const states = [], setters = [], refs = [], callbacks = [], callbackDependencies = [], dependencies = [], cleanups = [], effects = [];
   let cursor = 0, refCursor = 0, callbackCursor = 0, effectCursor = 0;
   const scroll = { onChange() {}, clearListeners() {} };
   let focused;
+  const toasts = [], scrolls = [];
+  const toast = (message) => { toasts.push(message); };
   const attachedRefs = new Set();
   const jsx = (type, props, key) => {
     if (typeof type === "string" && typeof props.ref === "object" && props.ref) {
@@ -39,12 +46,12 @@ async function harness(path, props = {}, imports = {}) {
     }
     return { type, props, key };
   };
-  const exports = {};
-  runInNewContext(outputText, {
-    exports, AbortController, console, confirm: () => true,
-    window: { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {}, scrollTo() {} },
+  const globals = {
+    AbortController, console, confirm: () => true,
+    window: { matchMedia: () => ({ matches: true }), addEventListener() {}, removeEventListener() {}, scrollTo(target) { scrolls.push(target.top); } },
     require(name) {
       if (name in imports) return imports[name];
+      if (name in paging) return run(paging[name]);
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "react") return {
         useState(initial) {
@@ -76,25 +83,34 @@ async function harness(path, props = {}, imports = {}) {
       if (name === "@/app/components/DDMenuSemester") return { __esModule: true, default: "SemesterPicker" };
       if (name === "../Card") return { __esModule: true, default: "ProjectCard" };
       if (name.startsWith("@/app/components/") || name.startsWith("../../../components/") || name.startsWith("../../../../components/")) return { __esModule: true, default: name.split("/").at(-1) };
-      if (name === "@/hooks/use-toast") return { useToast: () => ({ toast() {} }) };
+      if (name === "@/hooks/use-toast") return { useToast: () => ({ toast }) };
       if (name.startsWith("@/components/ui/") || name.startsWith("react-icons/")) return new Proxy({}, { get: (_target, key) => key });
       throw new Error(`Unexpected import: ${name}`);
     },
-  });
+  };
+  const run = (code) => {
+    const exports = {};
+    runInNewContext(code, { exports, ...globals });
+    return exports;
+  };
+  const { default: Component } = run(source);
   const render = () => {
     cursor = 0; refCursor = 0; callbackCursor = 0; effectCursor = 0;
-    const tree = exports.default(props);
+    const tree = Component(props);
     for (const effect of effects.splice(0)) effect();
     return tree;
   };
   return {
-    render,
+    render, toasts, scrolls,
     get focused() { return focused; },
     async settle() { for (let i = 0; i < 4; i++) { render(); await tick(); } return render(); },
     unmount() { for (const cleanup of cleanups) cleanup?.(); },
   };
 }
 /* eslint-enable @eslint-react/no-unnecessary-use-prefix */
+
+/** One page of a list, as the backend answers it. */
+const listPage = (items, { page = 1, pageSize = 20, total = items.length } = {}) => ({ items, total, page, pageSize });
 
 const semesters = [{ SemesterID: "2026-1", Description: "Semester 2026-1" }];
 const course = { course_code: "COMP1", course_name: "Computing", class: "LA01" };
@@ -227,7 +243,7 @@ test("identical gallery images and covers get their own React keys on every proj
       "./actions": { getAllCategory: none, getAllMajor: none, getAllTech: none, getProjectDetail: load },
     }],
     ["(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
-      "./action": { getAllSemester: none, getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }), getHistoryByLecturer: load },
+      "./action": { getAllSemester: none, getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }), getHistoryByLecturer: async () => ({ success: true, data: listPage((await load()).data) }) },
     }],
     ["(pages)/(student)/profile/page.tsx", {}, {
       "./actions": { getCurrStudentProject: load }, "@/app/context/AuthContext": { useAuth: signedIn },
@@ -457,7 +473,7 @@ test("HoP requests use the selected semester, discard stale projects and refresh
     },
   });
   let tree = await page.settle();
-  assert.deepEqual(calls, [["", "17", "semester-A"]]);
+  assert.deepEqual(calls, [["", "17", "semester-A", "not reviewed", 1]]);
   elements(tree).find((node) => node.type === "SemesterPicker").props.setCurrentSemester({ data: { SemesterId: "semester-B" } });
   tree = await page.settle();
   finishOld({ success: true, data: { marker: "old" } });
@@ -496,8 +512,12 @@ test("Admin detail reads the route hook ID and reports failed or empty project r
 for (const role of ["Scc", "Hop"]) {
   test(`${role} filters and project cards support keyboard activation and return focus`, async () => {
     const selected = [];
+    const lists = {
+      reviewed: { list: "reviewed", ...listPage([{ id: 1, projectDetail: { title: "Reviewed project" } }]) },
+      "not reviewed": { list: "not reviewed", ...listPage([{ id: 2, projectDetail: { title: "Pending project" } }]) },
+    };
     const props = {
-      projects: { reviewed: [{ id: 1, projectDetail: { title: "Reviewed project" } }], "not reviewed": [{ id: 2, projectDetail: { title: "Pending project" } }] },
+      projects: lists["not reviewed"], selectedList: "not reviewed", setSelectedList(list) { props.selectedList = list; }, onPage() {},
       focusOnMount: false, showDevelopers: false, expand: true, setShowDevelopers() {},
       setSelectedDetailProject: (project) => selected.push(project.id), handleScrollToTop() {},
     };
@@ -508,7 +528,12 @@ for (const role of ["Scc", "Hop"]) {
     page.render();
     assert.match(text(page.focused), /Not Yet Review/);
     for (const reviewed of [false, true]) {
-      if (reviewed) elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
+      if (reviewed) {
+        elements(page.render()).find((node) => node.type === "button" && text(node).startsWith("Reviewed")).props.onClick();
+        // Until the other list is loaded, its tab doesn't show the projects of this one.
+        assert.ok(!elements(page.render()).some((node) => node.props.role === "button"));
+        props.projects = lists.reviewed;
+      }
       const tree = page.render();
       assert.equal(elements(tree).filter((node) => node.type === "button" && Object.hasOwn(node.props, "aria-pressed")).length, 2);
       const card = elements(tree).find((node) => node.props.role === "button");
@@ -521,6 +546,14 @@ for (const role of ["Scc", "Hop"]) {
     }
     assert.deepEqual(selected, [2, 2, 1, 1]);
     page.unmount();
+
+    // Back from a reviewed project, the focus returns to the tab that is still open.
+    const reviewedPage = await harness(`components/dashboard-${role.toLowerCase()}/Dashboard${role}Component.tsx`, props);
+    reviewedPage.render();
+    assert.match(text(reviewedPage.focused), /^Reviewed/);
+    const takesFocus = elements(reviewedPage.render()).filter((node) => node.type === "button" && node.props.ref);
+    assert.deepEqual(takesFocus.map((node) => node.props["aria-pressed"]), [true]);
+    reviewedPage.unmount();
   });
 
   test(`${role} decisions focus detail, confirm accessibly, preserve failures and refresh only after success`, async () => {
@@ -712,7 +745,7 @@ test("a project that an admin hid says so on its students' and lecturer's own pa
     history: await harness("(pages)/(lecturer)/history-lecturer/page.tsx", {}, { "./action": {
       getAllSemester: async () => ({ success: true, data: semesters }),
       getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }),
-      getHistoryByLecturer: load,
+      getHistoryByLecturer: async () => ({ success: true, data: listPage(projects) }),
     } }),
     class: (await lecturerClass([projects])).page,
   };
@@ -734,7 +767,7 @@ test("admin dashboard and lecturer history wait for currentSemester before fetch
       getCurrentSemester: () => new Promise((resolve) => { resolveAdminSemester = resolve; }),
       getAllProjects: async (...args) => {
         adminProjectCalls.push(args);
-        return { success: true, data: { submitted: [], graded: [], reviewed: [], outstanding: [] } };
+        return { success: true, data: listPage([]) };
       },
     },
   });
@@ -742,7 +775,7 @@ test("admin dashboard and lecturer history wait for currentSemester before fetch
   assert.equal(adminProjectCalls.length, 0);
   resolveAdminSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
   await adminPage.settle();
-  assert.deepEqual(adminProjectCalls, [["", "", "", "2026-1"]]);
+  assert.deepEqual(adminProjectCalls, [["", "", "", "2026-1", "submitted", 1]]);
   adminPage.unmount();
 
   let resolveLecturerSemester;
@@ -753,7 +786,7 @@ test("admin dashboard and lecturer history wait for currentSemester before fetch
       getCurrentSemester: () => new Promise((resolve) => { resolveLecturerSemester = resolve; }),
       getHistoryByLecturer: async (...args) => {
         historyCalls.push(args);
-        return { success: true, data: [] };
+        return { success: true, data: listPage([]) };
       },
     },
   });
@@ -761,6 +794,327 @@ test("admin dashboard and lecturer history wait for currentSemester before fetch
   assert.equal(historyCalls.length, 0);
   resolveLecturerSemester({ success: true, data: { SemesterId: "2026-1", Description: "Semester 2026-1" } });
   await historyPage.settle();
-  assert.deepEqual(historyCalls, [["2026-1", "001", ""]]);
+  assert.deepEqual(historyCalls, [["2026-1", "001", "", 1]]);
   historyPage.unmount();
+});
+
+const none = async () => ({ success: true, data: [] });
+const filters = { getAllCategory: none, getAllMajor: none, getAllTech: none, ...semesterActions() };
+const search = (tree, value) => elements(tree).find((node) => node.type === "input").props.onChange({ target: { value } });
+// Every paged list: its page, what the page's request gets before the page number, and one of its filters.
+const pagedLists = {
+  Explore: {
+    path: "(pages)/explore/page.tsx", action: "getAllProjects", args: ["", "", "", ""], filterAt: 1,
+    filter: (tree, value) => elements(tree).find((node) => node.type === "DDMenu").props.setSelectedValue(value),
+  },
+  "The admin dashboard": {
+    path: "(pages)/(admin)/dashboard-admin/page.tsx", action: "getAllProjects", args: ["", "", "", "semester-A", "submitted"], filterAt: 0, filter: search,
+  },
+  "The SCC dashboard": {
+    path: "(pages)/(scc)/dashboard-scc/page.tsx", action: "getAllProjects", args: ["", "", "semester-A", "not reviewed"], filterAt: 0, filter: search,
+  },
+  "The HoP dashboard": {
+    path: "(pages)/(hop)/dashboard-hop/page.tsx", action: "getAllProjects", args: ["", "17", "semester-A", "not reviewed"], filterAt: 0, filter: search,
+  },
+  "Manage Transactions": {
+    path: "(pages)/(admin)/manage-transactions/page.tsx", action: "getAllTransactions", args: [""], filterAt: 0, filter: search,
+  },
+  "The lecturer's history": {
+    path: "(pages)/(lecturer)/history-lecturer/page.tsx", action: "getHistoryByLecturer", args: ["semester-A", "001", ""], filterAt: 2, filter: search,
+  },
+};
+/** Opens a paged list. `answer` gets the page number and returns what the backend does. */
+async function openList({ path, action, args }, answer = (page) => pageOf(page)) {
+  const calls = [];
+  const actions = {
+    ...filters,
+    ...(path.includes("hop") && { getAllMajor: async () => ({ success: true, data: [{ id: 17, name: "Major" }, { id: 18, name: "Other major" }] }) }),
+    // Explore also passes a signal to cancel the request.
+    [action]: async (...all) => { const sent = all.slice(0, args.length + 1); calls.push(sent); return answer(sent.at(-1), sent); },
+  };
+  const page = await harness(path, {}, {
+    "./actions": actions, "./action": actions, "@/app/(pages)/(student)/dashboard/action": semesterActions(),
+    "../../components/DDMenu": { __esModule: true, default: "DDMenu" },
+  });
+  await page.settle();
+  return {
+    page, calls, toasts: page.toasts,
+    /** The part of the page that shows the list and its page buttons. */
+    get shown() {
+      const { props } = elements(page.render()).find((node) => /^(PageControls|ExploreComponent|Dashboard(Scc|Hop)Component)$/.test(node.type));
+      return { ...props, list: props.projects ?? props.list };
+    },
+    async goTo(number) { this.shown.onPage(number); await page.settle(); },
+  };
+}
+/** Page `page` of 60 rows. */
+const pageOf = (page, total = 60) => ({ success: true, data: listPage(
+  (page - 1) * 20 < total ? [{ id: page, projectDetail: { title: `Project of page ${page}` }, course_name: `Course of page ${page}` }] : [],
+  { page, total },
+) });
+
+for (const [name, list] of Object.entries(pagedLists)) {
+  test(`${name} loads one page at a time, and page 1 when a filter changes`, async () => {
+    const open = await openList(list);
+    assert.deepEqual(open.calls, [[...list.args, 1]]);
+    await open.goTo(3);
+    assert.equal(open.shown.list.page, 3);
+    // Both the new filter and the way back to the earlier one start at page 1, with one request each.
+    for (const value of ["7", ""]) {
+      list.filter(open.page.render(), value);
+      await open.page.settle();
+      assert.equal(open.shown.list.page, 1);
+    }
+    assert.deepEqual(open.calls.slice(1), [
+      [...list.args, 3], [...list.args.with(list.filterAt, "7"), 1], [...list.args, 1],
+    ]);
+    open.page.unmount();
+  });
+
+  test(`${name} falls back to the last page when the open one is gone`, async () => {
+    let total = 60;
+    const open = await openList(list, (page) => pageOf(page, total));
+    total = 40;
+    await open.goTo(3);
+    assert.deepEqual(open.calls.map((call) => call.at(-1)), [1, 3, 2]);
+    assert.equal(open.shown.list.page, 2);
+    assert.deepEqual(open.toasts, []);
+    open.page.unmount();
+  });
+
+  test(`${name} ignores a late answer for a page that was left`, async () => {
+    const waiting = {};
+    const open = await openList(list, (page) => page === 1 ? pageOf(1) : new Promise((resolve) => { waiting[page] = () => resolve(pageOf(page)); }));
+    await open.goTo(2);
+    assert.equal(open.shown.list.page, 1, "the open page stays until the next one is there");
+    await open.goTo(3);
+    for (const page of [3, 2]) {
+      waiting[page]();
+      await open.page.settle();
+      assert.equal(open.shown.list.page, 3);
+    }
+    open.page.unmount();
+  });
+
+  test(`${name} keeps the open page and says so when another can't be loaded, and loads it on the next click`, async () => {
+    let offline = true;
+    const open = await openList(list, (page) => page === 2 && offline ? { success: false, message: "Offline" } : pageOf(page));
+    await open.goTo(2);
+    assert.equal(open.shown.list.page, 1);
+    assert.equal(open.toasts.length, 1);
+    assert.match(open.toasts[0].title, /^Could not load/);
+    assert.equal(open.toasts[0].description, "Offline");
+    offline = false;
+    await open.goTo(2);
+    assert.equal(open.shown.list.page, 2);
+    assert.deepEqual(open.calls.map((call) => call.at(-1)), [1, 2, 2]);
+    open.page.unmount();
+  });
+
+  test(`${name} says nothing about a request that fails after the user left`, async () => {
+    let fail;
+    const open = await openList(list, (page) => page === 1 ? pageOf(1) : new Promise((resolve) => { fail = () => resolve({ success: false, message: "Offline" }); }));
+    await open.goTo(2);
+    open.page.unmount();
+    fail();
+    await new Promise(setImmediate);
+    assert.deepEqual(open.toasts, []);
+  });
+}
+
+// The second tab of each dashboard: its list, and a click on it.
+const secondTabs = {
+  "The admin dashboard": ["graded", (open) => elements(open.page.render()).find((node) => node.type === "div" && node.props.onClick && /Graded By Lecturer/.test(text(node))).props.onClick()],
+  "The SCC dashboard": ["reviewed", (open) => open.shown.setSelectedList("reviewed")],
+  "The HoP dashboard": ["reviewed", (open) => open.shown.setSelectedList("reviewed")],
+};
+/** The page shown under the selected tab, if that tab's list is there. */
+const shownTab = (name, open) => name === "The admin dashboard" ? open.shown.list : open.shown.list?.list === open.shown.selectedList && open.shown.list;
+
+test("the dashboards load only the selected tab, from its first page", async () => {
+  for (const [name, [other, select]] of Object.entries(secondTabs)) {
+    let finish;
+    const open = await openList(pagedLists[name], (page, sent) => sent.includes(other)
+      ? new Promise((resolve) => { finish = () => resolve(pageOf(page)); })
+      : { ...pageOf(page), data: { ...pageOf(page).data, "count submitted": 7, "count reviewed": 7 } });
+    await open.goTo(3);
+    assert.equal(shownTab(name, open).page, 3, name);
+    select(open);
+    await open.page.settle();
+    assert.deepEqual(open.calls.at(-1), [...pagedLists[name].args.with(-1, other), 1], name);
+    // The other tab's projects never show under this one. Its badge still counts.
+    assert.ok(!shownTab(name, open), name);
+    if (name === "The admin dashboard") {
+      assert.doesNotMatch(text(open.page.render()), /Project of page|No Data/);
+      assert.match(text(open.page.render()), /Submitted By Student 7/);
+    } else {
+      assert.equal(open.shown.projects["count reviewed"], 7);
+    }
+    finish();
+    await open.page.settle();
+    assert.equal(shownTab(name, open).page, 1, name);
+    open.page.unmount();
+  }
+});
+
+test("a click on the open tab of a dashboard loads it again, from its first page", async () => {
+  for (const [name, [other, select]] of Object.entries(secondTabs)) {
+    let offline = true;
+    const open = await openList(pagedLists[name], (page, sent) => sent.includes(other) && offline ? { success: false, message: "Offline" } : pageOf(page));
+    select(open);
+    await open.page.settle();
+    assert.ok(!shownTab(name, open), name);
+    assert.equal(open.toasts.length, 1, name);
+    offline = false;
+    select(open);
+    await open.page.settle();
+    assert.equal(shownTab(name, open).page, 1, name);
+    await open.goTo(3);
+    select(open);
+    await open.page.settle();
+    assert.equal(shownTab(name, open).page, 1, name);
+    // One request for each click.
+    const tab = pagedLists[name].args.with(-1, other);
+    assert.deepEqual(open.calls.slice(1), [[...tab, 1], [...tab, 1], [...tab, 3], [...tab, 1]], name);
+    open.page.unmount();
+  }
+});
+
+test("SCC and HoP find their tab and page again when they close a project", async () => {
+  for (const role of ["SCC", "HoP"]) {
+    const open = await openList(pagedLists[`The ${role} dashboard`]);
+    open.shown.setSelectedList("reviewed");
+    await open.page.settle();
+    await open.goTo(2);
+    const requests = open.calls.length;
+    const { setShowDevelopers, setSelectedDetailProject } = open.shown;
+    setSelectedDetailProject({ id: 2 });
+    setShowDevelopers(true);
+    const detail = elements(await open.page.settle()).find((node) => /^ProjectDetail(Scc|Hop)$/.test(node.type));
+    detail.props.setShowDevelopers(false);
+    await open.page.settle();
+    assert.deepEqual([open.shown.selectedList, open.shown.list.page, open.shown.focusOnMount], ["reviewed", 2, true], role);
+    assert.equal(open.calls.length, requests, role);
+    open.page.unmount();
+  }
+});
+
+test("HoP never sees one major's projects under another", async () => {
+  let finish;
+  const open = await openList(pagedLists["The HoP dashboard"], (page, sent) => sent[1] === "18"
+    ? new Promise((resolve) => { finish = () => resolve(pageOf(page)); })
+    : pageOf(page));
+  await open.goTo(2);
+  elements(open.page.render()).find((node) => node.type === "select").props.onChange({ target: { value: "18" } });
+  await open.page.settle();
+  assert.deepEqual(open.calls.at(-1), ["", "18", "semester-A", "not reviewed", 1]);
+  assert.equal(open.shown.projects, undefined);
+  finish();
+  await open.page.settle();
+  assert.equal(open.shown.list.page, 1);
+  open.page.unmount();
+});
+
+test("rows keep counting on later pages, and only a loaded list can be empty", async () => {
+  for (const name of ["The admin dashboard", "Manage Transactions"]) {
+    const open = await openList(pagedLists[name]);
+    await open.goTo(3);
+    const firstCell = elements(open.page.render()).find((node) => node.type === "TableCell");
+    assert.equal(text(firstCell), "41.", name);
+    open.page.unmount();
+  }
+  for (const name of ["The admin dashboard", "Manage Transactions", "The lecturer's history"]) {
+    let finish;
+    const open = await openList(pagedLists[name], () => new Promise((resolve) => { finish = () => resolve(pageOf(1, 0)); }));
+    assert.doesNotMatch(text(open.page.render()), /No Data/, name);
+    finish();
+    assert.match(text(await open.page.settle()), /No Data/, name);
+    open.page.unmount();
+  }
+});
+
+test("Manage Transactions shows the first page after an import or a removal, and suggests every scope", async () => {
+  const scopes = { semesterIds: ["semester-B", "semester-A"], importBatchIds: ["batch-2", "batch-1"] };
+  let asked = 0;
+  const calls = [];
+  const page = await harness("(pages)/(admin)/manage-transactions/page.tsx", {}, { "./actions": {
+    getAllTransactions: async (...args) => { calls.push(args); return pageOf(args[1]); },
+    getClassTransactionScopes: async () => { asked++; return asked === 3 ? { success: false, message: "Offline" } : { success: true, data: scopes }; },
+  } });
+  const find = (type, label = /(?:)/) => elements(page.render()).find((node) => node.type === type && label.test(text(node)));
+  const removal = () => { const { availableSemesters, availableBatches, defaultBatchId } = find("PopUpConfirmation").props; return [[...availableSemesters], [...availableBatches], defaultBatchId]; };
+  await page.settle();
+
+  // The rows on screen have neither a semester nor a batch, so the suggestions can't come from them.
+  assert.equal(asked, 0);
+  find("button", /Remove Transactions/).props.onClick();
+  await page.settle();
+  assert.deepEqual(removal(), [scopes.semesterIds, scopes.importBatchIds, ""]);
+
+  // From a later page and from the first one: each time one request, for page 1.
+  for (const [start, finish] of [
+    [3, () => find("PopUpConfirmation").props.onDeleted(5)],
+    [3, () => { find("button", /Import CSV/).props.onClick(); find("ImportCsv").props.fetchData({ importBatchId: "batch-1" }); }],
+    [1, () => find("ImportCsv").props.fetchData()],
+  ]) {
+    find("PageControls").props.onPage(start);
+    await page.settle();
+    calls.length = 0;
+    finish();
+    await page.settle();
+    assert.deepEqual(calls, [["", 1]]);
+  }
+  assert.match(text(page.render()), /Removed 5 class transactions\./);
+
+  // The batch of the last import comes first, also when the suggestions can't be loaded.
+  for (const batches of [["batch-1", "batch-2"], ["batch-1", "batch-2"]]) {
+    find("button", /Remove Transactions/).props.onClick();
+    await page.settle();
+    assert.deepEqual(removal(), [scopes.semesterIds, batches, "batch-1"]);
+  }
+  assert.equal(asked, 3);
+  page.unmount();
+});
+
+test("page buttons show once a list has more than one page, and stop at both ends", async () => {
+  const render = async (list) => {
+    const pages = [];
+    const view = (await harness("components/PageControls.tsx", { list, items: "projects", onPage: (page) => pages.push(page) })).render();
+    const buttons = elements(view).filter((node) => node.type === "button");
+    return { view, buttons, pages };
+  };
+  for (const list of [undefined, listPage([]), listPage([], { total: 20 })]) assert.equal((await render(list)).view, null);
+  for (const [page, disabled] of [[1, [true, false]], [2, [false, false]], [3, [false, true]]]) {
+    const { view, buttons, pages } = await render(listPage([], { page, total: 41 }));
+    assert.equal(text(elements(view).find((node) => node.props.role === "status")), `41 projects · Page ${page} of 3`);
+    assert.deepEqual(buttons.map(text), ["Previous projects page", "Next projects page"]);
+    assert.deepEqual(buttons.map((button) => button.props.disabled), disabled);
+    for (const button of buttons) button.props.onClick();
+    assert.deepEqual(pages, [page - 1, page + 1]);
+  }
+});
+
+test("Explore and the dashboards count every result and scroll up to a new page", async () => {
+  for (const [path, props] of [
+    ["components/explore/ExploreComponent.tsx", {}],
+    ["components/dashboard-scc/DashboardSccComponent.tsx", { selectedList: "reviewed" }],
+    ["components/dashboard-hop/DashboardHopComponent.tsx", { selectedList: "reviewed" }],
+  ]) {
+    const events = [];
+    const projects = { list: "reviewed", ...listPage([{ id: 1, projectDetail: { title: "A project" } }], { page: 2, total: 41 }) };
+    const view = await harness(path, { ...props, projects, onPage: (page) => events.push(page), handleScrollToTop: () => events.push("top") });
+    const tree = view.render();
+    if (path.includes("explore")) assert.match(text(tree), /41 Results Found/);
+    const controls = elements(tree).find((node) => node.type === "PageControls");
+    assert.equal(controls.props.list, projects);
+    controls.props.onPage(3);
+    assert.deepEqual(events, [3, "top"], path);
+  }
+  const loading = await harness("components/explore/ExploreComponent.tsx", { projects: undefined });
+  assert.match(text(loading.render()), /0 Results Found/);
+
+  const admin = await openList(pagedLists["The admin dashboard"]);
+  await admin.goTo(2);
+  assert.deepEqual(admin.page.scrolls, [0]);
+  admin.page.unmount();
 });

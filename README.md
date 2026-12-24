@@ -142,6 +142,13 @@ Each API resource has one router, one handler and one or more services, named af
 - `api/handlers/<resource>/<resource>Handler.ts` validates the request with Zod, calls a service and sends the response. Handlers don't query the database.
 - `api/services/<resource>/` holds the Prisma queries and business rules. A service throws `ServiceError(message, status)` for an expected failure, and the handler sends that message and status.
 
+A list that grows with the data is paged (`api/utils/paging/paging.ts`). It takes `page` and `pageSize` and answers `{ items, total, page, pageSize }`, where `total` counts the matches on all pages. A `pageSize` over the maximum gets a `400`.
+
+- Project lists (`/project/all`, `/project/lecturer/all-reviewed` and the three dashboards): 20 per page, at most 50.
+- Accounts, class transactions and enrolments: 50 per page, at most 200 (see [the import API](docs/user-csv-import-api.md)).
+- A dashboard answers one of its lists, named by `list`, along with the counts of all of them. The admin's lists are `submitted` (the default), `graded`, `reviewed` and `outstanding`; SCC and HoP have `not reviewed` (the default) and `reviewed`.
+- End the `orderBy` of a paged query with a unique column. Without one, a row can show up on two pages and another on none.
+
 `tests/routeTable.test.ts` lists every route, so adding, removing or renaming one is a reviewed change.
 
 ## Env wiring

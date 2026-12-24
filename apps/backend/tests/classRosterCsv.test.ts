@@ -664,11 +664,13 @@ describe("Student lab roster CSV import and scoped removal (AR-09, AR-10)", () =
       }
     );
 
-    const findManyCalls: unknown[] = [];
-    const originalFindMany = prisma.studentListTransaction.findMany;
-    stub(prisma.studentListTransaction, "findMany", async (args?: Record<string, unknown>) => {
-      findManyCalls.push(args);
-      return originalFindMany(args as never);
+    const grouped: string[] = [];
+    stub(prisma.studentListTransaction, "groupBy", async ({ by: [column] }: { by: [keyof (typeof studentEnrolments)[number]] }) => {
+      grouped.push(column);
+      return [...new Set(studentEnrolments.map((row) => row[column]))].map((value) => ({ [column]: value }));
+    });
+    stub(prisma.studentListTransaction, "findMany", async () => {
+      throw new Error("read the enrolments themselves");
     });
 
     const response = await request(app)
@@ -680,16 +682,6 @@ describe("Student lab roster CSV import and scoped removal (AR-09, AR-10)", () =
       semesterIds: ["SEM-2610", "SEM-2620"],
       importBatchIds: ["batch-1"],
     });
-    assert.equal(findManyCalls.length, 2);
-    assert.ok(
-      findManyCalls.every(
-        (args) =>
-          typeof args === "object" &&
-          args !== null &&
-          Array.isArray((args as { distinct?: unknown }).distinct) &&
-          typeof (args as { select?: unknown }).select === "object"
-      ),
-      "uses distinct + select projections instead of loading full enrolment rows"
-    );
+    assert.deepEqual(grouped.sort(), ["import_batch_id", "semester_id"], "the database removes the repeats");
   });
 });

@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 
 export const getAllSemester = async () => {
   const result = await apiFetch<unknown[]>("semester/all", {
@@ -22,7 +23,8 @@ export const getCurrentSemester = () =>
 export const getHistoryByLecturer = (
   semester_id: string | undefined,
   lecturer_id: string,
-  search: string
+  search: string,
+  page: number
 ) => {
   if (!lecturer_id) {
     return Promise.resolve({
@@ -31,13 +33,15 @@ export const getHistoryByLecturer = (
       status: 0,
     });
   }
-  return apiFetch("project/lecturer/all-reviewed", {
+  return apiFetch<ListPage>("project/lecturer/all-reviewed", {
     params: {
       semester_id: semester_id || undefined,
       lecturer_id,
       search,
+      page,
+      pageSize: 20,
     },
-    emptyDataFallback: [],
+    requireData: true,
     fallbackMessage: "Could not load grading history. Please try again.",
   });
 };

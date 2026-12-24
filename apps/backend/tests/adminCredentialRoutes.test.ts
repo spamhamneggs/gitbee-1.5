@@ -227,6 +227,7 @@ describe("admin local credentials", () => {
       queries.push(args);
       return [];
     });
+    stub(prisma.user, "count", async () => 0);
     const response = await request(app)
       .get("/api/user/admin/get-user")
       .set("Authorization", `Bearer ${adminToken}`);

@@ -10,7 +10,9 @@ import {
 } from "./actions";
 import DashboardSccComponent from "@/app/components/dashboard-scc/DashboardSccComponent";
 import ProjectDetailScc from "@/app/components/dashboard-scc/ProjectDetailScc";
+import { usePageNumber } from "@/hooks/use-page-number";
 import { useToast } from "@/hooks/use-toast";
+import { lastPageOf } from "@/lib/listPage";
 import { BsCalendar4Range } from "react-icons/bs";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
 import DDMenu from "@/app/components/DDMenu";
@@ -20,15 +22,32 @@ const Page = () => {
   const { scrollYProgress } = useScroll();
   const { toast } = useToast();
   const prevScrollYRef = useRef(0);
+  const projectRequestIdRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [showDevelopers, setShowDevelopers] = useState(false);
   const [selectedDetailProject, setSelectedDetailProject] = useState<any>();
   const [listSemester, setListSemester] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
   const [search, setSearch] = useState("");
-  const [project, setProject] = useState<any>([]);
+  const [project, setProject] = useState<any>();
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
+  const [selectedList, setSelectedList] = useState<"reviewed" | "not reviewed">(
+    "not reviewed"
+  );
+  const semesterId: string | undefined =
+    currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+  const [page, setPage, attempt] = usePageNumber([
+    search,
+    selectedMajorFilter,
+    semesterId,
+    selectedList,
+  ]);
+  // A click on the open tab loads it again.
+  const openList = (list: "reviewed" | "not reviewed") => {
+    setSelectedList(list);
+    setPage(1);
+  };
 
 
   useEffect(() => {
@@ -47,23 +66,32 @@ const Page = () => {
 
 
   const fetchProjectData = useCallback(async () => {
-    const semesterId =
-      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+    const requestId = ++projectRequestIdRef.current;
     if (!semesterId) return;
     const resultProject = await getAllProjects(
       search,
       selectedMajorFilter,
-      semesterId
+      semesterId,
+      selectedList,
+      page
     );
 
-    if (resultProject?.success) {
-      setProject(resultProject?.data);
+    if (requestId !== projectRequestIdRef.current) return;
+    if (!resultProject.success) {
+      toast({ title: "Could not load projects", description: resultProject.message });
+    } else if (page > lastPageOf(resultProject.data)) {
+      setPage(lastPageOf(resultProject.data));
+    } else {
+      setProject({ ...resultProject.data, list: selectedList });
     }
-  }, [search, selectedMajorFilter, currentSemester]);
+  }, [search, selectedMajorFilter, semesterId, selectedList, page, setPage, toast]);
 
   useEffect(() => {
     fetchProjectData();
-  }, [fetchProjectData]);
+    return () => {
+      projectRequestIdRef.current += 1;
+    };
+  }, [fetchProjectData, attempt]);
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -174,6 +202,9 @@ const Page = () => {
           expand={expand}
           handleScrollToTop={handleScrollToTop}
           projects={project}
+          selectedList={selectedList}
+          setSelectedList={openList}
+          onPage={setPage}
         />
       )}
     </motion.div>

@@ -3,6 +3,7 @@ import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { isStaffAccount, isStudentAccount, roleIs } from "../../utils/auth/localAccountSql.js";
 import { hashPassword } from "../../utils/auth/password.js";
 import type { staffRoles } from "../../utils/csv/csvParser.js";
+import { rowsOf, type PageRequest } from "../../utils/paging/paging.js";
 import {
     computeRemovalSnapshotToken,
     deleteByIdChunks,
@@ -33,10 +34,8 @@ const userListSelect = {
     created_at: true,
 } as const;
 
-export interface AccountListParams {
+export interface AccountListParams extends PageRequest {
     search?: string | undefined;
-    page: number;
-    pageSize: number;
 }
 
 /**
@@ -97,8 +96,12 @@ export interface CreateUserInput {
 }
 
 export default class UserService {
-    /** Staff accounts grouped by role; `roleFilter` limits the lookup to one role (the others come back null). */
-    static async listUsersByRole(params: { roleFilter?: string | undefined; search?: string | undefined }) {
+    /**
+     * Staff accounts grouped by role, newest first, with up to a page of each
+     * role; `total` counts them all. `roleFilter` limits the lookup to one role
+     * (the others come back null).
+     */
+    static async listUsersByRole(params: AccountListParams & { roleFilter?: string | undefined }) {
         const searchCondition = params.search
             ? {
                 OR: [
@@ -111,15 +114,23 @@ export default class UserService {
             }
             : {};
         const wants = (role: string) => params.roleFilter === role || !params.roleFilter;
+        const count = async (role: string) => wants(role)
+            ? await prisma.user.count({ where: { role, ...searchCondition } })
+            : null;
+        const pageOf = (role: string) => ({
+            where: { role, ...searchCondition },
+            orderBy: [{ created_at: "desc" }, { id: "desc" }] satisfies Prisma.UserOrderByWithRelationInput[],
+            ...rowsOf(params),
+        });
 
         const scc = wants("SCC")
-            ? await prisma.user.findMany({ where: { role: "SCC", ...searchCondition }, select: userListSelect })
+            ? await prisma.user.findMany({ ...pageOf("SCC"), select: userListSelect })
             : null;
 
         let hop = null;
         if (wants("HoP")) {
             const hopData = await prisma.user.findMany({
-                where: { role: "HoP", ...searchCondition },
+                ...pageOf("HoP"),
                 select: {
                     ...userListSelect,
                     hopMajors: { select: { major: { select: { id: true, name: true } } } },
@@ -132,13 +143,23 @@ export default class UserService {
         }
 
         const lecturer = wants("Lecturer")
-            ? await prisma.user.findMany({ where: { role: "Lecturer", ...searchCondition }, select: userListSelect })
+            ? await prisma.user.findMany({ ...pageOf("Lecturer"), select: userListSelect })
             : null;
         const admin = wants("Admin")
-            ? await prisma.user.findMany({ where: { role: "Admin", ...searchCondition }, select: userListSelect })
+            ? await prisma.user.findMany({ ...pageOf("Admin"), select: userListSelect })
             : null;
 
-        return { scc, hop, lecturer, admin };
+        return {
+            scc, hop, lecturer, admin,
+            total: {
+                scc: await count("SCC"),
+                hop: await count("HoP"),
+                lecturer: await count("Lecturer"),
+                admin: await count("Admin"),
+            },
+            page: params.page,
+            pageSize: params.pageSize,
+        };
     }
 
     /**

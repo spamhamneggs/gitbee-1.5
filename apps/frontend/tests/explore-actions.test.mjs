@@ -21,7 +21,7 @@ test("Explore requests survive an API failure after successful requests", async 
     // Accept the configured API base with or without its trailing slash.
     process.env.NEXT_PUBLIC_BACKEND_API = "http://localhost:5001/api";
     const search = "C++ & React #1 / 100% 日本語";
-    assert.deepEqual(await actions.getAllProjects(search, "1", "2", "3"), {
+    assert.deepEqual(await actions.getAllProjects(search, "1", "2", "3", 4), {
       success: true,
       data: projects,
       status: 200,
@@ -37,7 +37,7 @@ test("Explore requests survive an API failure after successful requests", async 
       () => actions.getAllCategory(),
       () => actions.getAllMajor(),
       () => actions.getAllTech(),
-      () => actions.getAllProjects("", "", "", ""),
+      () => actions.getAllProjects("", "", "", "", 1),
       () => actions.getProjectById("1"),
     ];
     for (const call of calls) assert.equal((await call()).success, true);

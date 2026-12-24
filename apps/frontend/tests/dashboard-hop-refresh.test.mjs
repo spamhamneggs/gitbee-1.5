@@ -13,7 +13,7 @@ const detail = await readFile(
 
 test("HoP finalization refreshes projects using the dashboard's current selection", () => {
   assert.match(dashboard, /const requestProjectRefresh = useCallback\(\(\) => \{\s*setProjectRefreshVersion/);
-  assert.match(dashboard, /\}, \[fetchProjectData, projectRefreshVersion\]\);/);
+  assert.match(dashboard, /\}, \[fetchProjectData, projectRefreshVersion, attempt\]\);/);
   assert.match(dashboard, /onProjectDecisionComplete=\{requestProjectRefresh\}/);
   assert.match(detail, /props\.onProjectDecisionComplete\(\);/);
   assert.doesNotMatch(detail, /fetchProjectData/);

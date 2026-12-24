@@ -10,7 +10,11 @@ How an admin imports student and staff accounts from CSV, and the GET routes the
 | POST | `user/admin/upload-student-roster-csv` | Imports student lab enrolments from a CSV file (semester resolved per row) |
 | GET | `user/admin/get-student-accounts` | Lists student accounts, newest first, paged |
 | GET | `user/admin/get-staff-accounts` | Lists staff accounts, newest first, paged |
+| GET | `user/admin/get-user` | Lists staff accounts grouped by role, newest first, paged per role |
+| GET | `user/admin/get-transaction` | Lists class transactions, newest first, paged |
+| GET | `user/admin/get-student` | Lists student lab enrolments, newest first, paged |
 | GET | `user/admin/user-import-batches` | Lists distinct `importBatchIds` with removable imported accounts |
+| GET | `user/admin/class-transaction-scopes` | Lists distinct `semesterIds` and `importBatchIds` present in class transactions |
 | GET | `user/admin/student-enrolment-scopes` | Lists distinct `semesterIds` and `importBatchIds` present in student enrolments |
 | DELETE | `user/admin/users` | Scoped removal of non-privileged (`Lecturer`/`Student`) accounts from one CSV `import_batch_id` (2-step count + snapshot confirmation) |
 | DELETE | `user/admin/class-transactions` | Scoped removal of class transactions by `semester_id` and/or `import_batch_id` |
@@ -146,7 +150,11 @@ if (response.ok && result.status) {
 }
 ```
 
-Manage Users and the demo use these paged student and staff routes. `get-user` remains available for clients that need staff grouped by role without pagination.
+Manage Users and the demo use these paged student and staff routes. `get-user` is for clients that need staff grouped by role: `{ scc, hop, lecturer, admin, total, page, pageSize }`. Each group holds up to `pageSize` accounts (200 by default, which is also the maximum), and `total` has the number of accounts of each role. With `roleFilter`, the other groups and their totals are `null`.
+
+## GET get-transaction / get-student
+
+These list the rows that the class transaction and lab roster imports create, newest first. `page` and `pageSize` follow the same rules as above, and the answer has the same `items`, `total`, `page` and `pageSize`. `search` matches part of any text column except a transaction's `location`.
 
 ## POST upload-transaction-csv / upload-student-roster-csv
 
@@ -174,7 +182,7 @@ Two-step flow:
 1. **Preview (`confirm` omitted or `false`)**: returns `200` with `{ confirmed: false, matchingCount, snapshotToken, scope }` (plus `roleCounts` and `excludedPrivilegedCounts` on `user/admin/users`) without deleting anything or transferring row payloads. Passing `includeRows: true` (used lazily when the admin clicks **Download CSV backup**) also returns `rows` (using safe non-credential columns) so the UI can export a complete UTF-8 BOM CSV backup (with spreadsheet formula neutralization) matching the exact server scope.
 2. **Confirm (`confirm: true`, `expectedCount: <integer>`, `expectedSnapshotToken: <string>`)**: omitting `expectedCount` or `expectedSnapshotToken` returns `400`. Inside a `REPEATABLE READ` transaction, verifies that the matching row count equals `expectedCount`, that the matched row ID set still matches `expectedSnapshotToken` (catching ABA add/delete swaps between preview and confirm), and deletes matched IDs in bounded chunks of 5,000 before verifying zero remaining matching rows; if anything shifted, throws `409 Conflict` inside the transaction so InnoDB rolls back and zero rows are removed.
 
-For suggestion lists without loading full tables, `GET user/admin/user-import-batches` returns up to the 50 most recent `{ importBatchIds }` (newest first) for Manage Users and `GET user/admin/student-enrolment-scopes` returns `{ semesterIds, importBatchIds }` for Manage Students.
+For suggestion lists without loading full tables, `GET user/admin/user-import-batches` returns up to the 50 most recent `{ importBatchIds }` (newest first) for Manage Users. `GET user/admin/class-transaction-scopes` and `GET user/admin/student-enrolment-scopes` return `{ semesterIds, importBatchIds }` for Manage Transactions and Manage Students.
 
 ## JSON demo integration
 

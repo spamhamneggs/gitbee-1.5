@@ -29,10 +29,15 @@ import { BsCalendar4Range } from "react-icons/bs";
 import Link from "next/link";
 import Image from "next/image";
 import DDMenuSemester from "@/app/components/DDMenuSemester";
+import PageControls from "@/app/components/PageControls";
+import { usePageNumber } from "@/hooks/use-page-number";
+import { useToast } from "@/hooks/use-toast";
+import { lastPageOf, rowNumberOf } from "@/lib/listPage";
 
 const Page = () => {
   const listStatus = ["submitted", "graded", "reviewed", "outstanding"];
   const { scrollYProgress } = useScroll();
+  const { toast } = useToast();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
   const [showDevelopers, setShowDevelopers] = useState(false);
@@ -41,7 +46,7 @@ const Page = () => {
   );
   const [search, setSearch] = useState("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
-  const [projects, setProjects] = useState<any>([]);
+  const [projects, setProjects] = useState<any>();
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
@@ -50,6 +55,24 @@ const Page = () => {
   const [selectedStatus, setSelectedStatus] = useState(1);
   const [listSemester, setListSemester] = useState<any>([]);
   const [currentSemester, setCurrentSemester] = useState<any>();
+  const semesterId: string | undefined =
+    currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
+  const selectedList = listStatus[selectedStatus - 1] ?? "submitted";
+  const [page, setPage, attempt] = usePageNumber([
+    search,
+    selectedCategoryFilter,
+    selectedMajorFilter,
+    semesterId,
+    selectedList,
+  ]);
+  // Until the selected list is there, the counts stay but the earlier list's projects don't.
+  const shownProjects =
+    projects?.list === selectedList ? projects : undefined;
+  // A click on the selected tile loads it again.
+  const openList = (status: number) => {
+    setSelectedStatus(status);
+    setPage(1);
+  };
 
   useEffect(() => {
     const handleScroll = (currentScrollY: number) => {
@@ -88,8 +111,6 @@ const Page = () => {
 
 
   useEffect(() => {
-    const semesterId =
-      currentSemester?.data?.SemesterId ?? currentSemester?.data?.SemesterID;
     if (!semesterId) return;
     let cancelled = false;
     const fetchProjectData = async () => {
@@ -97,15 +118,34 @@ const Page = () => {
         search,
         selectedCategoryFilter,
         selectedMajorFilter,
-        semesterId
+        semesterId,
+        selectedList,
+        page
       );
-      if (!cancelled && resultProject?.success) setProjects(resultProject.data);
+      if (cancelled) return;
+      if (!resultProject.success) {
+        toast({ title: "Could not load projects", description: resultProject.message });
+      } else if (page > lastPageOf(resultProject.data)) {
+        setPage(lastPageOf(resultProject.data));
+      } else {
+        setProjects({ ...resultProject.data, list: selectedList });
+      }
     };
     fetchProjectData();
     return () => {
       cancelled = true;
     };
-  }, [search, selectedCategoryFilter, selectedMajorFilter, currentSemester]);
+  }, [
+    search,
+    selectedCategoryFilter,
+    selectedMajorFilter,
+    semesterId,
+    selectedList,
+    page,
+    attempt,
+    setPage,
+    toast,
+  ]);
 
 
 
@@ -188,7 +228,7 @@ const Page = () => {
       </div>
       <div className="w-auto bg-white shadow-md rounded-md mb-7 grid grid-cols-2 md:flex justify-around items-center py-7 px-5 gap-2">
         <div
-          onClick={() => setSelectedStatus(1)}
+          onClick={() => openList(1)}
           className={`flex flex-col justify-center items-center text-lg gap-3 hover:bg-gray-50 px-3 lg:px-7 py-3 rounded-lg cursor-pointer ${
             selectedStatus == 1 && "border border-primary-binus"
           } `}
@@ -208,7 +248,7 @@ const Page = () => {
           </div>
         </div>
         <div
-          onClick={() => setSelectedStatus(2)}
+          onClick={() => openList(2)}
           className={`flex flex-col justify-center items-center text-lg gap-3 hover:bg-gray-50 px-3 lg:px-7 py-3 rounded-lg cursor-pointer ${
             selectedStatus == 2 && "border border-primary-binus"
           } `}
@@ -228,7 +268,7 @@ const Page = () => {
           </div>
         </div>
         <div
-          onClick={() => setSelectedStatus(3)}
+          onClick={() => openList(3)}
           className={`flex flex-col justify-center items-center text-lg gap-3 hover:bg-gray-50 px-3 lg:px-7 py-3 rounded-lg cursor-pointer ${
             selectedStatus == 3 && "border border-primary-binus"
           } `}
@@ -248,7 +288,7 @@ const Page = () => {
           </div>
         </div>
         <div
-          onClick={() => setSelectedStatus(4)}
+          onClick={() => openList(4)}
           className={`flex flex-col justify-center items-center text-lg gap-3 hover:bg-gray-50 px-3 lg:px-7 py-3 rounded-lg cursor-pointer ${
             selectedStatus == 4 && "border border-primary-binus"
           } `}
@@ -282,11 +322,11 @@ const Page = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {projects?.[listStatus[selectedStatus - 1] ?? ""]?.map(
+            {shownProjects?.items.map(
               (project: any, index: number) => (
                 <TableRow key={project?.id}>
                   <TableCell className="text-start font-medium">
-                    {index + 1}.
+                    {rowNumberOf(shownProjects, index)}.
                   </TableCell>
                   <TableCell className="text-center">
                     {project?.projectDetail?.title}
@@ -336,11 +376,19 @@ const Page = () => {
             )}
           </TableBody>
         </Table>
-        {projects?.[listStatus[selectedStatus - 1] ?? ""]?.length < 1 && (
+        {shownProjects?.items.length < 1 && (
           <div className="w-full text-center py-5 text-gray-500">
             No Data . . .
           </div>
         )}
+        <PageControls
+          list={shownProjects}
+          items="projects"
+          onPage={(next) => {
+            setPage(next);
+            handleScrollToTop();
+          }}
+        />
       </div>
     </motion.div>
   );

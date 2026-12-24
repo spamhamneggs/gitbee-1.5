@@ -8,7 +8,9 @@ import { IoBookOutline } from "react-icons/io5";
 import { FaCode } from "react-icons/fa";
 import ProjectDetailComponent from "@/app/components/explore/ProjectDetailComponent";
 import ExploreComponent from "@/app/components/explore/ExploreComponent";
+import { usePageNumber } from "@/hooks/use-page-number";
 import { useToast } from "@/hooks/use-toast";
+import { lastPageOf, type ListPage } from "@/lib/listPage";
 import {
   getAllCategory,
   getAllMajor,
@@ -29,11 +31,17 @@ const Page = () => {
   const prevSearchRef = useRef("");
   const [majors, setMajors] = useState<{ id: number; name: string }[]>([]);
   const [techs, setTechs] = useState<{ id: number; name: string }[]>([]);
-  const [projects, setProjects] = useState<any[]>([]);
+  const [projects, setProjects] = useState<ListPage>();
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState("");
   const [selectedMajorFilter, setSelectedMajorFilter] = useState("");
   const [selectedTechnologyFilter, setSelectedTechnologyFilter] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [page, setPage, attempt] = usePageNumber([
+    search,
+    selectedCategoryFilter,
+    selectedMajorFilter,
+    selectedTechnologyFilter,
+  ]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,13 +78,16 @@ const Page = () => {
         selectedCategoryFilter,
         selectedMajorFilter,
         selectedTechnologyFilter,
+        page,
         controller.signal
       );
       if (controller.signal.aborted) return;
-      if (resultProject.success) {
-        setProjects(resultProject.data);
-      } else {
+      if (!resultProject.success) {
         toast({ title: "Could not load projects", description: resultProject.message });
+      } else if (page > lastPageOf(resultProject.data)) {
+        setPage(lastPageOf(resultProject.data));
+      } else {
+        setProjects(resultProject.data);
       }
     };
 
@@ -98,6 +109,9 @@ const Page = () => {
     selectedCategoryFilter,
     selectedMajorFilter,
     selectedTechnologyFilter,
+    page,
+    attempt,
+    setPage,
     toast,
   ]);
 
@@ -216,6 +230,7 @@ const Page = () => {
           expand={expand}
           handleScrollToTop={handleScrollToTop}
           projects={projects}
+          onPage={setPage}
         />
       )}
     </motion.div>

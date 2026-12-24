@@ -102,9 +102,10 @@ describe("central error middleware", () => {
     const exploreCalls: unknown[] = [];
     const adminCalls: unknown[] = [];
     const sccCalls: unknown[] = [];
+    const emptyPage = { items: [], total: 0, page: 1, pageSize: 20 };
     stubMethod(ProjectService, "listExploreProjects", async (params) => {
       exploreCalls.push(params);
-      return [];
+      return emptyPage;
     });
     stubMethod(ProjectDashboardService, "getAdminDashboard", async (params) => {
       adminCalls.push(params);
@@ -113,10 +114,7 @@ describe("central error middleware", () => {
         "count graded": 0,
         "count reviewed": 0,
         "count outstanding": 0,
-        submitted: [],
-        graded: [],
-        reviewed: [],
-        outstanding: [],
+        ...emptyPage,
       };
     });
     stubMethod(ProjectDashboardService, "getSccDashboard", async (params) => {
@@ -124,8 +122,7 @@ describe("central error middleware", () => {
       return {
         "count reviewed": 0,
         "count not reviewed": 0,
-        reviewed: [],
-        "not reviewed": [],
+        ...emptyPage,
       };
     });
 

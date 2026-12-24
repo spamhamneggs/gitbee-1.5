@@ -107,7 +107,7 @@ describe("local RoleMiddleware access", () => {
 
     t.mock.method(ProjectDashboardService, "getHopDashboard", async (_params, userId) => {
       assert.equal(userId, account.id);
-      return { reviewed: [], "not reviewed": [] };
+      return { items: [], total: 0 };
     });
     const dashboard = await request(app).get("/api/project/hop/dashboard")
       .query({ major_id: "17", semester_id: "sem-1" })
@@ -400,7 +400,7 @@ describe("local RoleMiddleware access", () => {
     });
     t.mock.method(ProjectService, "listLecturerGradedProjects", async (params) => {
       assert.equal(params.lecturer_id, "LOCAL1");
-      return [];
+      return { items: [], total: 0 };
     });
     const token = createLocalToken(user).token;
     const auth = { Cookie: cookieFor(token) };

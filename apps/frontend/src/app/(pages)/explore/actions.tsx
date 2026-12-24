@@ -1,13 +1,16 @@
-import { apiFetch } from "@/lib/apiFetch";
+import { apiFetch, type ApiFetchOptions } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 
-const getExploreData = (
+const getExploreData = <T = any>(
   path: string,
-  params?: Record<string, string | undefined>,
-  signal?: AbortSignal
+  params?: ApiFetchOptions["params"],
+  signal?: AbortSignal,
+  requireData = false
 ) =>
-  apiFetch(path, {
+  apiFetch<T>(path, {
     params,
     signal,
+    requireData,
     emptyDataFallback: [],
     fallbackMessage: "Could not load data. Please try again.",
     networkErrorMessage: "Could not load data. Please try again.",
@@ -28,17 +31,21 @@ export const getAllProjects = (
   categoryFilter: string,
   majorFilter: string,
   technologyFilter: string,
+  page: number,
   signal?: AbortSignal
 ) =>
-  getExploreData(
+  getExploreData<ListPage>(
     "project/all",
     {
       search,
       categoryFilter,
       majorFilter,
       technologyFilter,
+      page,
+      pageSize: 12,
     },
-    signal
+    signal,
+    true
   );
 
 export const getProjectById = (id: string, signal?: AbortSignal) =>

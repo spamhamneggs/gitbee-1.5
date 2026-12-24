@@ -1,24 +1,33 @@
 import { prisma } from "../../prisma/client.js";
 import { Prisma } from "../../prisma/generated/prisma/client.js";
 import { retryOnDeadlock } from "../../utils/database/retryOnDeadlock.js";
+import { rowsOf, type PageRequest } from "../../utils/paging/paging.js";
 import { ServiceError } from "../../utils/response/response.js";
 import { groupByNumber } from "../group/groupService.js";
 import { storableClassRef } from "../student/studentService.js";
 import { ProjectStatus } from "./projectStatus.js";
 
+/** What every page that shows projects loads, in one query per table however many projects there are. */
+export const projectWithChildren = {
+    projectDetail: true,
+    projectGroups: true,
+    galleries: true,
+    projectTechnologies: { include: { technology: { select: { name: true } } } }
+} as const;
+
 type FormattableProject = {
     projectGroups: { id: number; project_id: number }[];
     galleries: { id: number; project_id: number }[];
-    projectTechnologies: { id: number; project_id: number; technology_id: number }[];
+    projectTechnologies: { id: number; project_id: number; technology_id: number; technology: { name: string } }[];
 };
 
 /**
- * Drops the row ids from a project's group and technology rows, and adds each
- * technology's name. Gallery rows keep their id: a project can have the same
- * image twice, and the pages need to tell the two apart.
+ * Drops the row ids from a project's group and technology rows, and puts each
+ * technology's name next to its id. Gallery rows keep their id: a project can
+ * have the same image twice, and the pages need to tell the two apart.
  */
-export const formatProjects = async <T extends FormattableProject>(projects: T[]) => {
-    return Promise.all(projects.map(async (project) => {
+export const formatProjects = <T extends FormattableProject>(projects: T[]) => {
+    return projects.map((project) => {
         const updatedProjectGroups = project.projectGroups.map(group => {
             const { id, project_id, ...otherAttributes } = group;
             return otherAttributes;
@@ -29,18 +38,10 @@ export const formatProjects = async <T extends FormattableProject>(projects: T[]
             return otherAttributes;
         });
 
-        const updatedProjectTechnologies = await Promise.all(
-            project.projectTechnologies.map(async (technology) => {
-                const technologyDetails = await prisma.technology.findUnique({
-                    where: { id: technology.technology_id }
-                });
-                const { id, project_id, ...otherAttributes } = technology;
-                return {
-                    ...otherAttributes,
-                    technology_name: technologyDetails?.name
-                };
-            })
-        );
+        const updatedProjectTechnologies = project.projectTechnologies.map(projectTechnology => {
+            const { id, project_id, technology, ...otherAttributes } = projectTechnology;
+            return { ...otherAttributes, technology_name: technology.name };
+        });
 
         return {
             ...project,
@@ -48,15 +49,8 @@ export const formatProjects = async <T extends FormattableProject>(projects: T[]
             galleries: updatedGalleries,
             projectTechnologies: updatedProjectTechnologies
         };
-    }));
+    });
 };
-
-const projectWithChildren = {
-    projectDetail: true,
-    projectGroups: true,
-    galleries: true,
-    projectTechnologies: true
-} as const;
 
 export interface SubmitProjectInput {
     lecturer_id: string;
@@ -314,45 +308,51 @@ export default class ProjectService {
         }
     }
 
-    /** Graded, enabled projects for the public explore page, best first. */
-    static async listExploreProjects(params: ExploreFilters) {
-        const projects = await prisma.project.findMany({
-            where: {
-                is_disable: 0,
-                ...(params.search && {
-                    OR: [
-                        { projectDetail: { title: { contains: params.search } } },
-                        { projectGroups: { some: { student_name: { contains: params.search } } } },
-                        { projectGroups: { some: { student_id: { contains: params.search } } } },
-                        { projectGroups: { some: { student_binusian_id: { contains: params.search } } } }
-                    ]
-                }),
-                ...(params.categoryFilter && {
-                    projectDetail: { category_id: Number(params.categoryFilter) }
-                }),
-                ...(params.majorFilter && {
-                    projectDetail: { major_id: Number(params.majorFilter) }
-                }),
-                ...(params.technologyFilter && {
-                    projectTechnologies: { some: { technology_id: Number(params.technologyFilter) } }
-                }),
-                assessment: { isNot: null }
-            },
-            include: {
-                ...projectWithChildren,
-                outstandingProject: true,
-                reviewedProject: true,
-                assessment: true
-            },
-            orderBy: [
-                { projectDetail: { status_id: 'desc' } },
-                { outstandingProject: { is_outstanding: 'desc' } },
-                { reviewedProject: { is_recommended: 'desc' } },
-                { assessment: { grade: 'desc' } }
-            ]
-        });
+    /** One page of the graded, enabled projects for the public explore page, best first. */
+    static async listExploreProjects(params: ExploreFilters & PageRequest) {
+        const where = {
+            is_disable: 0,
+            ...(params.search && {
+                OR: [
+                    { projectDetail: { title: { contains: params.search } } },
+                    { projectGroups: { some: { student_name: { contains: params.search } } } },
+                    { projectGroups: { some: { student_id: { contains: params.search } } } },
+                    { projectGroups: { some: { student_binusian_id: { contains: params.search } } } }
+                ]
+            }),
+            ...(params.categoryFilter && {
+                projectDetail: { category_id: Number(params.categoryFilter) }
+            }),
+            ...(params.majorFilter && {
+                projectDetail: { major_id: Number(params.majorFilter) }
+            }),
+            ...(params.technologyFilter && {
+                projectTechnologies: { some: { technology_id: Number(params.technologyFilter) } }
+            }),
+            assessment: { isNot: null }
+        } satisfies Prisma.ProjectWhereInput;
 
-        return formatProjects(projects);
+        const [total, projects] = await Promise.all([
+            prisma.project.count({ where }),
+            prisma.project.findMany({
+                where,
+                include: {
+                    ...projectWithChildren,
+                    outstandingProject: true,
+                    reviewedProject: true,
+                    assessment: true
+                },
+                orderBy: [
+                    { projectDetail: { status_id: 'desc' } },
+                    { outstandingProject: { is_outstanding: 'desc' } },
+                    { reviewedProject: { is_recommended: 'desc' } },
+                    { assessment: { grade: 'desc' } },
+                    { id: 'desc' }
+                ],
+                ...rowsOf(params)
+            })
+        ]);
+        return { items: formatProjects(projects), total, page: params.page, pageSize: params.pageSize };
     }
 
     /** The project with this id, as a one-element list (empty when there is none). */
@@ -423,7 +423,7 @@ export default class ProjectService {
                 assessment: !!classExists
             }
         });
-        const updatedProjects = await formatProjects(projects);
+        const updatedProjects = formatProjects(projects);
 
         const totalStudents = await prisma.studentListTransaction.count({
             where: {
@@ -442,33 +442,36 @@ export default class ProjectService {
         return { updatedProjects, sortedGroups, totalStudents, countStudentSubmitted };
     }
 
-    /** A lecturer's projects graded 4 or higher. */
-    static async listLecturerGradedProjects(params: { lecturer_id: string; semester_id?: string | undefined; search?: string | undefined }) {
-        const projects = await prisma.project.findMany({
-            where: {
-                ...(params.search && {
-                    OR: [
-                        { projectDetail: { title: { contains: params.search } } },
-                        { projectDetail: { course_id: { contains: params.search } } },
-                        { projectDetail: { class: { contains: params.search } } }
-                    ]
-                }),
-                ...(params.semester_id && {
-                    projectDetail: { semester_id: params.semester_id }
-                }),
-                lecturer_id: params.lecturer_id,
-                assessment: { isNot: null }
-            },
-            include: {
-                ...projectWithChildren,
-                assessment: true
-            }
-        });
+    /** One page of a lecturer's projects graded 4 or higher, newest first. */
+    static async listLecturerGradedProjects(params: { lecturer_id: string; semester_id?: string | undefined; search?: string | undefined } & PageRequest) {
+        const where = {
+            ...(params.search && {
+                OR: [
+                    { projectDetail: { title: { contains: params.search } } },
+                    { projectDetail: { course_id: { contains: params.search } } },
+                    { projectDetail: { class: { contains: params.search } } }
+                ]
+            }),
+            ...(params.semester_id && {
+                projectDetail: { semester_id: params.semester_id }
+            }),
+            lecturer_id: params.lecturer_id,
+            assessment: { grade: { gte: 4 } }
+        } satisfies Prisma.ProjectWhereInput;
 
-        const goodProjects = projects.filter((project) => {
-            return project.assessment?.grade !== undefined && project.assessment.grade >= 4;
-        });
-        return formatProjects(goodProjects);
+        const [total, projects] = await Promise.all([
+            prisma.project.count({ where }),
+            prisma.project.findMany({
+                where,
+                include: {
+                    ...projectWithChildren,
+                    assessment: true
+                },
+                orderBy: { id: "desc" },
+                ...rowsOf(params)
+            })
+        ]);
+        return { items: formatProjects(projects), total, page: params.page, pageSize: params.pageSize };
     }
 
     /** A student's project in one class (graded once the class is finalized), plus the class's details. */
@@ -490,7 +493,7 @@ export default class ProjectService {
                 assessment: !!classExists
             }
         });
-        const updatedProjects = await formatProjects(projects);
+        const updatedProjects = formatProjects(projects);
 
         const classTransactions = await prisma.classTransaction.findFirst({
             where: {

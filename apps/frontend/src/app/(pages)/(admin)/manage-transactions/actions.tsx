@@ -1,4 +1,5 @@
 import { apiFetch, type ApiResult } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 import type { CsvReport } from "@/app/components/csv-import/CsvImporter";
 import type { RemovalScope } from "@/app/components/csv-import/ScopedRemovalDialog";
 
@@ -20,11 +21,34 @@ export const getAllTech = () =>
     fallbackMessage: "Could not load technologies. Please try again.",
   });
 
-export const getAllTransactions = (search: string) =>
-  apiFetch("user/admin/get-transaction", {
-    params: { search },
-    emptyDataFallback: [],
+export interface ClassTransactionRow {
+  id: number;
+  semester_id: string;
+  lecturer_code: string;
+  lecturer_name: string;
+  course_code: string;
+  course_name: string;
+  class: string;
+  location: string;
+  import_batch_id: string | null;
+}
+
+export const getAllTransactions = (search: string, page: number) =>
+  apiFetch<ListPage<ClassTransactionRow>>("user/admin/get-transaction", {
+    params: { search, page, pageSize: 20 },
+    requireData: true,
     fallbackMessage: "Could not load transactions. Please try again.",
+  });
+
+export interface ClassTransactionScopes {
+  semesterIds: string[];
+  importBatchIds: string[];
+}
+
+export const getClassTransactionScopes = () =>
+  apiFetch<ClassTransactionScopes>("user/admin/class-transaction-scopes", {
+    emptyDataFallback: { semesterIds: [], importBatchIds: [] },
+    fallbackMessage: "Could not load transaction scopes. Please try again.",
   });
 
 export const uploadTransactionsCsv = (

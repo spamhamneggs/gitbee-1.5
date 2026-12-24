@@ -1,7 +1,8 @@
 "use client";
-import React, { useCallback, useState } from "react";
+import React, { useCallback } from "react";
 import { motion } from "framer-motion";
 import Card from "../Card";
+import PageControls from "@/app/components/PageControls";
 
 interface DashboardSccProps {
   setShowDevelopers: (value: boolean) => void;
@@ -9,12 +10,18 @@ interface DashboardSccProps {
   showDevelopers: boolean;
   expand: boolean;
   projects: any;
+  selectedList: "reviewed" | "not reviewed";
+  setSelectedList: (value: "reviewed" | "not reviewed") => void;
+  onPage: (page: number) => void;
   handleScrollToTop: () => void;
   focusOnMount: boolean;
 }
 
 function DashboardSccComponent(props: DashboardSccProps) {
-  const [currentStatus, setCurrentStatus] = useState(0);
+  const reviewed = props.selectedList === "reviewed";
+  // Until the selected list is there, the counts stay but the earlier list's projects don't.
+  const shownProjects =
+    props.projects?.list === props.selectedList ? props.projects : undefined;
   const focusStatus = useCallback((node: HTMLButtonElement | null) => {
     if (props.focusOnMount) node?.focus();
   }, [props.focusOnMount]);
@@ -39,18 +46,18 @@ function DashboardSccComponent(props: DashboardSccProps) {
         }`}
       >
         <div role="group" aria-label="Review status" className="p-1 rounded-md my-4 border flex justify-around items-center gap-3">
-          <button type="button" aria-pressed={currentStatus === 1}
+          <button ref={reviewed ? focusStatus : null} type="button" aria-pressed={reviewed}
             className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2  ${
-              currentStatus == 1
+              reviewed
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
             } text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer`}
-            onClick={() => setCurrentStatus(1)}
+            onClick={() => props.setSelectedList("reviewed")}
           >
             Reviewed{" "}
             <span
               className={`${
-                currentStatus == 1
+                reviewed
                   ? " bg-white text-primary-binus"
                   : "bg-primary-binus text-white"
               } ml-1 px-1 rounded-sm text-xs sm:text-sm`}
@@ -58,18 +65,18 @@ function DashboardSccComponent(props: DashboardSccProps) {
               {props.projects?.["count reviewed"]}
             </span>
           </button>
-          <button ref={focusStatus} type="button" aria-pressed={currentStatus === 0}
+          <button ref={reviewed ? null : focusStatus} type="button" aria-pressed={!reviewed}
             className={`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus w-1/2 text-sm  sm:text-base rounded-sm text-center py-1 cursor-pointer ${
-              currentStatus == 0
+              !reviewed
                 ? "bg-primary-binus text-white"
                 : "bg-transparent hover:bg-gray-100"
             }`}
-            onClick={() => setCurrentStatus(0)}
+            onClick={() => props.setSelectedList("not reviewed")}
           >
             Not Yet Review{" "}
             <span
               className={`${
-                currentStatus == 0
+                !reviewed
                   ? " bg-white text-primary-binus"
                   : "bg-primary-binus text-white"
               } ml-1 px-1 rounded-sm text-xs sm:text-sm`}
@@ -87,50 +94,35 @@ function DashboardSccComponent(props: DashboardSccProps) {
         variants={charVariants}
         transition={{ staggerChildren: 0.5, duration: 1 }}
       >
-        {currentStatus === 1
-          ? props.projects?.["reviewed"]?.map((project: any, index: number) => (
-              <div
-                key={project.id}
-                role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
-                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
-                className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
-                onClick={() => {
-                  props.setShowDevelopers(!props.showDevelopers);
-                  props.setSelectedDetailProject(project);
-                  props.handleScrollToTop();
-                }}
-              >
-                <Card
-                  image={project?.projectDetail?.thumbnail}
-                  delay={0}
-                  title={project?.projectDetail?.title}
-                  developers={project?.projectGroups}
-                />
-              </div>
-            ))
-          : props.projects?.["not reviewed"]?.map(
-              (project: any, index: number) => (
-                <div
-                  key={project.id}
-                  role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
-                  onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
-                  className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
-                  onClick={() => {
-                    props.setShowDevelopers(!props.showDevelopers);
-                    props.setSelectedDetailProject(project);
-                    props.handleScrollToTop();
-                  }}
-                >
-                  <Card
-                    image={project?.projectDetail?.thumbnail}
-                    delay={0}
-                    title={project?.projectDetail?.title}
-                    developers={project?.projectGroups}
-                  />
-                </div>
-              )
-            )}
+        {shownProjects?.items.map((project: any) => (
+          <div
+            key={project.id}
+            role="button" tabIndex={0} aria-label={`View ${project.projectDetail?.title} details`}
+            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }}
+            className="flex justify-center items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus"
+            onClick={() => {
+              props.setShowDevelopers(!props.showDevelopers);
+              props.setSelectedDetailProject(project);
+              props.handleScrollToTop();
+            }}
+          >
+            <Card
+              image={project?.projectDetail?.thumbnail}
+              delay={0}
+              title={project?.projectDetail?.title}
+              developers={project?.projectGroups}
+            />
+          </div>
+        ))}
       </motion.div>
+      <PageControls
+        list={shownProjects}
+        items="projects"
+        onPage={(page) => {
+          props.onPage(page);
+          props.handleScrollToTop();
+        }}
+      />
     </motion.div>
   );
 }

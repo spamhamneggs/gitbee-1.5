@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiFetch";
+import type { ListPage } from "@/lib/listPage";
 
 export type AccountType = "student" | "staff";
 export type StaffRole = "Lecturer" | "Admin" | "SCC" | "HoP";
@@ -18,12 +19,7 @@ export interface Account {
   hop_major?: { id: number; name: string }[];
 }
 
-export interface AccountPage {
-  items: Account[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type AccountPage = ListPage<Account>;
 
 export async function getAccounts(
   type: AccountType,
