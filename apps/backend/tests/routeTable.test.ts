@@ -12,6 +12,9 @@ const { default: routes, resourceRoutes } = await import("../api/routes/Routes.j
 const { default: CategoryService } = await import("../api/services/category/categoryService.js");
 const { default: MajorService } = await import("../api/services/major/majorService.js");
 const { default: TechnologyService } = await import("../api/services/technology/technologyService.js");
+const { createLocalToken } = await import("../api/utils/auth/auth.js");
+const { sessionCookieName } = await import("../api/utils/auth/sessionCookie.js");
+const { prisma } = await import("../api/prisma/client.js");
 
 interface RouteLayer {
   route?: { path: string; methods: Record<string, boolean> };
@@ -138,6 +141,26 @@ describe("API route table", () => {
       const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch" | "delete"](`/api${path}`);
       const response = method === "GET" ? await call : await call.send({});
       assert.equal(response.status, 401, `${entry} accepted an unauthenticated request`);
+    }
+  });
+
+  it("refuses signed-in users who aren't admins on every admin route", async (t) => {
+    const users = prisma.user as Record<"findUnique", unknown>;
+    const { findUnique } = users;
+    t.after(() => { users.findUnique = findUnique; });
+    const account = { id: 7, email: "user@example.com", name: "User", binusian_id: null, credential_version: 0 };
+    for (const user of [
+      { ...account, role: "Student", user_type: "student", student_id: "2702000001", lecturer_code: null },
+      { ...account, role: "Lecturer", user_type: "staff", student_id: null, lecturer_code: "D0001" },
+    ]) {
+      users.findUnique = async () => user;
+      const cookie = `${sessionCookieName()}=${createLocalToken(user).token}`;
+      for (const entry of routeTable.filter((route) => route.includes("/admin/"))) {
+        const [method, path] = entry.split(" ", 2);
+        const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch" | "delete"](`/api${path}`).set("Cookie", cookie);
+        const response = method === "GET" ? await call : await call.send({});
+        assert.equal(response.status, 403, `${entry} accepted a ${user.role}`);
+      }
     }
   });
 
