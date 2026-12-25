@@ -68,17 +68,17 @@ const Page = () => {
             <h3 className="text-justify">
               {project?.projectDetail?.description}
             </h3>
-            <Image
-              src={project?.projectDetail?.thumbnail}
+            {project?.projectDetail?.thumbnail?.trim() && <Image
+              src={project.projectDetail.thumbnail}
               width={1280}
               height={720}
               alt="Project thumbnail"
               unoptimized
               className="border w-full h-auto max-h-[30rem] object-cover p-5 my-3"
-            />
+            />}
             <div className="h-px w-full bg-gray-300"></div>
             <div className="w-full grid grid-cols-1 md:grid-cols-2 justify-start items-center gap-5">
-              {project?.galleries.map((gallery: any) => (
+              {project?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
                 <Image
                   key={gallery?.id}
                   src={gallery?.image}
