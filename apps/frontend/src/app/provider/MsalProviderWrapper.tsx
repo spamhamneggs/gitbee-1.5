@@ -1,22 +1,25 @@
 "use client";  
 
 import { MsalProvider } from "@azure/msal-react";
-import { PublicClientApplication } from "@azure/msal-browser";
+import { type Configuration, PublicClientApplication } from "@azure/msal-browser";
 import type { ReactNode } from "react";
 
-const msalConfig = {
+const msalConfig: Configuration = {
   auth: {
     clientId: process.env.NEXT_PUBLIC_CLIENT_ID || "",
     authority: process.env.NEXT_PUBLIC_TENANT_ID || "",
     redirectUri: process.env.NEXT_PUBLIC_REDIRECT_URI || "",
     postLogoutRedirectUri:
       process.env.NEXT_PUBLIC_POST_LOGOUT_REDIRECT_URI || "",
-    navigateToLoginRequestUrl: false,
   },
   cache: {
     cacheLocation: process.env.NEXT_PUBLIC_CACHE_LOCATION || "",
-    storeAuthStateInCookie:
-      process.env.NEXT_PUBLIC_STORE_AUTH_STATE_IN_COOKIE === "true",
+  },
+  system: {
+    // MSAL 5.32 turned this on by default: sign-in through Windows for browsers
+    // with Microsoft's "Windows Accounts" extension. Test it with a real account
+    // on a managed PC before turning it on.
+    allowPlatformBroker: false,
   },
 };
 

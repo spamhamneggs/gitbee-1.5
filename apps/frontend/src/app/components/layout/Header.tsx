@@ -14,7 +14,11 @@ import { FaUser } from "react-icons/fa";
 import { IoLogOut } from "react-icons/io5";
 import { usePathname, useRouter } from "next/navigation";
 import { logout, switchRole } from "@/app/(pages)/login/actions";
-import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
+import {
+  dashboardPathForRole,
+  MICROSOFT_LOGIN_REQUEST,
+  SSO_BYPASS_ENABLED,
+} from "@/lib/auth";
 import Loading from "../Loading";
 
 const roleLinks: Record<string, { href: string; label: string }[]> = {
@@ -94,12 +98,7 @@ const Header = () => {
       return;
     }
 
-    const loginRequest = {
-      scopes: ["openid", "profile", "email", "user.read"],
-      prompt: "select_account",
-    };
-
-    instance.loginRedirect(loginRequest).catch((error: any) => {
+    instance.loginRedirect(MICROSOFT_LOGIN_REQUEST).catch((error: any) => {
       console.error(error);
     });
   };

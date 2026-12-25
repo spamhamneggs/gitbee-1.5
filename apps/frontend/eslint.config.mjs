@@ -25,6 +25,7 @@ export default [
   // and set-state-in-effect as errors.
   {
     rules: {
+      "react-hooks/hooks": "error",
       "react-hooks/refs": "error",
       "react-hooks/immutability": "error",
       "react-hooks/globals": "error",

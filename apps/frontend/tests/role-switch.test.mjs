@@ -8,6 +8,7 @@ import { loadActionModule } from "./helpers/loadModule.mjs";
 const { switchRole, logout } = await loadActionModule(
   "../src/app/(pages)/login/actions.tsx"
 );
+const { MICROSOFT_LOGIN_REQUEST } = await loadActionModule("../src/lib/auth.ts");
 let previousBackendApi;
 beforeEach(() => {
   previousBackendApi = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -44,9 +45,10 @@ function headerHarness(options = {}) {
   let cursor = 0;
   const updates = [];
   const paths = [];
+  const microsoftLogins = [];
   let microsoftLogouts = 0;
   const context = {
-    session: { ...session, ...options.session }, loading: options.loading ?? false,
+    session: options.session === null ? null : { ...session, ...options.session }, loading: options.loading ?? false,
     setSession(next) { context.session = next; updates.push(next); },
   };
   const jsx = (type, props) => ({ type, props });
@@ -65,6 +67,7 @@ function headerHarness(options = {}) {
     "@/app/context/AuthContext": { useAuth: () => context },
     "@azure/msal-react": { useMsal: () => ({ accounts: [], instance: {
       acquireTokenSilent() { throw new Error("MSAL cache is empty"); },
+      async loginRedirect(request) { microsoftLogins.push(request); },
       async logoutRedirect() { microsoftLogouts += 1; if (options.microsoftError) throw options.microsoftError; },
     } }) },
     "framer-motion": { useScroll: () => ({ scrollYProgress: {} }) },
@@ -76,7 +79,7 @@ function headerHarness(options = {}) {
     "react-icons/io5": { IoLogOut: "IoLogOut" },
     "react-icons/md": { MdSupportAgent: "MdSupportAgent" },
     "@/app/(pages)/login/actions": { switchRole, logout },
-    "@/lib/auth": { SSO_BYPASS_ENABLED: false, dashboardPathForRole: () => "/dashboard-admin" },
+    "@/lib/auth": { SSO_BYPASS_ENABLED: false, MICROSOFT_LOGIN_REQUEST, dashboardPathForRole: () => "/dashboard-admin" },
     "../Loading": { __esModule: true, default: "Loading" },
   };
   runInNewContext(headerModule.outputText, { exports, console, require(name) {
@@ -85,7 +88,7 @@ function headerHarness(options = {}) {
   } });
   const render = () => { cursor = 0; return exports.default(); };
   return {
-    render, context, updates, paths,
+    render, context, updates, paths, microsoftLogins,
     microsoftLogouts: () => microsoftLogouts,
     click(label) {
       const control = elements(render()).find((node) => typeof node.props.onClick === "function" && text(node).trim() === label);
@@ -162,6 +165,16 @@ test("Microsoft logout errors stay visible after the app session and popover are
   const tree = header.render();
   assert.ok(!elements(tree).some((node) => node.type === "Popover"));
   assert.match(text(elements(tree).find((node) => node.props.role === "alert")), /signed out of GitBee, but Microsoft sign-out failed/);
+});
+
+test("Login asks Microsoft to return to the page that finishes the sign-in", async () => {
+  const header = headerHarness({ session: null, pathname: "/" });
+  await header.click("Login");
+  assert.deepEqual(header.microsoftLogins, [{
+    scopes: ["openid", "profile", "email", "user.read"],
+    prompt: "select_account",
+    redirectStartPage: "/login/microsoft",
+  }]);
 });
 
 test("Header keeps public navigation available while restoring identity", () => {

@@ -1,4 +1,5 @@
 "use client";
+import type { AccountInfo } from "@azure/msal-browser";
 import { useMsal } from "@azure/msal-react";
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
@@ -78,19 +79,26 @@ const Page = () => {
         return;
       }
 
-      if (inProgress === "none" && accounts.length > 0) {
-        if (ssoStartedRef.current) return;
-        ssoStartedRef.current = true;
+      if (inProgress !== "none" || ssoStartedRef.current) return;
+      ssoStartedRef.current = true;
 
-        const account = accounts[0];
-        if (!account) {
-          setLoginError({
-            title: "Sign-in failed",
-            message: "No Microsoft account was found. Please try signing in again.",
-          });
-          return;
-        }
+      let account: AccountInfo | null | undefined;
+      try {
+        // MSAL also remembers accounts picked earlier in this tab. Sign in the
+        // one Microsoft just returned, and keep to it on later visits.
+        const redirectResult = await instance.handleRedirectPromise();
+        if (redirectResult) instance.setActiveAccount(redirectResult.account);
+        account = instance.getActiveAccount() ?? accounts[0];
+      } catch (error) {
+        console.error("Microsoft sign-in returned an error:", error);
+        setLoginError({
+          title: "Sign-in failed",
+          message: "Microsoft sign-in failed. Please try again.",
+        });
+        return;
+      }
 
+      if (account) {
         let idToken: string | undefined;
         try {
           const response = await instance.acquireTokenSilent({
@@ -163,7 +171,7 @@ const Page = () => {
 
         setSession(result.data);
         router.push(destination);
-      } else if (inProgress === "none" && accounts.length <= 0) {
+      } else {
         router.push("/");
       }
     };
