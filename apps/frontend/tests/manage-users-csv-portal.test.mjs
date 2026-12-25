@@ -35,6 +35,10 @@ test("the staff CSV portal links drag & drop to the tested CSV importer", () => 
   assert.match(shared, /accept="\.csv,text\/csv"/, "file picker still restricts to CSV");
 });
 
+test("the dialog's close button doesn't cover the Template link", () => {
+  assert.match(shared, /className="[^"]*\bpr-8\b[^"]*">\s*<h2[^>]*>\{title\}<\/h2>\s*<Link\s+href=\{current\.template\}/);
+});
+
 test("files dropped onto the portal are validated before upload", () => {
   assert.match(shared, /dropCsvFiles/, "the drop route validates the dropped file");
   assert.match(selectionSource, /isCsvFile/, "checks the file is a CSV");
