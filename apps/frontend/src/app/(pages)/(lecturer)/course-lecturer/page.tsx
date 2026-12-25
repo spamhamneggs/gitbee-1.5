@@ -39,6 +39,7 @@ import { StarIcon } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import ConfirmationFinalized from "@/app/components/course-lecturer/ConfirmationFinalized";
 import {
+  correctProjectGrade,
   deleteGroup,
   finalizeClassProject,
   getAllGroupByClass,
@@ -80,8 +81,34 @@ const Page = () => {
     useState(false);
 
   const [selectedPreviewProject, setSelectedPreviewProject] = useState<any>();
+  // The graded project whose grade the lecturer is correcting, one at a time.
+  // `version` is the one the form started from, or last caught up with: the
+  // save sends it, so a grade changed since then is refused, not replaced.
+  const [correction, setCorrection] = useState<{
+    projectId: number;
+    version: number;
+    grade: number;
+    reason: string;
+    /** Set when a reload brought a grade saved by someone else. */
+    changedTo?: { grade: number; reason: string };
+  } | null>(null);
+
+  const startCorrection = (project: any) =>
+    setCorrection({
+      projectId: project.id,
+      version: project.projectDetail?.version,
+      grade: project.assessment.grade,
+      reason: project.assessment.reason ?? "",
+    });
 
   const ratingOf = (project: any): number => ratings[project.id] ?? 1;
+
+  // Projects still waiting for a grade (status 1, Submitted), wherever they
+  // are in the list: a group can upload after the class was finalized.
+  // Finalizing grades only these.
+  const ungradedProjects: any[] = (groupsClassData?.updatedProjects ?? []).filter(
+    (project: any) => project.projectDetail?.status_id === 1
+  );
 
   // A reload can bring in a version the lecturer hasn't seen, and grading it
   // would then be accepted. Say so until they open its preview.
@@ -99,6 +126,26 @@ const Page = () => {
       class_id ? class_id : ""
     );
     setGroupsClassData(resultAllGroupsData?.data);
+    // An open correction whose project was graded again since (by another
+    // lecturer, or in another tab) shows that grade, and the next save
+    // replaces it knowingly. One that left Graded (the SCC reviewed it) closes.
+    // Only a grading changes a Graded project's version.
+    setCorrection((current) => {
+      if (!current) return current;
+      const project = (resultAllGroupsData?.data?.updatedProjects ?? []).find(
+        (candidate: any) => candidate.id === current.projectId
+      );
+      if (!project?.assessment || project.projectDetail?.status_id !== 2) return null;
+      if (project.projectDetail.version === current.version) return current;
+      return {
+        ...current,
+        version: project.projectDetail.version,
+        changedTo: {
+          grade: project.assessment.grade,
+          reason: project.assessment.reason ?? "",
+        },
+      };
+    });
     if (opening) {
       setSeenVersions(
         Object.fromEntries(
@@ -112,8 +159,8 @@ const Page = () => {
     setStatus({
       id: resultAllGroupsData?.data?.updatedProjects[0]?.projectDetail
         ?.status_id,
-      created_at:
-        resultAllGroupsData?.data?.updatedProjects[0]?.assessment?.created_at,
+      // The class row's time, not a project's: grading a late upload doesn't move it.
+      created_at: resultAllGroupsData?.data?.finalizedAt,
     });
 
     setLoading(false);
@@ -122,12 +169,7 @@ const Page = () => {
   const handleFinalize = async () => {
     setLoading(true);
 
-    for (
-      let index = 0;
-      index < groupsClassData?.updatedProjects?.length;
-      index++
-    ) {
-      const project = groupsClassData.updatedProjects[index];
+    for (const project of ungradedProjects) {
       const grade = ratingOf(project);
       const reason = reasons[project.id];
 
@@ -141,14 +183,15 @@ const Page = () => {
       }
     }
 
-    const assessments = groupsClassData?.updatedProjects?.map(
+    const assessments = ungradedProjects.map(
       (project: any) => ({
         project_id: String(project.id),
         // The version this page shows, so a project resubmitted since it
         // loaded is refused instead of graded unseen.
         version: project.projectDetail?.version,
         grade: ratingOf(project),
-        reason: reasons[project.id] ?? "",
+        // The field is hidden at 3 stars or less, so its text isn't sent.
+        reason: ratingOf(project) > 3 ? reasons[project.id] ?? "" : "",
       })
     );
 
@@ -185,6 +228,50 @@ const Page = () => {
     fetchData();
     setLoading(false);
     setShowConfirmationFinalized(false);
+  };
+
+  const handleSaveCorrection = async (project: any) => {
+    if (!correction || correction.projectId !== project.id) return;
+    if (correction.grade > 3 && correction.reason.trim() === "") {
+      toast({
+        title: "Oops! Something went wrong!",
+        description: "A rating above 3 must have a reason",
+      });
+      return;
+    }
+
+    setLoading(true);
+    const result = await correctProjectGrade(
+      semester_id ? semester_id : "",
+      course_code ? course_code : "",
+      class_id ? class_id : "",
+      session?.nim ? session?.nim : "",
+      {
+        project_id: String(project.id),
+        // The form's version, not the latest reload's: refused if another
+        // grading or the SCC review got there since the lecturer last saw it.
+        version: correction.version,
+        grade: correction.grade,
+        // The field is hidden at 3 stars or less, so its text isn't sent.
+        reason: correction.grade > 3 ? correction.reason : "",
+      }
+    );
+
+    if (result?.success) {
+      toast({
+        title: "Grade corrected.",
+        description: `Group ${project.projectDetail?.group} now has ${correction.grade} of 5`,
+      });
+      setCorrection(null);
+    } else {
+      // Keep what the lecturer typed; the reload shows the grade saved since,
+      // or closes the form if the SCC has reviewed the project.
+      toast({
+        title: "Oops! Something went wrong!",
+        description: result?.message || "The grade wasn't changed. You can try again later",
+      });
+    }
+    await fetchData();
   };
 
   useEffect(() => {
@@ -352,7 +439,7 @@ const Page = () => {
                 <span className="text-primary-binus font-semibold">
                   Status:
                 </span>{" "}
-                {status.id == 1 ? (
+                {ungradedProjects.length > 0 ? (
                   <span className="text-red-500 font-semibold">
                     Not Yet Graded
                   </span>
@@ -368,7 +455,7 @@ const Page = () => {
               </h1>
             </div>
             <div>
-              {status.id == 1 ? (
+              {ungradedProjects.length > 0 ? (
                 <button
                   className="bg-purple-600 text-white px-4 py-2 rounded-md flex justify-center items-center gap-2"
                   onClick={() => setShowConfirmationFinalized(true)}
@@ -451,7 +538,85 @@ const Page = () => {
                       </TableBody>
                     </Table>
                   </div>
-                  {groupDetail?.assessment ? (
+                  {correction &&
+                  correction.projectId === groupDetail?.id &&
+                  groupDetail?.assessment &&
+                  groupDetail?.projectDetail?.status_id === 2 ? (
+                    <div className="w-full flex flex-col gap-3 border-t pt-3 min-h-[6rem]">
+                      {correction.changedTo && (
+                        <p role="status" className="text-sm font-semibold text-red-500">
+                          Graded again since you opened this: now{" "}
+                          {correction.changedTo.grade} of 5
+                          {correction.changedTo.grade > 3 &&
+                          correction.changedTo.reason
+                            ? ` ("${correction.changedTo.reason}")`
+                            : ""}
+                          . Save Grade replaces it.
+                        </p>
+                      )}
+                      <div className="w-full flex justify-between items-end gap-5">
+                        <div className="w-1/2">
+                          {correction.grade > 3 && (
+                            <Label className="text-lg">Reason:</Label>
+                          )}
+                          {correction.grade > 3 && (
+                            <Textarea
+                              aria-label={`Reason for Group ${groupDetail?.projectDetail?.group}`}
+                              onChange={(event) => {
+                                const reason = event.target.value;
+                                setCorrection((current) =>
+                                  current && { ...current, reason }
+                                );
+                              }}
+                              value={correction.reason}
+                              maxLength={4000}
+                              className="w-auto"
+                              placeholder="Reason will be deliver to SCC & HoP"
+                            />
+                          )}
+                        </div>
+                        <div className="w-1/2 flex flex-col justify-end items-end text-primary-binus  cursor-pointer">
+                          <Rating
+                            value={correction.grade}
+                            onValueChange={(newRating) =>
+                              setCorrection((current) =>
+                                current && { ...current, grade: newRating }
+                              )
+                            }
+                          >
+                            {[0, 1, 2, 3, 4].map((i) => (
+                              <RatingItem key={i}>
+                                {(state) =>
+                                  state === "empty" ? (
+                                    <RiStarSLine className="fill-yellow-500 w-6 h-6" />
+                                  ) : (
+                                    <LiaStarSolid className="fill-yellow-500 w-6 h-6" />
+                                  )
+                                }
+                              </RatingItem>
+                            ))}
+                          </Rating>
+                          {correction.grade} of 5
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          className="border px-3 py-1 rounded-md"
+                          onClick={() => setCorrection(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="bg-purple-600 text-white px-3 py-1 rounded-md"
+                          onClick={() => handleSaveCorrection(groupDetail)}
+                        >
+                          Save Grade
+                        </button>
+                      </div>
+                    </div>
+                  ) : groupDetail?.assessment ? (
                     <div className="w-full flex justify-between items-end gap-5 border-t pt-3 min-h-[6rem] ">
                       <div className="w-1/2 self-center flex flex-col">
                         <Label className="text-lg font-normal">Reason:</Label>
@@ -484,6 +649,16 @@ const Page = () => {
                           ))}
                         </Rating>
                         {groupDetail?.assessment?.grade} of 5
+                        {/* Only while Graded (2): after the SCC review the grade is final. */}
+                        {groupDetail?.projectDetail?.status_id === 2 && (
+                          <button
+                            type="button"
+                            className="mt-1 text-sm underline text-primary-binus"
+                            onClick={() => startCorrection(groupDetail)}
+                          >
+                            Edit Grade
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -621,10 +796,10 @@ const Page = () => {
       )}
       {showConfirmationFinalized && (
         <ConfirmationFinalized
-          groupsClassData={groupsClassData}
+          projects={ungradedProjects}
           setShowConfirmationFinalized={setShowConfirmationFinalized}
-          ratings={groupsClassData?.updatedProjects?.map(ratingOf) ?? []}
-          uploadNotes={groupsClassData?.updatedProjects?.map(uploadNote) ?? []}
+          ratings={ungradedProjects.map(ratingOf)}
+          uploadNotes={ungradedProjects.map(uploadNote)}
           handleFinalize={handleFinalize}
         />
       )}

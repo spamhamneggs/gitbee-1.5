@@ -92,6 +92,11 @@ export default class ProjectService {
      * lead, only a member can submit, and the lecturer must be one assigned to
      * the class. The members never come from the request: a first submit saves
      * the reserved group as it is, and a resubmit keeps the saved members.
+     *
+     * Finalizing the class doesn't close uploads. A lecturer can finalize
+     * before every group has uploaded, and a group that uploads afterwards is
+     * graded on its own (the lecturer's page shows Finalize again). What does
+     * close is each project once it is graded: see the Submitted check below.
      */
     static async submitProject(params: SubmitProjectInput, requesterNim: unknown) {
         if (typeof requesterNim !== "string" || !requesterNim || requesterNim !== params.student_leader_id) {
@@ -439,7 +444,10 @@ export default class ProjectService {
         const studentsInSortedGroups = sortedGroups.reduce((sum, group) => sum + group.students.length, 0);
         const countStudentSubmitted = studentsInProjectGroups + studentsInSortedGroups;
 
-        return { updatedProjects, sortedGroups, totalStudents, countStudentSubmitted };
+        // When the class was first finalized, which later gradings don't move.
+        const finalizedAt = classExists?.finalized_at ?? null;
+
+        return { updatedProjects, sortedGroups, totalStudents, countStudentSubmitted, finalizedAt };
     }
 
     /** One page of a lecturer's projects graded 4 or higher, newest first. */

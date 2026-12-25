@@ -47,10 +47,14 @@ export default class ReviewedProjectService {
                 throw notAwaitingReview();
             }
 
-            const assessment = await tx.assessment.findUnique({
-                where: { project_id: params.project_id },
-                select: { grade: true },
-            });
+            // A lecturer can correct the grade while the project is Graded. A
+            // plain read would see the transaction's snapshot, taken by the read
+            // above, which can be older than a correction that committed while
+            // the UPDATE waited for the row. A locking read sees the latest
+            // committed grade and keeps it until this transaction ends.
+            // (LOCK IN SHARE MODE, unlike FOR SHARE, also works on MariaDB.)
+            const [assessment] = await tx.$queryRaw<{ grade: number }[]>`
+                SELECT grade FROM assessment WHERE project_id = ${params.project_id} LOCK IN SHARE MODE`;
             if (!assessment || assessment.grade < SCC_REVIEW_MIN_GRADE) {
                 // Rolls back the status change above.
                 throw notAwaitingReview();

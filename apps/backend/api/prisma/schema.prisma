@@ -80,8 +80,8 @@ model ProjectDetail {
   category_id       Int
   major_id          Int
   group             Int
-  // Every resubmission adds 1. Grading sends the version the lecturer's page
-  // loaded and moves only projects that still have it.
+  // Every resubmission and every grade adds 1. Grading sends the version the
+  // lecturer's page loaded and changes only projects that still have it.
   version           Int             @default(1)
   project           Project         @relation(fields: [project_id], references: [id], onDelete: Cascade)
   status            Status          @relation(fields: [status_id], references: [id], onDelete: Restrict)
@@ -233,6 +233,9 @@ model Class {
   lecturer_id           String          @db.VarChar(50)
   finalized_at          DateTime        @default(now())
 
+  // One row per class: the first finalization. Grading the class again (a late
+  // upload or a corrected grade) upserts it and keeps this row as it is (AR-08).
+  @@unique([semester_id, course_id, class], name: "class_finalization_key", map: "class_finalization_key")
   @@map("class")
 }
 
