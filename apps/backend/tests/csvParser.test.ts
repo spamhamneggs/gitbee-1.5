@@ -97,6 +97,51 @@ describe("CSV parsing and row validation", () => {
     );
   });
 
+  it("names the missing column in a semicolon CSV too", async () => {
+    await assert.rejects(
+      parseAndValidateCsvBuffer(
+        Buffer.from(
+          'lecturer_code;name;email;binusian_id;role;major_codes\nTY23-1;Ada;ada@example.com;;Lecturer;"COMP;MATH"\n'
+        ),
+        "staff"
+      ),
+      /Missing required CSV columns: password\./
+    );
+  });
+
+  it("matches header names in any case, with spaces or hyphens for underscores", async () => {
+    for (const header of [
+      "lecturer_code,name,email,binusian_id,role,major_codes,Password",
+      staffHeaders.toUpperCase(),
+      '"Lecturer Code",Name,Email,Binusian-ID,Role,Major  Codes, Password\u200B',
+    ]) {
+      for (const delimiter of [",", ";"]) {
+        const result = await parseAndValidateCsvBuffer(
+          Buffer.from(`${header}\nTY23-1,Ada,ada@example.com,B123,Lecturer,COMP,secret\n`.replaceAll(",", delimiter)),
+          "staff"
+        );
+        assert.deepEqual(result.failedRows, [], header);
+        assert.equal(result.validRows[0]?.identifier, "TY23-1", header);
+        assert.equal(result.validRows[0]?.data.password, "secret", header);
+      }
+    }
+  });
+
+  it("refuses a column given twice in different spellings, but not extra columns", async () => {
+    await assert.rejects(
+      parseAndValidateCsvBuffer(
+        Buffer.from(`${staffHeaders},Password\nTY23-1,Ada,ada@example.com,,Lecturer,COMP,secret,other\n`),
+        "staff"
+      ),
+      /Duplicate CSV columns: password/
+    );
+    const extra = await parseAndValidateCsvBuffer(
+      Buffer.from(`${staffHeaders},Notes,notes\nTY23-1,Ada,ada@example.com,,Lecturer,COMP,secret,a,b\n`),
+      "staff"
+    );
+    assert.equal(extra.validRows.length, 1);
+  });
+
   it("checks staff headers and validates staff rows separately", async () => {
     const result = await parseAndValidateCsvBuffer(
       Buffer.from(
