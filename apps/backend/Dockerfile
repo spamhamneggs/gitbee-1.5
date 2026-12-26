@@ -19,9 +19,14 @@ RUN pnpm --filter gitbee_backend exec prisma generate --config ./api/prisma.conf
 RUN pnpm --filter gitbee_backend build
 
 # Production-only dependencies for the final image.
+# `prisma` is a devDependency and its client is generated + compiled in `build`,
+# so `--ignore-scripts` skips the `postinstall` -> `prisma generate` hook here.
 FROM base AS prod-deps
-COPY . .
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/cache-store pnpm install --prod --frozen-lockfile --store-dir /pnpm/cache-store
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/backend/package.json ./apps/backend/package.json
+COPY apps/frontend/package.json ./apps/frontend/package.json
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/cache-store \
+    pnpm install --filter gitbee_backend... --prod --frozen-lockfile --ignore-scripts --store-dir /pnpm/cache-store
 
 # Minimal production runtime: prod node_modules + compiled output + Prisma
 # schema and migration history. No source, no devDependencies.

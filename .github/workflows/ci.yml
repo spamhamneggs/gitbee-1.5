@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint-and-build:
+    name: Lint & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Build
+        run: pnpm build
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Audit dependencies
+        run: pnpm audit
+
+  test:
+    name: Test suite (MySQL 8.0)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_test_root_password_8f3a9d2c
+          MYSQL_DATABASE: gitbee_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="MYSQL_PWD=ci_test_root_password_8f3a9d2c mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+          --health-start-period=15s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Apply database migrations
+        env:
+          DATABASE_URL: mysql://root:ci_test_root_password_8f3a9d2c@127.0.0.1:3306/gitbee_test
+        run: pnpm --filter gitbee_backend exec prisma migrate deploy --config ./api/prisma.config.ts
+      - name: Run full test suite
+        env:
+          TEST_DATABASE_URL: mysql://root:ci_test_root_password_8f3a9d2c@127.0.0.1:3306/gitbee_test
+        run: pnpm test
+
+  docker-runner:
+    name: Backend runner image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build backend runner image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/backend/Dockerfile
+          target: runner
+          load: true
+          tags: gitbee-backend:ci-runner
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify runner fail-fast secret checks and module load
+        run: |
+          set -euo pipefail
+          assert_fails_with() {
+            local pattern="$1"
+            shift
+            local output=""
+            if output=$("$@" 2>&1); then
+              echo "Expected command to fail matching '$pattern', but it succeeded" >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "$output" | grep -q "$pattern"; then
+              echo "Expected failure output to match '$pattern', got:" >&2
+              printf '%s\n' "$output" >&2
+              exit 1
+            fi
+          }
+          assert_fails_with "JWT_SECRET" \
+            docker run --rm \
+              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
+              gitbee-backend:ci-runner
+          assert_fails_with "JWT_SECRET" \
+            docker run --rm \
+              -e JWT_SECRET=change-me \
+              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
+              gitbee-backend:ci-runner
+          assert_fails_with "JWT_SECRET" \
+            docker run --rm \
+              -e JWT_SECRET=short-secret \
+              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
+              gitbee-backend:ci-runner
+          assert_fails_with "DATABASE_URL" \
+            docker run --rm \
+              -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+              gitbee-backend:ci-runner
+          assert_fails_with "DATABASE_URL" \
+            docker run --rm \
+              -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+              -e DATABASE_URL=mysql://root:admin@127.0.0.1:3306/gitbee \
+              gitbee-backend:ci-runner
+          docker run --rm \
+            -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
+            gitbee-backend:ci-runner \
+            node -e "import('./apps/backend/dist/routes/Routes.js').then(() => console.log('runner imports OK'))"

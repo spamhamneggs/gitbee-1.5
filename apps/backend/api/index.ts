@@ -9,10 +9,12 @@ import { errorHandler, notFoundHandler } from "./middlewares/errorMiddleware.js"
 import { externalApi } from "./utils/http/externalApi.js";
 import { corsOptions } from "./utils/http/corsOptions.js";
 import { checkSessionCookieConfig } from "./utils/auth/sessionCookie.js";
+import { checkSecretConfig } from "./utils/auth/secretConfig.js";
 dotenv.config();
 
-// TLS certificates are always verified (GB-09). Creating the external API
-// client now makes a bad EXTERNAL_API_CA_FILE stop startup with a clear error.
+// Fail fast on missing/default secrets (GB-07), invalid CA files (GB-09), or
+// invalid cookie names before binding the server port.
+checkSecretConfig();
 externalApi();
 checkSessionCookieConfig();
 

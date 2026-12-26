@@ -3,5 +3,6 @@ node_modules
 apps/*/node_modules
 apps/frontend/.next
 apps/backend/dist
+**/*.tsbuildinfo
 .turbo
 .env*

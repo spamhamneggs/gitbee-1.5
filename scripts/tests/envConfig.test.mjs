@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { parseEnv, resolveMicrosoftSsoConfig } from "../envConfig.mjs";
+import { parseEnv, resolveMicrosoftSsoConfig, resolveRequiredSecrets } from "../envConfig.mjs";
 
 describe("env examples", () => {
   const example = (path) => parseEnv(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
@@ -13,6 +13,53 @@ describe("env examples", () => {
     assert.equal(example("apps/backend/.env.example").COOKIE_NAME, name);
     // The frontend's proxy reads the session cookie by this name.
     assert.equal(example("apps/frontend/.env.example").NEXT_PUBLIC_COOKIE_NAME, name);
+  });
+
+  it("ship no working defaults for JWT_SECRET or MySQL passwords (GB-07)", () => {
+    const rootExample = example(".env.example");
+    const backendExample = example("apps/backend/.env.example");
+
+    assert.equal(rootExample.JWT_SECRET, "");
+    assert.equal(rootExample.MYSQL_ROOT_PASSWORD, "");
+    assert.equal(rootExample.DATABASE_URL, "");
+    assert.equal(rootExample.DATABASE_URL_DOCKER, "");
+    assert.equal(backendExample.JWT_SECRET, "");
+    assert.equal(backendExample.DATABASE_URL, "");
+
+    const compose = readFileSync(new URL("../../docker-compose.yml", import.meta.url), "utf8");
+    assert.doesNotMatch(compose, /:-change-me\b/);
+    assert.doesNotMatch(compose, /:-admin\b/);
+    assert.doesNotMatch(compose, /-padmin\b/);
+    assert.doesNotMatch(compose, /root:admin@/);
+    assert.match(compose, /\$\{MYSQL_ROOT_PASSWORD:\?/);
+    assert.match(compose, /\$\{JWT_SECRET:\?/);
+  });
+});
+
+describe("required secrets resolution", () => {
+  it("rejects missing or default JWT_SECRET and MYSQL_ROOT_PASSWORD", () => {
+    assert.throws(() => resolveRequiredSecrets({}), /JWT_SECRET/);
+    assert.throws(() => resolveRequiredSecrets({ JWT_SECRET: "change-me", MYSQL_ROOT_PASSWORD: "strong-password" }), /JWT_SECRET/);
+    assert.throws(() => resolveRequiredSecrets({ JWT_SECRET: "a".repeat(64) }), /MYSQL_ROOT_PASSWORD/);
+    assert.throws(() => resolveRequiredSecrets({ JWT_SECRET: "a".repeat(64), MYSQL_ROOT_PASSWORD: "admin" }), /MYSQL_ROOT_PASSWORD/);
+  });
+
+  it("derives DATABASE_URL with an encoded password when not explicitly set", () => {
+    const resolved = resolveRequiredSecrets({
+      JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      MYSQL_ROOT_PASSWORD: "p@ss/word#1",
+      MYSQL_PORT: "3307",
+      MYSQL_DATABASE: "gitbee_local",
+    });
+    assert.equal(resolved.databaseUrl, "mysql://root:p%40ss%2Fword%231@localhost:3307/gitbee_local");
+  });
+
+  it("preserves an explicit DATABASE_URL", () => {
+    const resolved = resolveRequiredSecrets({
+      JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      DATABASE_URL: "mysql://appuser:custompass@db.internal:3306/gitbee",
+    });
+    assert.equal(resolved.databaseUrl, "mysql://appuser:custompass@db.internal:3306/gitbee");
   });
 });
 

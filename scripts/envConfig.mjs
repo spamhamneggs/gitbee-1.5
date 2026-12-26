@@ -41,3 +41,42 @@ export function resolveMicrosoftSsoConfig(values) {
     allowedTenantIds,
   };
 }
+
+export function resolveRequiredSecrets(values) {
+  const jwtSecret = typeof values.JWT_SECRET === "string" ? values.JWT_SECRET.trim() : "";
+  if (!jwtSecret || jwtSecret.toLowerCase() === "change-me") {
+    throw new Error(
+      'JWT_SECRET must be set to a strong random value in `.env` (not "change-me"). ' +
+        'Generate one with `openssl rand -hex 32` or `node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"`.',
+    );
+  }
+
+  const mysqlRootPassword = typeof values.MYSQL_ROOT_PASSWORD === "string"
+    ? values.MYSQL_ROOT_PASSWORD.trim()
+    : "";
+  if (mysqlRootPassword.toLowerCase() === "admin") {
+    throw new Error(
+      'MYSQL_ROOT_PASSWORD must not use the insecure default "admin". ' +
+        'Generate one with `openssl rand -hex 24` or `node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'hex\'))"`.',
+    );
+  }
+
+  const explicitDatabaseUrl = typeof values.DATABASE_URL === "string"
+    ? values.DATABASE_URL.trim()
+    : "";
+  if (explicitDatabaseUrl) {
+    return { jwtSecret, databaseUrl: explicitDatabaseUrl };
+  }
+
+  if (!mysqlRootPassword) {
+    throw new Error(
+      "MYSQL_ROOT_PASSWORD (or an explicit DATABASE_URL) must be set in `.env`. " +
+        'Generate one with `openssl rand -hex 24` or `node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'hex\'))"`.',
+    );
+  }
+
+  const port = firstNonEmptyValue(values.MYSQL_PORT) || "3306";
+  const database = firstNonEmptyValue(values.MYSQL_DATABASE) || "gitbee";
+  const databaseUrl = `mysql://root:${encodeURIComponent(mysqlRootPassword)}@localhost:${port}/${database}`;
+  return { jwtSecret, databaseUrl };
+}
