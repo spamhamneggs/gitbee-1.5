@@ -14,7 +14,8 @@ import { FaUser } from "react-icons/fa";
 import { IoLogOut } from "react-icons/io5";
 import { usePathname, useRouter } from "next/navigation";
 import { logout, switchRole } from "@/app/(pages)/login/actions";
-import { dashboardPathForRole, SSO_BYPASS_ENABLED } from "@/lib/auth";
+import { useMicrosoftLogin } from "@/hooks/use-microsoft-login";
+import { dashboardPathForRole } from "@/lib/auth";
 import Loading from "../Loading";
 
 const roleLinks: Record<string, { href: string; label: string }[]> = {
@@ -35,6 +36,7 @@ const Header = () => {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const { session, setSession, loading: restoringSession } = useAuth();
   const { instance } = useMsal();
+  const { loginMicrosoft, loginError, loginDisabled } = useMicrosoftLogin();
   const { scrollYProgress } = useScroll();
   const prevScrollYRef = useRef(0);
   const [expand, setExpand] = useState(true);
@@ -87,22 +89,6 @@ const Header = () => {
     setPrevExpand(expand);
     setOpenHamburger(false);
   }
-
-  const loginMicrosoft = async () => {
-    if (SSO_BYPASS_ENABLED) {
-      router.push("/login/microsoft");
-      return;
-    }
-
-    const loginRequest = {
-      scopes: ["openid", "profile", "email", "user.read"],
-      prompt: "select_account",
-    };
-
-    instance.loginRedirect(loginRequest).catch((error: any) => {
-      console.error(error);
-    });
-  };
 
   const logoutMicrosoft = async () => {
     setLoading(true);
@@ -197,7 +183,7 @@ const Header = () => {
           {restoringSession ? (
             <p role="status" className="sr-only text-xs text-slate-500 sm:not-sr-only">Restoring session...</p>
           ) : !session ? (
-            <button type="button" onClick={loginMicrosoft} className="rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-binus/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2">
+            <button type="button" onClick={loginMicrosoft} disabled={loginDisabled} className="rounded-lg bg-primary-binus px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-binus/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-binus focus-visible:ring-offset-2">
               Login
             </button>
           ) : (
@@ -247,7 +233,7 @@ const Header = () => {
           </button>
         </div>
       </div>
-      {logoutError && <p role="alert" className="pointer-events-auto absolute left-0 top-full w-full bg-white p-4 text-center text-red-600">{logoutError}</p>}
+      {(loginError ?? logoutError) && <p role="alert" className="pointer-events-auto absolute left-0 top-full w-full bg-white p-4 text-center text-red-600">{loginError ?? logoutError}</p>}
       {loading && <Loading />}
     </header>
   );

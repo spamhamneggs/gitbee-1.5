@@ -48,8 +48,12 @@ function pageHarness(getSession, bypass = false, overrides = {}) {
   const msal = {
     inProgress: "none",
     accounts: [],
-    instance: {},
     ...(overrides.msal ?? {}),
+    instance: {
+      async handleRedirectPromise() { return null; },
+      getActiveAccount: () => null,
+      ...overrides.msal?.instance,
+    },
   };
   const router = { push: (path) => paths.push(path) };
   function nextState(initial) {
@@ -103,6 +107,12 @@ function pageHarness(getSession, bypass = false, overrides = {}) {
       return tree;
     },
     unmount() { cleanup?.(); },
+    // Opens the page again without reloading it, as the Back button does.
+    revisit() {
+      cleanup?.();
+      cleanup = dependencies = undefined;
+      state.length = 0;
+    },
   };
 }
 /* eslint-enable @eslint-react/no-unnecessary-use-prefix */
@@ -158,6 +168,7 @@ test("leaving the sign-in page cancels revalidation and ignores late results", a
       return new Promise((resolve, reject) => { finish = () => result instanceof Error ? reject(result) : resolve(result); });
     });
     page.render();
+    await settle();
     page.unmount();
     assert.equal(signal.aborted, true);
     finish();
@@ -165,6 +176,16 @@ test("leaving the sign-in page cancels revalidation and ignores late results", a
     assert.deepEqual(page.paths, []);
     assert.deepEqual(page.updates, []);
   }
+});
+
+test("leaving the sign-in page before MSAL answers starts nothing", async () => {
+  let checks = 0;
+  const page = pageHarness(async () => { checks += 1; return storedSession; });
+  page.render();
+  page.unmount();
+  await settle();
+  assert.equal(checks, 0);
+  assert.deepEqual(page.paths, []);
 });
 
 test("session validation waits for provider bootstrap", async () => {
@@ -207,6 +228,123 @@ test("Microsoft SSO uses fresh response.idToken and falls back to interactive lo
   assert.equal(interactiveCalls[0].account, account);
   assert.deepEqual(page.paths, []);
   page.unmount();
+});
+
+test("Microsoft SSO signs in the account just picked, not an earlier one MSAL remembers", async () => {
+  const earlier = { homeAccountId: "earlier" };
+  const picked = { homeAccountId: "picked" };
+  const sentTokens = [];
+  let active = null;
+  const visit = async (redirectResult) => {
+    const page = pageHarness(async () => null, false, {
+      session: null,
+      msal: {
+        accounts: [earlier, picked],
+        instance: {
+          async handleRedirectPromise() { return redirectResult; },
+          getActiveAccount: () => active,
+          setActiveAccount(account) { active = account; },
+          async acquireTokenSilent({ account }) { return { idToken: `token-${account.homeAccountId}` }; },
+        },
+      },
+      async login(token) {
+        sentTokens.push(token);
+        return { success: true, data: storedSession, status: 200 };
+      },
+    });
+    page.render();
+    await settle();
+    assert.deepEqual(page.paths, ["/dashboard-admin"]);
+    page.unmount();
+  };
+
+  await visit({ account: picked }); // coming back from Microsoft
+  await visit(null); // a later visit in the same tab
+  active = null;
+  await visit(null); // nothing picked on this page so far
+  assert.deepEqual(sentTokens, ["token-picked", "token-picked", "token-earlier"]);
+});
+
+test("Microsoft SSO signs nobody in when Microsoft returns no account", async () => {
+  const page = pageHarness(async () => null, false, {
+    session: null,
+    msal: {
+      accounts: [{ homeAccountId: "earlier" }],
+      instance: {
+        async handleRedirectPromise() { return { account: null }; },
+        setActiveAccount() {},
+        async acquireTokenSilent() { return { idToken: "token-earlier" }; },
+      },
+    },
+  });
+  page.render();
+  await settle();
+  const alert = elements(page.render()).find((n) => n.props?.role === "alert");
+  assert.equal(text(alert), "Microsoft didn't return an account. Please try signing in again.");
+  assert.deepEqual(page.paths, []);
+  page.unmount();
+});
+
+test("Microsoft SSO goes before a session from another tab, but only once", async () => {
+  const picked = { homeAccountId: "picked" };
+  const sentTokens = [];
+  const page = pageHarness(async () => storedSession, false, {
+    msal: {
+      accounts: [picked],
+      instance: {
+        async handleRedirectPromise() { return { account: picked }; },
+        setActiveAccount() {},
+        async acquireTokenSilent({ account }) { return { idToken: `token-${account.homeAccountId}` }; },
+      },
+    },
+    async login(token) {
+      sentTokens.push(token);
+      return { success: true, data: { ...storedSession, activeRole: "Student" }, status: 200 };
+    },
+  });
+  for (let round = 0; round < 2; round += 1) {
+    page.render();
+    await settle();
+    assert.deepEqual(sentTokens, ["token-picked"]);
+    assert.deepEqual(page.paths, ["/dashboard"]);
+  }
+
+  // Another tab signs in again as the admin. MSAL still returns the same sign-in here.
+  page.revisit();
+  page.render();
+  await settle();
+  assert.deepEqual(sentTokens, ["token-picked"]);
+  assert.deepEqual(page.paths, ["/dashboard", "/dashboard-admin"]);
+  page.unmount();
+});
+
+test("Microsoft SSO shows an error from Microsoft and signs nobody in", async () => {
+  for (const { accounts, session } of [
+    { accounts: [], session: null },
+    { accounts: [{ homeAccountId: "earlier" }], session: null },
+    { accounts: [], session: storedSession }, // signed in from another tab
+  ]) {
+    const page = pageHarness(async () => storedSession, false, {
+      session,
+      msal: {
+        accounts,
+        instance: {
+          async handleRedirectPromise() {
+            throw new Error("access_denied: AADSTS65004: User declined to consent - Correlation ID: 1234");
+          },
+        },
+      },
+    });
+    page.render();
+    await settle();
+    page.msal.accounts = []; // MSAL updates its list, so the page looks again
+    page.render();
+    await settle();
+    const alert = elements(page.render()).find((n) => n.props?.role === "alert");
+    assert.equal(text(alert), "Microsoft sign-in failed. Please try again.");
+    assert.deepEqual(page.paths, []);
+    page.unmount();
+  }
 });
 
 test("Microsoft SSO shows an error state for failed login, unhandled roles, and token errors", async () => {

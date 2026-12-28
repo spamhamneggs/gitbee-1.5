@@ -12,7 +12,7 @@ import Image from "next/image";
 import useMeasure from "react-use-measure";
 
 import { useAuth } from "@/app/context/AuthContext";
-import { useMsal } from "@azure/msal-react";
+import { useMicrosoftLogin } from "@/hooks/use-microsoft-login";
 
 import splitStringUsingRegex from "../../utlis/splitStringUsingRegex";
 
@@ -44,7 +44,7 @@ const subHeadingEndChars = keyChars(subHeadingEnd);
 const descriptionChars = keyChars(description);
 
 export const Hero = () => {
-  const { instance, inProgress, accounts } = useMsal();
+  const { loginMicrosoft, loginError, loginDisabled } = useMicrosoftLogin();
   const { session } = useAuth();
   const { scrollYProgress } = useScroll();
   const yTranslationUp = useMotionValue(0);
@@ -86,17 +86,6 @@ export const Hero = () => {
       controlsDown.stop();
     };
   }, [yTranslationUp, yTranslationDown, height1, height2]);
-
-  const loginMicrosoft = async () => {
-    const loginRequest = {
-      scopes: ["openid", "profile", "email", "user.read"],
-      prompt: "select_account",
-    };
-
-    instance.loginRedirect(loginRequest).catch((error: any) => {
-      console.error(error);
-    });
-  };
 
   return (
     <motion.div
@@ -207,6 +196,7 @@ export const Hero = () => {
               role="button"
               tabIndex={0}
               aria-label="Submit a project (sign in required)"
+              aria-disabled={loginDisabled}
               onClick={() => loginMicrosoft()}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -227,6 +217,7 @@ export const Hero = () => {
             </motion.div>
           )}
         </div>
+        {loginError && <p role="alert" className="w-full text-center text-sm text-red-600 lg:text-start">{loginError}</p>}
       </div>
       <div className="relative lg:w-1/2 lg:min-w-0 lg:max-w-full lg:shrink lg:overflow-hidden flex gap-7 h-full overflow-hidden lg:rotate-3 justify-end items-end lg:pe-24 xl:pe-36 opacity-30 lg:opacity-100">
         <motion.div

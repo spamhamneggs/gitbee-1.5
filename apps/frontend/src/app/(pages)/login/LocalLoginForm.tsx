@@ -157,7 +157,7 @@ export default function LocalLoginForm() {
 
     setError(null);
     const loginRequest = {
-      scopes: ["openid", "profile", "email", "user.read"],
+      scopes: MICROSOFT_SCOPES,
       prompt: "select_account",
     };
 

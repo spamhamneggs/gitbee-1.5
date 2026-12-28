@@ -1,3 +1,5 @@
+import type { RedirectRequest } from "@azure/msal-browser";
+
 export interface Session {
   nim: string;
   name: string;
@@ -35,6 +37,14 @@ export const dashboardPathForRole = (role: string | undefined) =>
   role ? DASHBOARD_BY_ROLE[role.toLowerCase()] : undefined;
 
 export const MICROSOFT_SCOPES = ["openid", "profile", "email", "user.read"];
+
+// For the Login buttons outside /login. MSAL returns to the page where a login
+// started unless told otherwise, but only /login/microsoft finishes it.
+export const MICROSOFT_LOGIN_REQUEST: RedirectRequest = {
+  scopes: MICROSOFT_SCOPES,
+  prompt: "select_account",
+  redirectStartPage: "/login/microsoft",
+};
 
 const INTERACTION_REQUIRED_CODES = new Set([
   "interaction_required",

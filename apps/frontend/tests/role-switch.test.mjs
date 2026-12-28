@@ -8,6 +8,7 @@ import { loadActionModule } from "./helpers/loadModule.mjs";
 const { switchRole, logout } = await loadActionModule(
   "../src/app/(pages)/login/actions.tsx"
 );
+const { MICROSOFT_LOGIN_REQUEST } = await loadActionModule("../src/lib/auth.ts");
 let previousBackendApi;
 beforeEach(() => {
   previousBackendApi = process.env.NEXT_PUBLIC_BACKEND_API;
@@ -17,10 +18,11 @@ afterEach(() => {
   if (previousBackendApi === undefined) delete process.env.NEXT_PUBLIC_BACKEND_API;
   else process.env.NEXT_PUBLIC_BACKEND_API = previousBackendApi;
 });
-const headerSource = await readFile(new URL("../src/app/components/layout/Header.tsx", import.meta.url), "utf8");
-const headerModule = ts.transpileModule(headerSource, {
+const compile = async (path) => ts.transpileModule(await readFile(new URL(`../src/${path}`, import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-});
+}).outputText;
+const headerCode = await compile("app/components/layout/Header.tsx");
+const loginHookCode = await compile("hooks/use-microsoft-login.ts");
 const session = {
   nim: "D5001", name: "STAFF", email: "staff@example.com",
   activeRole: "Lecturer", roles: ["Admin", "Lecturer"], authMethod: "sso",
@@ -44,13 +46,13 @@ function headerHarness(options = {}) {
   let cursor = 0;
   const updates = [];
   const paths = [];
+  const microsoftLogins = [];
   let microsoftLogouts = 0;
   const context = {
-    session: { ...session, ...options.session }, loading: options.loading ?? false,
+    session: options.session === null ? null : { ...session, ...options.session }, loading: options.loading ?? false,
     setSession(next) { context.session = next; updates.push(next); },
   };
   const jsx = (type, props) => ({ type, props });
-  const exports = {};
   const modules = {
     "react": {
       useState(initial) {
@@ -63,8 +65,9 @@ function headerHarness(options = {}) {
     },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@/app/context/AuthContext": { useAuth: () => context },
-    "@azure/msal-react": { useMsal: () => ({ accounts: [], instance: {
+    "@azure/msal-react": { useMsal: () => ({ accounts: [], inProgress: options.inProgress ?? "none", instance: {
       acquireTokenSilent() { throw new Error("MSAL cache is empty"); },
+      async loginRedirect(request) { microsoftLogins.push(request); if (options.microsoftError) throw options.microsoftError; },
       async logoutRedirect() { microsoftLogouts += 1; if (options.microsoftError) throw options.microsoftError; },
     } }) },
     "framer-motion": { useScroll: () => ({ scrollYProgress: {} }) },
@@ -76,16 +79,22 @@ function headerHarness(options = {}) {
     "react-icons/io5": { IoLogOut: "IoLogOut" },
     "react-icons/md": { MdSupportAgent: "MdSupportAgent" },
     "@/app/(pages)/login/actions": { switchRole, logout },
-    "@/lib/auth": { SSO_BYPASS_ENABLED: false, dashboardPathForRole: () => "/dashboard-admin" },
+    "@/lib/auth": { SSO_BYPASS_ENABLED: false, MICROSOFT_LOGIN_REQUEST, dashboardPathForRole: () => "/dashboard-admin" },
     "../Loading": { __esModule: true, default: "Loading" },
   };
-  runInNewContext(headerModule.outputText, { exports, console, require(name) {
-    if (!(name in modules)) throw new Error(`Unexpected import: ${name}`);
-    return modules[name];
-  } });
-  const render = () => { cursor = 0; return exports.default(); };
+  const run = (code) => {
+    const exports = {};
+    runInNewContext(code, { exports, console, require(name) {
+      if (!(name in modules)) throw new Error(`Unexpected import: ${name}`);
+      return modules[name];
+    } });
+    return exports;
+  };
+  modules["@/hooks/use-microsoft-login"] = run(loginHookCode);
+  const { default: Header } = run(headerCode);
+  const render = () => { cursor = 0; return Header(); };
   return {
-    render, context, updates, paths,
+    render, context, updates, paths, microsoftLogins,
     microsoftLogouts: () => microsoftLogouts,
     click(label) {
       const control = elements(render()).find((node) => typeof node.props.onClick === "function" && text(node).trim() === label);
@@ -162,6 +171,36 @@ test("Microsoft logout errors stay visible after the app session and popover are
   const tree = header.render();
   assert.ok(!elements(tree).some((node) => node.type === "Popover"));
   assert.match(text(elements(tree).find((node) => node.props.role === "alert")), /signed out of GitBee, but Microsoft sign-out failed/);
+});
+
+test("Login asks Microsoft to return to the page that finishes the sign-in", async () => {
+  const header = headerHarness({ session: null, pathname: "/" });
+  await header.click("Login");
+  assert.deepEqual(header.microsoftLogins, [{
+    scopes: ["openid", "profile", "email", "user.read"],
+    prompt: "select_account",
+    redirectStartPage: "/login/microsoft",
+  }]);
+});
+
+test("Login waits until MSAL is ready, and says so when Microsoft sign-in can't open", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+  const login = (header) => elements(header.render()).find((node) => node.type === "button" && text(node).trim() === "Login");
+  const starting = headerHarness({ session: null, inProgress: "startup" });
+  assert.equal(login(starting).props.disabled, true);
+  await starting.click("Login");
+  assert.deepEqual(starting.microsoftLogins, []);
+
+  for (const failedLogout of [false, true]) {
+    const header = headerHarness({ ...(!failedLogout && { session: null }), microsoftError: new Error("endpoints_resolution_error") });
+    if (failedLogout) await header.click("Logout"); // leaves its own error behind
+    assert.equal(login(header).props.disabled, false);
+    await header.click("Login");
+    assert.equal(header.microsoftLogins.length, 1);
+    const alerts = elements(header.render()).filter((node) => node.props.role === "alert");
+    assert.deepEqual(alerts.map(text), ["Couldn't open Microsoft sign-in. Please try again."]);
+  }
 });
 
 test("Header keeps public navigation available while restoring identity", () => {

@@ -1,4 +1,5 @@
 "use client";
+import type { AuthenticationResult } from "@azure/msal-browser";
 import { useMsal } from "@azure/msal-react";
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
@@ -11,6 +12,10 @@ import {
   MICROSOFT_SCOPES,
   SSO_BYPASS_ENABLED,
 } from "@/lib/auth";
+
+// MSAL returns the same sign-in until the page reloads. Use it once, so coming
+// back here later can't sign that account in again.
+let redirectHandled = false;
 
 const Page = () => {
   const { session, setSession, loading } = useAuth();
@@ -25,9 +30,10 @@ const Page = () => {
 
   useEffect(() => {
     if (loading) return;
+    const controller = new AbortController();
+
     // Another tab can remove the cookie while this tab keeps its identity.
-    if (session) {
-      const controller = new AbortController();
+    const openSessionDashboard = () => {
       getSession(controller.signal)
         .then((current) => {
           if (controller.signal.aborted) return;
@@ -48,11 +54,14 @@ const Page = () => {
         .catch(() => {
           if (!controller.signal.aborted) router.push("/");
         });
-      return () => controller.abort();
-    }
+    };
 
     const handleRedirect = async () => {
       if (SSO_BYPASS_ENABLED) {
+        if (session) {
+          openSessionDashboard();
+          return;
+        }
         if (bypassStartedRef.current) return;
         bypassStartedRef.current = true;
         const result = await loginDevBypass();
@@ -78,19 +87,50 @@ const Page = () => {
         return;
       }
 
-      if (inProgress === "none" && accounts.length > 0) {
-        if (ssoStartedRef.current) return;
-        ssoStartedRef.current = true;
+      if (inProgress !== "none" || ssoStartedRef.current) return;
 
-        const account = accounts[0];
-        if (!account) {
+      // What Microsoft just returned goes before a session from another tab:
+      // the person picked an account here, or needs to see the error.
+      let redirectResult: AuthenticationResult | null = null;
+      if (!redirectHandled) {
+        try {
+          redirectResult = await instance.handleRedirectPromise();
+        } catch (error) {
+          redirectHandled = true;
+          ssoStartedRef.current = true;
+          console.error("Microsoft sign-in returned an error:", error);
           setLoginError({
             title: "Sign-in failed",
-            message: "No Microsoft account was found. Please try signing in again.",
+            message: "Microsoft sign-in failed. Please try again.",
           });
           return;
         }
+        if (controller.signal.aborted) return;
+        redirectHandled = true;
+      }
+      if (session && !redirectResult) {
+        openSessionDashboard();
+        return;
+      }
+      ssoStartedRef.current = true;
 
+      // MSAL also remembers accounts picked earlier in this tab. Sign in the one
+      // Microsoft just returned, never another, and keep to it on later visits.
+      const account = redirectResult
+        ? redirectResult.account
+        : instance.getActiveAccount() ?? accounts[0];
+      if (redirectResult) {
+        if (!account) {
+          setLoginError({
+            title: "Sign-in failed",
+            message: "Microsoft didn't return an account. Please try signing in again.",
+          });
+          return;
+        }
+        instance.setActiveAccount(account);
+      }
+
+      if (account) {
         let idToken: string | undefined;
         try {
           const response = await instance.acquireTokenSilent({
@@ -163,12 +203,13 @@ const Page = () => {
 
         setSession(result.data);
         router.push(destination);
-      } else if (inProgress === "none" && accounts.length <= 0) {
+      } else {
         router.push("/");
       }
     };
 
     void handleRedirect();
+    return () => controller.abort();
   }, [instance, accounts, inProgress, router, setSession, session, loading]);
 
   if (loginError) {
