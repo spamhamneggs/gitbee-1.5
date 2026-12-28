@@ -190,7 +190,7 @@ const Page = () => {
 
   const currentProject = loadedCourseKey === courseKey ? projectDetail[0] : undefined;
   const detail = currentProject?.projectDetail;
-  const gallery = currentProject?.galleries?.filter((file: any) => file?.image) ?? [];
+  const gallery = currentProject?.galleries?.filter((file: any) => file?.image?.trim()) ?? [];
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 pb-12 pt-24 sm:px-8 sm:pt-28 lg:px-12">
@@ -323,8 +323,8 @@ const Page = () => {
                       {categories?.find((category: any) => category?.id === detail.category_id)?.name}
                     </p>
                   </div>
-                  {detail.thumbnail && (
-                    <Image src={detail.thumbnail} width={160} height={160} alt={`${detail.title} project cover`} unoptimized className="h-20 w-20 shrink-0 rounded-lg border border-slate-100 bg-slate-50 object-contain sm:h-28 sm:w-28" />
+                  {detail.thumbnail?.trim() && (
+                    <Image src={detail.thumbnail.trim()} width={160} height={160} alt={`${detail.title} project cover`} unoptimized className="h-20 w-20 shrink-0 rounded-lg border border-slate-100 bg-slate-50 object-contain sm:h-28 sm:w-28" />
                   )}
                 </div>
                 <p className="mt-5 max-w-prose whitespace-pre-wrap text-sm leading-7 text-slate-600">{detail.description}</p>
@@ -357,7 +357,7 @@ const Page = () => {
                     <h3 id="gallery-heading" className="mb-4 text-sm font-semibold text-slate-900">Project gallery</h3>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {gallery.map((file: any, index: number) => (
-                        <Image key={file.id} src={file.image} width={576} height={384} alt={`Project gallery image ${index + 1}`} unoptimized className="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 object-contain" />
+                        <Image key={file.id} src={file.image.trim()} width={576} height={384} alt={`Project gallery image ${index + 1}`} unoptimized className="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 object-contain" />
                       ))}
                     </div>
                   </section>

@@ -221,29 +221,30 @@ test("a missing or unavailable project has a visible error and no broken media",
   }
 });
 
-// Without its own key, an image that appears twice can stay on the page after its project changes.
-test("identical gallery images and covers get their own React keys on every project page", async () => {
-  const image = "data:image/png;base64,AAAA";
-  const project = (id) => ({
-    id, projectDetail: { title: "Twins", thumbnail: "/cover.png" }, projectGroups: [], projectTechnologies: [],
-    galleries: [{ id: id + 1, image }, { id: id + 2, image }],
-  });
-  const load = async () => ({ success: true, data: [project(10), project(20)] });
+// Every page that shows a whole project, opened on the given projects.
+async function* projectPages(projects) {
+  const load = async () => ({ success: true, data: projects });
   const none = async () => ({ success: true, data: [] });
   const routeParams = () => ({ id: "42" });
   const searchParams = () => new URLSearchParams();
+  const courseParams = () => new URLSearchParams({ semester_id: "2026-1", course_code: course.course_code, class_id: course.class });
   const signedIn = () => ({ session: { nim: "001", name: "Student" } });
   const pages = [
     ["components/explore/ProjectDetailComponent.tsx", detailProps, { "@/app/(pages)/explore/actions": { getProjectById: load } }],
-    ["components/course-lecturer/PreviewDetailComponent.tsx", { selectedPreviewProject: project(10) }],
-    ["components/dashboard-scc/ProjectDetailScc.tsx", { selectedDetailProject: project(10) }, { "@/app/(pages)/(scc)/dashboard-scc/actions": {} }],
-    ["components/dashboard-hop/ProjectDetailHop.tsx", { selectedDetailProject: project(10) }, { "@/app/(pages)/(hop)/dashboard-hop/actions": {} }],
+    ["components/course-lecturer/PreviewDetailComponent.tsx", { selectedPreviewProject: projects[0] }],
+    ["components/dashboard-scc/ProjectDetailScc.tsx", { selectedDetailProject: projects[0] }, { "@/app/(pages)/(scc)/dashboard-scc/actions": {} }],
+    ["components/dashboard-hop/ProjectDetailHop.tsx", { selectedDetailProject: projects[0] }, { "@/app/(pages)/(hop)/dashboard-hop/actions": {} }],
     ["(pages)/(admin)/detail-admin-project/[id]/page.tsx", {}, {
       "next/navigation": { useParams: routeParams },
       "./actions": { getAllCategory: none, getAllMajor: none, getAllTech: none, getProjectDetail: load },
     }],
     ["(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
       "./action": { getAllSemester: none, getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }), getHistoryByLecturer: async () => ({ success: true, data: listPage((await load()).data) }) },
+    }],
+    ["(pages)/(student)/course/page.tsx", {}, {
+      "./actions": { getProjectDetail: async () => ({ success: true, data: { updatedProjects: projects } }), getAllCategory: none, getAllTech: none },
+      "../../explore/actions": { getAllMajor: none }, "../dashboard/action": { getTranscationByStudent: async () => ({ success: true, data: [course] }) },
+      "next/navigation": { useSearchParams: courseParams },
     }],
     ["(pages)/(student)/profile/page.tsx", {}, {
       "./actions": { getCurrStudentProject: load }, "@/app/context/AuthContext": { useAuth: signedIn },
@@ -254,9 +255,24 @@ test("identical gallery images and covers get their own React keys on every proj
   ];
   for (const [path, props, imports] of pages) {
     const page = await harness(path, props, imports);
-    await page.settle();
-    elements(page.render()).find((node) => node.type === "div" && text(node).trim() === "Preview")?.props.onClick();
-    const tree = page.render();
+    try {
+      await page.settle();
+      elements(page.render()).find((node) => node.type === "div" && text(node).trim() === "Preview")?.props.onClick();
+      yield [path, page.render()];
+    } finally {
+      page.unmount();
+    }
+  }
+}
+
+// Without its own key, an image that appears twice can stay on the page after its project changes.
+test("identical gallery images and covers get their own React keys on every project page", async () => {
+  const image = "data:image/png;base64,AAAA";
+  const project = (id) => ({
+    id, projectDetail: { title: "Twins", thumbnail: "/cover.png" }, projectGroups: [], projectTechnologies: [],
+    galleries: [{ id: id + 1, image }, { id: id + 2, image }],
+  });
+  for await (const [path, tree] of projectPages([project(10), project(20)])) {
     const keysOf = (src) => elements(tree).filter((node) => node.type === "Image" && node.props.src === src).map((node) => node.key);
     const profile = path.includes("/profile/");
     assert.deepEqual(keysOf(image), profile ? [11, 12, 21, 22] : [11, 12], path);
@@ -264,15 +280,28 @@ test("identical gallery images and covers get their own React keys on every proj
       const projects = elements(tree).filter((node) => node.type === "div" && elements(node.props.children).some((child) => child.props.src === "/cover.png") && node.key !== undefined);
       assert.deepEqual(projects.map((node) => node.key), [10, 20], path);
     }
-    page.unmount();
+  }
+});
+
+// In development, next/image throws on a source with a space at either end.
+test("every project page leaves out images without a source and trims the others", async () => {
+  for (const [thumbnail, cover] of [[" ", []], [" /cover.png ", ["/cover.png"]]]) {
+    const project = {
+      id: 10, projectDetail: { title: "Bare", thumbnail }, projectGroups: [], projectTechnologies: [],
+      galleries: [{ id: 1, image: "" }, { id: 2 }, { id: 3, image: " " }, { id: 4, image: " /valid.png\n" }],
+    };
+    for await (const [path, tree] of projectPages([project])) {
+      const images = elements(tree).filter((node) => node.type === "Image" && node.props.alt !== "Profile photo");
+      assert.deepEqual(images.map((node) => node.props.src), [...cover, "/valid.png"], path);
+    }
   }
 });
 
 test("project cards omit an absent thumbnail and preserve valid media", async () => {
-  for (const image of [undefined, "", " ", "/valid.png"]) {
+  for (const image of [undefined, "", " ", "/valid.png", " /valid.png "]) {
     const card = await harness("components/Card.tsx", { image, title: "Project", developers: [], delay: 0 });
     const images = elements(card.render()).filter((node) => node.type === "Image");
-    assert.equal(images.length, image === "/valid.png" ? 1 : 0);
+    assert.deepEqual(images.map((node) => node.props.src), image?.trim() ? ["/valid.png"] : []);
   }
 });
 
