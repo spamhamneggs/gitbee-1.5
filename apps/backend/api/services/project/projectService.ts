@@ -325,11 +325,12 @@ export default class ProjectService {
                     { projectGroups: { some: { student_binusian_id: { contains: params.search } } } }
                 ]
             }),
-            ...(params.categoryFilter && {
-                projectDetail: { category_id: Number(params.categoryFilter) }
-            }),
-            ...(params.majorFilter && {
-                projectDetail: { major_id: Number(params.majorFilter) }
+            // One object for both: a second projectDetail would replace the first.
+            ...((params.categoryFilter || params.majorFilter) && {
+                projectDetail: {
+                    ...(params.categoryFilter && { category_id: Number(params.categoryFilter) }),
+                    ...(params.majorFilter && { major_id: Number(params.majorFilter) })
+                }
             }),
             ...(params.technologyFilter && {
                 projectTechnologies: { some: { technology_id: Number(params.technologyFilter) } }
