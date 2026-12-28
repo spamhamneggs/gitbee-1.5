@@ -159,7 +159,7 @@ function PreviewDetailComponent(props: PreviewDetailProps) {
                     className="w-full rounded-md"
                     /> */}
               {props.selectedPreviewProject?.projectDetail?.thumbnail?.trim() && <Image
-                src={props.selectedPreviewProject?.projectDetail?.thumbnail}
+                src={props.selectedPreviewProject.projectDetail.thumbnail.trim()}
                 width={800}
                 height={500}
                 alt="Project thumbnail"
@@ -172,7 +172,7 @@ function PreviewDetailComponent(props: PreviewDetailProps) {
             {props.selectedPreviewProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
                 key={gallery?.id}
-                src={gallery?.image}
+                src={gallery.image.trim()}
                 width={576}
                 height={384}
                 alt="Gallery image"

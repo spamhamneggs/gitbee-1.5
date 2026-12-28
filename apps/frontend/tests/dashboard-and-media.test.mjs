@@ -227,6 +227,7 @@ async function* projectPages(projects) {
   const none = async () => ({ success: true, data: [] });
   const routeParams = () => ({ id: "42" });
   const searchParams = () => new URLSearchParams();
+  const courseParams = () => new URLSearchParams({ semester_id: "2026-1", course_code: course.course_code, class_id: course.class });
   const signedIn = () => ({ session: { nim: "001", name: "Student" } });
   const pages = [
     ["components/explore/ProjectDetailComponent.tsx", detailProps, { "@/app/(pages)/explore/actions": { getProjectById: load } }],
@@ -240,6 +241,11 @@ async function* projectPages(projects) {
     ["(pages)/(lecturer)/history-lecturer/page.tsx", {}, {
       "./action": { getAllSemester: none, getCurrentSemester: async () => ({ success: true, data: { SemesterId: "2026-1" } }), getHistoryByLecturer: async () => ({ success: true, data: listPage((await load()).data) }) },
     }],
+    ["(pages)/(student)/course/page.tsx", {}, {
+      "./actions": { getProjectDetail: async () => ({ success: true, data: { updatedProjects: projects } }), getAllCategory: none, getAllTech: none },
+      "../../explore/actions": { getAllMajor: none }, "../dashboard/action": { getTranscationByStudent: async () => ({ success: true, data: [course] }) },
+      "next/navigation": { useSearchParams: courseParams },
+    }],
     ["(pages)/(student)/profile/page.tsx", {}, {
       "./actions": { getCurrStudentProject: load }, "@/app/context/AuthContext": { useAuth: signedIn },
     }],
@@ -249,10 +255,13 @@ async function* projectPages(projects) {
   ];
   for (const [path, props, imports] of pages) {
     const page = await harness(path, props, imports);
-    await page.settle();
-    elements(page.render()).find((node) => node.type === "div" && text(node).trim() === "Preview")?.props.onClick();
-    yield [path, page.render()];
-    page.unmount();
+    try {
+      await page.settle();
+      elements(page.render()).find((node) => node.type === "div" && text(node).trim() === "Preview")?.props.onClick();
+      yield [path, page.render()];
+    } finally {
+      page.unmount();
+    }
   }
 }
 
@@ -274,23 +283,25 @@ test("identical gallery images and covers get their own React keys on every proj
   }
 });
 
-test("no project page renders a cover or gallery image without a source", async () => {
-  const project = {
-    id: 10, projectDetail: { title: "Bare", thumbnail: " " }, projectGroups: [], projectTechnologies: [],
-    galleries: [{ id: 1, image: "" }, { id: 2 }, { id: 3, image: "/valid.png" }],
-  };
-  for await (const [path, tree] of projectPages([project])) {
-    const sources = elements(tree).filter((node) => node.type === "Image").map((node) => node.props.src);
-    assert.ok(sources.includes("/valid.png"), path);
-    assert.deepEqual(sources.filter((src) => !src?.trim()), [], path);
+// In development, next/image throws on a source with a space at either end.
+test("every project page leaves out images without a source and trims the others", async () => {
+  for (const [thumbnail, cover] of [[" ", []], [" /cover.png ", ["/cover.png"]]]) {
+    const project = {
+      id: 10, projectDetail: { title: "Bare", thumbnail }, projectGroups: [], projectTechnologies: [],
+      galleries: [{ id: 1, image: "" }, { id: 2 }, { id: 3, image: " " }, { id: 4, image: " /valid.png\n" }],
+    };
+    for await (const [path, tree] of projectPages([project])) {
+      const images = elements(tree).filter((node) => node.type === "Image" && node.props.alt !== "Profile photo");
+      assert.deepEqual(images.map((node) => node.props.src), [...cover, "/valid.png"], path);
+    }
   }
 });
 
 test("project cards omit an absent thumbnail and preserve valid media", async () => {
-  for (const image of [undefined, "", " ", "/valid.png"]) {
+  for (const image of [undefined, "", " ", "/valid.png", " /valid.png "]) {
     const card = await harness("components/Card.tsx", { image, title: "Project", developers: [], delay: 0 });
     const images = elements(card.render()).filter((node) => node.type === "Image");
-    assert.equal(images.length, image === "/valid.png" ? 1 : 0);
+    assert.deepEqual(images.map((node) => node.props.src), image?.trim() ? ["/valid.png"] : []);
   }
 });
 

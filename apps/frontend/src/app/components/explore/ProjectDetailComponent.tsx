@@ -172,7 +172,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
             </div>
             <div className="w-1/3">
               {detailProject?.projectDetail?.thumbnail?.trim() && <Image
-                src={detailProject.projectDetail.thumbnail}
+                src={detailProject.projectDetail.thumbnail.trim()}
                 width={800}
                 height={500}
                 alt="Project thumbnail"
@@ -185,7 +185,7 @@ function ProjectDetailComponent(props: ProjectDetailProps) {
             {detailProject?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
               <Image
                 key={gallery?.id}
-                src={gallery.image}
+                src={gallery.image.trim()}
                 width={576}
                 height={384}
                 alt="Gallery image"

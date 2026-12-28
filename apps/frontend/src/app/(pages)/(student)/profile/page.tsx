@@ -69,7 +69,7 @@ const Page = () => {
               {project?.projectDetail?.description}
             </h3>
             {project?.projectDetail?.thumbnail?.trim() && <Image
-              src={project.projectDetail.thumbnail}
+              src={project.projectDetail.thumbnail.trim()}
               width={1280}
               height={720}
               alt="Project thumbnail"
@@ -81,7 +81,7 @@ const Page = () => {
               {project?.galleries?.filter((gallery: any) => gallery?.image?.trim()).map((gallery: any) => (
                 <Image
                   key={gallery?.id}
-                  src={gallery?.image}
+                  src={gallery.image.trim()}
                   width={1280}
                   height={320}
                   alt="Gallery image"
