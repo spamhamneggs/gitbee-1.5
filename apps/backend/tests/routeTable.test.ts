@@ -148,18 +148,24 @@ describe("API route table", () => {
     const users = prisma.user as Record<"findUnique", unknown>;
     const { findUnique } = users;
     t.after(() => { users.findUnique = findUnique; });
+    const adminRoutes = routeTable.filter((route) => route.includes("/admin/"));
+    assert.ok(adminRoutes.length > 0);
     const account = { id: 7, email: "user@example.com", name: "User", binusian_id: null, credential_version: 0 };
+    const staff = { ...account, user_type: "staff", student_id: null, lecturer_code: "D0001" };
     for (const user of [
       { ...account, role: "Student", user_type: "student", student_id: "2702000001", lecturer_code: null },
-      { ...account, role: "Lecturer", user_type: "staff", student_id: null, lecturer_code: "D0001" },
+      { ...staff, role: "Lecturer" },
+      { ...staff, role: "SCC" },
+      { ...staff, role: "HoP" },
     ]) {
       users.findUnique = async () => user;
       const cookie = `${sessionCookieName()}=${createLocalToken(user).token}`;
-      for (const entry of routeTable.filter((route) => route.includes("/admin/"))) {
+      for (const entry of adminRoutes) {
         const [method, path] = entry.split(" ", 2);
         const call = request(app)[method!.toLowerCase() as "get" | "post" | "patch" | "delete"](`/api${path}`).set("Cookie", cookie);
         const response = method === "GET" ? await call : await call.send({});
         assert.equal(response.status, 403, `${entry} accepted a ${user.role}`);
+        assert.equal(response.body.errors, "Forbidden", `${entry} refused a ${user.role}, but not for the role`);
       }
     }
   });
