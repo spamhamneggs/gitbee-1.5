@@ -109,11 +109,28 @@ describe("CSV parsing and row validation", () => {
     );
   });
 
+  it("asks for the header, not about quotes, when the first line has no template columns", async () => {
+    const row = 'TY23-1;Ada;ada@example.com;;Lecturer;"COMP;MATH";';
+    for (const file of [
+      `${row}\n`,
+      `kode;nama;surel;id;peran;jurusan;sandi\n${row}secret\n`,
+      'TY23-1,Ada,ada@example.com,,Lecturer,"COMP;MATH",\n',
+      "lecturer_code,note;password;password\nTY23-1,x\n",
+    ]) {
+      await assert.rejects(
+        parseAndValidateCsvBuffer(Buffer.from(file), "staff"),
+        /^CsvParsingError: Missing required CSV columns: .*major_codes, password\. The file's first line must name every column/,
+        file
+      );
+    }
+  });
+
   it("matches header names in any case, with spaces or hyphens for underscores", async () => {
     for (const header of [
       "lecturer_code,name,email,binusian_id,role,major_codes,Password",
       staffHeaders.toUpperCase(),
       '"Lecturer Code",Name,Email,Binusian-ID,Role,Major  Codes, Password\u200B',
+      "lecturer_ code,name,email,binusian__id,role,major - codes,password",
     ]) {
       for (const delimiter of [",", ";"]) {
         const result = await parseAndValidateCsvBuffer(

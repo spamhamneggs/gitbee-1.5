@@ -128,7 +128,7 @@ function formatIssues(issues: z.core.$ZodIssue[]): string {
 // header belongs to an extra column and keeps its own name.
 function toTemplateColumn(header: string, columns: string[]): string {
   const visible = header.replace(/\p{Cf}/gu, "");
-  const name = visible.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const name = visible.trim().toLowerCase().replace(/[\s_-]+/g, "_");
   return columns.includes(name) ? name : visible;
 }
 
@@ -150,18 +150,24 @@ export async function parseCsvBufferWithSchema<
   let invalidFieldLengthRows = 0;
 
   // Excel uses semicolons in some locales. Take the separator that finds more of
-  // the template's columns in the header. Data cells don't count: a semicolon
-  // there may be part of a major-code list.
+  // the template's columns in the first line or, if neither finds any, the one
+  // that makes more fields. Later lines don't count: a semicolon there may be
+  // part of a major-code list.
   const columns = Object.keys(schema.shape);
-  const columnsFoundWith = (delimiter: string) => {
+  const splitFirstLine = (delimiter: string) => {
     try {
-      const [header = []]: string[][] = parseRecord(buffer, { delimiter, bom: true, trim: true, skip_empty_lines: true, to: 1 });
-      return header.filter((name) => columns.includes(toTemplateColumn(name, columns))).length;
+      const [fields = []]: string[][] = parseRecord(buffer, { delimiter, bom: true, trim: true, skip_empty_lines: true, to: 1 });
+      const names = fields.map((field) => toTemplateColumn(field, columns));
+      return { found: columns.filter((column) => names.includes(column)).length, fields: fields.length };
     } catch {
-      return 0; // The parser below reports the CSV syntax error.
+      return { found: 0, fields: 0 }; // The parser below reports the CSV syntax error.
     }
   };
-  const delimiter = columnsFoundWith(";") > columnsFoundWith(",") ? ";" : ",";
+  const comma = splitFirstLine(",");
+  const semicolon = splitFirstLine(";");
+  const delimiter =
+    semicolon.found > comma.found ||
+    (comma.found === 0 && semicolon.fields > comma.fields) ? ";" : ",";
 
   const parser = parse({
     delimiter,
@@ -223,19 +229,20 @@ export async function parseCsvBufferWithSchema<
     throw new CsvParsingError("CSV file must include a header row");
   }
 
+  // Checked before duplicates: without a header line, those would be data cells.
+  const missingColumns = columns.filter((column) => !headers.includes(column));
+  if (missingColumns.length > 0) {
+    throw new CsvParsingError(
+      `Missing required CSV columns: ${missingColumns.join(", ")}. The file's first line must name every column of the template.`
+    );
+  }
+
   const duplicatedColumns = headers.filter(
     (header, index) => headers.indexOf(header) !== index
   );
   if (duplicatedColumns.length > 0) {
     throw new CsvParsingError(
       `Duplicate CSV columns: ${[...new Set(duplicatedColumns)].join(", ")}`
-    );
-  }
-
-  const missingColumns = columns.filter((column) => !headers.includes(column));
-  if (missingColumns.length > 0) {
-    throw new CsvParsingError(
-      `Missing required CSV columns: ${missingColumns.join(", ")}. The file's first line must name every column of the template.`
     );
   }
 
