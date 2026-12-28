@@ -13,7 +13,8 @@ const msalConfig: Configuration = {
       process.env.NEXT_PUBLIC_POST_LOGOUT_REDIRECT_URI || "",
   },
   cache: {
-    cacheLocation: process.env.NEXT_PUBLIC_CACHE_LOCATION || "",
+    // Given "", MSAL would forget its accounts on every page load.
+    cacheLocation: process.env.NEXT_PUBLIC_CACHE_LOCATION || "sessionStorage",
   },
   system: {
     // MSAL 5.32 turned this on by default: sign-in through Windows for browsers
