@@ -165,12 +165,32 @@ Use the root `.env` as the shared source of truth for this monorepo.
 - **Required secrets (no defaults):** `JWT_SECRET` and `MYSQL_ROOT_PASSWORD` are intentionally left blank in `.env.example` and required by `docker-compose.yml` and `pnpm env:sync`. Generate strong random values before starting the stack:
   - `openssl rand -hex 32` for `JWT_SECRET` (or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
   - `openssl rand -hex 24` for `MYSQL_ROOT_PASSWORD` (hex is URL-safe for `DATABASE_URL`)
-  - In production (`NODE_ENV=production`), the backend fails fast at startup if `JWT_SECRET` is missing, shorter than 32 characters, low-entropy, or a placeholder (`change-me`), or if `DATABASE_URL` has an empty password or the legacy default `admin`. Rotate any secret or password that was previously initialized from older templates.
+  - In production (`NODE_ENV=production`), the backend fails fast at startup if `JWT_SECRET` is missing, shorter than 32 characters, low-entropy, or a placeholder (`change-me`), or if `DATABASE_URL` has an empty password or the legacy default `admin`. To replace values from an older template, see [Moving off the old `admin` password](#moving-off-the-old-admin-password).
 - Backend CORS trusts `WEB_URL`.
 - The session cookie (`COOKIE_NAME`) is httpOnly, `SameSite=Lax` and secure, so page scripts can't read it and browsers send it only over HTTPS. Browsers make an exception for `http://localhost`, so local dev works as is. The env examples name it `__Host-gitbee_token`: with that prefix, browsers refuse a session cookie that another subdomain tries to plant. For another plain-HTTP setup, such as a LAN address or Safari, set `COOKIE_NAME=gitbee_token` and `COOKIE_SECURE=false` (`COOKIE_SECURE` is ignored in production and for a `__Host-` name). The frontend asks `GET /api/auth/session` who is signed in; only its Next proxy reads the cookie, for page redirects.
 - Calls to Bluejack (`BLUEJACK_API`) and Atlantis (`ATLANTIS_API`, Microsoft sign-in only) share one client that gives up on any call after 5 seconds. Within those 5 seconds, a GET that gets a 502, 503 or 504 or loses its connection is tried once more. Semester lookups are cached for an hour, but only answers with the semester fields GitBee reads. After the hour, Bluejack is asked again, and the old answer is still used for as long as those calls fail. A CSV class-transaction or lab-roster import whose semester isn't in the cached list asks Bluejack once more; if Bluejack can't be reached, any rows whose semesters matched the cache still import while unverified term codes are reported per line, and if no usable cache covers the file the import answers `503` rather than rejecting the CSV as malformed. TLS certificates are always verified; if a dev instance uses a private CA, point `EXTERNAL_API_CA_FILE` at its certificate (PEM or DER) to trust it for those calls only, alongside the CAs Node already trusts. The backend won't start if that file has no usable certificate.
 - Frontend calls `${NEXT_PUBLIC_BACKEND_API}` through `apiFetch` (`buildApiUrl` appends a trailing slash if omitted).
 - `NEXT_PUBLIC_*` values are baked in at frontend build time, so rebuild the frontend image after changing them for Docker.
+
+### Moving off the old `admin` password
+
+A `.env` made from an older template has `admin` in `MYSQL_ROOT_PASSWORD`, `DATABASE_URL` and `DATABASE_URL_DOCKER`, and `pnpm env:sync` refuses it in any of the three. MySQL reads `MYSQL_ROOT_PASSWORD` only when its volume is new, so an existing database keeps the old password until you change it there too:
+
+1. In the root `.env`, set new values for `MYSQL_ROOT_PASSWORD` and `JWT_SECRET`, and clear `DATABASE_URL` and `DATABASE_URL_DOCKER`.
+2. Start MySQL and open a prompt with the old password (`admin`):
+
+   ```bash
+   docker compose up -d mysql
+   docker exec -it gitbee-mysql mysql -uroot -p
+   ```
+
+3. Change the password to the new `MYSQL_ROOT_PASSWORD`. This keeps the data:
+
+   ```sql
+   ALTER USER 'root'@'localhost' IDENTIFIED BY '<new>', 'root'@'%' IDENTIFIED BY '<new>';
+   ```
+
+4. Run `pnpm env:sync`, then `docker compose up`.
 
 ### Shared variables
 

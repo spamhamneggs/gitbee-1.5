@@ -44,6 +44,18 @@ describe("required secrets resolution", () => {
     assert.throws(() => resolveRequiredSecrets({ JWT_SECRET: "a".repeat(64), MYSQL_ROOT_PASSWORD: "admin" }), /MYSQL_ROOT_PASSWORD/);
   });
 
+  it("rejects the old admin password in either database URL", () => {
+    const secrets = { JWT_SECRET: "a".repeat(64), MYSQL_ROOT_PASSWORD: "strong-password" };
+    for (const name of ["DATABASE_URL", "DATABASE_URL_DOCKER"]) {
+      for (const password of ["admin", "ADMIN", "%61dmin"]) {
+        assert.throws(
+          () => resolveRequiredSecrets({ ...secrets, [name]: `mysql://root:${password}@localhost:3306/gitbee` }),
+          new RegExp(`^Error: ${name} still`),
+        );
+      }
+    }
+  });
+
   it("derives DATABASE_URL with an encoded password when not explicitly set", () => {
     const resolved = resolveRequiredSecrets({
       JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

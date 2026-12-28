@@ -6,3 +6,6 @@ apps/backend/dist
 **/*.tsbuildinfo
 .turbo
 .env*
+# Holds the real secrets. apps/frontend/.env.local stays in: it has only public
+# values, and the frontend build reads them (e.g. NEXT_PUBLIC_CLIENT_ID).
+apps/backend/.env*

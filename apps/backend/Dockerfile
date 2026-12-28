@@ -42,4 +42,6 @@ COPY --from=build /repo/apps/backend/api/prisma ./apps/backend/api/prisma
 
 EXPOSE 5000
 ENV NODE_ENV=production
-CMD ["pnpm", "--filter", "gitbee_backend", "start"]
+# Not `pnpm start`: when the base image's pnpm differs from the version pinned in
+# package.json, pnpm downloads the pinned one on every container start.
+CMD ["node", "apps/backend/dist/index.js"]

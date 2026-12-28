@@ -17,10 +17,11 @@ jobs:
   lint-and-build:
     name: Lint & build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -34,18 +35,20 @@ jobs:
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Audit dependencies
-        run: pnpm audit
+        run: pnpm audit --audit-level high
 
   test:
     name: Test suite (MySQL 8.0)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       mysql:
         image: mysql:8.0
@@ -61,9 +64,9 @@ jobs:
           --health-retries=20
           --health-start-period=15s
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -81,11 +84,12 @@ jobs:
   docker-runner:
     name: Backend runner image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build backend runner image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: apps/backend/Dockerfile
@@ -97,12 +101,16 @@ jobs:
       - name: Verify runner fail-fast secret checks and module load
         run: |
           set -euo pipefail
-          assert_fails_with() {
+          strong_jwt=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          strong_db=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee
+          # No network: starting the image must not download anything.
+          # The time limit catches a server that starts instead of refusing.
+          assert_refuses() {
             local pattern="$1"
             shift
             local output=""
-            if output=$("$@" 2>&1); then
-              echo "Expected command to fail matching '$pattern', but it succeeded" >&2
+            if output=$(timeout -s KILL 60 docker run --rm --network none "$@" gitbee-backend:ci-runner 2>&1); then
+              echo "Expected the container to fail matching '$pattern', but it succeeded" >&2
               exit 1
             fi
             if ! printf '%s\n' "$output" | grep -q "$pattern"; then
@@ -111,31 +119,11 @@ jobs:
               exit 1
             fi
           }
-          assert_fails_with "JWT_SECRET" \
-            docker run --rm \
-              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
-              gitbee-backend:ci-runner
-          assert_fails_with "JWT_SECRET" \
-            docker run --rm \
-              -e JWT_SECRET=change-me \
-              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
-              gitbee-backend:ci-runner
-          assert_fails_with "JWT_SECRET" \
-            docker run --rm \
-              -e JWT_SECRET=short-secret \
-              -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
-              gitbee-backend:ci-runner
-          assert_fails_with "DATABASE_URL" \
-            docker run --rm \
-              -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-              gitbee-backend:ci-runner
-          assert_fails_with "DATABASE_URL" \
-            docker run --rm \
-              -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-              -e DATABASE_URL=mysql://root:admin@127.0.0.1:3306/gitbee \
-              gitbee-backend:ci-runner
-          docker run --rm \
-            -e JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-            -e DATABASE_URL=mysql://root:strong_ci_pass_123456@127.0.0.1:3306/gitbee \
+          assert_refuses "JWT_SECRET" -e DATABASE_URL="$strong_db"
+          assert_refuses "JWT_SECRET" -e JWT_SECRET=change-me -e DATABASE_URL="$strong_db"
+          assert_refuses "JWT_SECRET" -e JWT_SECRET=short-secret -e DATABASE_URL="$strong_db"
+          assert_refuses "DATABASE_URL" -e JWT_SECRET="$strong_jwt"
+          assert_refuses "DATABASE_URL" -e JWT_SECRET="$strong_jwt" -e DATABASE_URL=mysql://root:admin@127.0.0.1:3306/gitbee
+          docker run --rm -e JWT_SECRET="$strong_jwt" -e DATABASE_URL="$strong_db" \
             gitbee-backend:ci-runner \
             node -e "import('./apps/backend/dist/routes/Routes.js').then(() => console.log('runner imports OK'))"

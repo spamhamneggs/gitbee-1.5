@@ -42,6 +42,14 @@ export function resolveMicrosoftSsoConfig(values) {
   };
 }
 
+function usesDefaultPassword(databaseUrl) {
+  try {
+    return decodeURIComponent(new URL(databaseUrl).password).trim().toLowerCase() === "admin";
+  } catch {
+    return false; // Not a valid URL; the backend refuses it at startup.
+  }
+}
+
 export function resolveRequiredSecrets(values) {
   const jwtSecret = typeof values.JWT_SECRET === "string" ? values.JWT_SECRET.trim() : "";
   if (!jwtSecret || jwtSecret.toLowerCase() === "change-me") {
@@ -59,6 +67,15 @@ export function resolveRequiredSecrets(values) {
       'MYSQL_ROOT_PASSWORD must not use the insecure default "admin". ' +
         'Generate one with `openssl rand -hex 24` or `node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'hex\'))"`.',
     );
+  }
+
+  for (const name of ["DATABASE_URL", "DATABASE_URL_DOCKER"]) {
+    if (usesDefaultPassword(values[name])) {
+      throw new Error(
+        `${name} still uses the insecure default password "admin". Clear it in \`.env\` so it is derived from ` +
+          'MYSQL_ROOT_PASSWORD, and see "Moving off the old `admin` password" in README.md for an existing database.',
+      );
+    }
   }
 
   const explicitDatabaseUrl = typeof values.DATABASE_URL === "string"

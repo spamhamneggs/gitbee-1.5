@@ -1,7 +1,9 @@
 // Task 8.2 (GB-07): fail fast when JWT_SECRET or DATABASE_URL uses missing,
 // default, or weak secrets — especially in production.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
     checkSecretConfig,
@@ -98,5 +100,33 @@ describe("checkSecretConfig", () => {
             JWT_SECRET: "short",
             DATABASE_URL: strongDb,
         }), /JWT_SECRET/);
+    });
+});
+
+describe("server startup", () => {
+    const start = (env: Record<string, string>) => spawnSync(
+        process.execPath,
+        ["--import", "tsx", "api/index.ts"],
+        {
+            cwd: path.join(import.meta.dirname, ".."),
+            env: { ...process.env, NODE_ENV: "production", PORT: "0", ...env },
+            encoding: "utf8",
+            // A server that starts instead of refusing would never exit.
+            timeout: 60_000,
+        },
+    );
+    const strongJwt = randomBytes(32).toString("hex");
+    const strongDb = `mysql://root:${randomBytes(24).toString("hex")}@127.0.0.1:3306/gitbee`;
+
+    it("refuses a weak JWT_SECRET", () => {
+        const result = start({ JWT_SECRET: "short-secret", DATABASE_URL: strongDb });
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, /JWT_SECRET must be at least/);
+    });
+
+    it("refuses the old admin database password", () => {
+        const result = start({ JWT_SECRET: strongJwt, DATABASE_URL: "mysql://root:admin@127.0.0.1:3306/gitbee" });
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, /DATABASE_URL must not use/);
     });
 });
