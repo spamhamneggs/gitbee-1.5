@@ -31,7 +31,7 @@ All of these routes need an admin session: the session cookie (`COOKIE_NAME`, se
 - UTF-8 only (in Excel, Save As "CSV UTF-8"). A UTF-8 BOM is fine.
 - The content is checked too: PDF, ZIP/XLSX, XLS, images and executables are rejected even when named `.csv`, as are control characters and broken quoting.
 
-**Columns.** The first row is the header. Columns are matched by name, so their order doesn't matter and extra columns are ignored. Values are trimmed and blank lines are skipped.
+**Columns.** The first row is the header. Columns are matched by name, so their order doesn't matter and extra columns are ignored. The names match in any case, and a space or hyphen counts as an underscore (`Password`, `Lecturer Code`). Values are trimmed and blank lines are skipped.
 
 | File | Columns |
 | --- | --- |

@@ -136,7 +136,8 @@ function CsvImporter({
         <DialogDescription className="sr-only">
           {description}
         </DialogDescription>
-        <div className="flex justify-between items-center gap-4">
+        {/* pr-8 keeps the link out from under the dialog's close button. */}
+        <div className="flex justify-between items-center gap-4 pr-8">
           <h2 className="text-xl font-medium">{title}</h2>
           <Link
             href={current.template}

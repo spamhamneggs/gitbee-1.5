@@ -55,6 +55,16 @@ unreachable, the header keeps the session and shows an error. A
 Microsoft sign-out failure after app logout is reported outside the signed-in
 popover, which is already gone.
 
+MSAL returns to the page where a login started unless told otherwise, but only
+`/login/microsoft` exchanges Microsoft's answer for a GitBee session. The
+header's Login button and the landing page's "Submit a project" therefore use
+`MICROSOFT_LOGIN_REQUEST` (`lib/auth.ts`), which names that page. The page signs
+in the account Microsoft just returned and makes it MSAL's active account: MSAL
+remembers every account picked in the tab, so the first one can be someone
+else's. An error from Microsoft is shown and signs nobody in. Sign-in through
+Windows accounts (MSAL's platform broker, on by default since 5.32) is switched
+off in `MsalProviderWrapper.tsx`.
+
 ## Session cookie (task 5.9)
 
 The backend sets the session cookie under `COOKIE_NAME` (`gitbee_token` when
@@ -249,14 +259,19 @@ before every upload parser in the API, nested routers included.
 bodyless posts from another subdomain change nothing on any POST route under
 each role's session, and that nothing in `api/` parses a form body. The
 frontend's `tests/auth-routes.test.mjs` checks that only the Next proxy reads
-or decodes the cookie. Session responses and requests use `no-store`. Tests
-need no Microsoft account or running database; the existing optional MySQL
-suites still require `TEST_DATABASE_URL`.
+or decodes the cookie. `tests/microsoft-login.test.mjs`,
+`tests/role-switch.test.mjs` and `tests/login-redirect.test.mjs` check where the
+Login buttons ask Microsoft to return, which account is signed in, that an error
+from Microsoft signs nobody in, and that sign-in through Windows is off. Session
+responses and requests use `no-store`. Tests need no Microsoft account or running
+database; the existing optional MySQL suites still require `TEST_DATABASE_URL`.
 
 For a manual check, sign in through either method, switch an assigned role,
 reload to confirm identity restoration, and log out. Confirm the cookie is
 removed and reloading stays signed out. In the browser's developer tools, the
 cookie should show HttpOnly, Secure and SameSite=Lax, and `document.cookie`
-should not include it. For SSO, also switch roles in a new tab with an
-empty MSAL cache. With the backend unavailable, confirm bootstrap stops loading
-and Retry restores the session when the backend returns.
+should not include it. For SSO, start from the landing page with the production
+login (`NEXT_PUBLIC_ENABLE_LOCAL_LOGIN=false`), also after picking an account
+without GitBee access first, and switch roles in a new tab with an empty MSAL
+cache. With the backend unavailable, confirm bootstrap stops loading and Retry
+restores the session when the backend returns.

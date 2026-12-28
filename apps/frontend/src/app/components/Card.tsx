@@ -14,7 +14,7 @@ const Card: React.FC<CardProps> = ({ image, title, developers, delay, classStyle
   return (
     <motion.div className={`w-full ${classStyle == "full-parent-content" ? "max-w-full" : "max-w-96"} h-[25rem] bg-white border rounded-lg shadow-xs hover:shadow-lg flex flex-col justify-center gap-4 overflow-hidden px-4 cursor-pointer hover:-translate-y-3 transition-transform duration-300 ease-in-out`}>
       {image?.trim() ? <Image
-        src={image}
+        src={image.trim()}
         width={384}
         height={288}
         alt={title}
