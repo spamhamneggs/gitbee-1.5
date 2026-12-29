@@ -36,16 +36,16 @@ const courseId = `LC-${run}`;
 
 const { Submitted, Graded, Reviewed, Finalized } = ProjectStatus;
 // Project 0 is the oldest. The lists below name projects by their position here.
-const specs: { status: number; grade?: number; recommended?: number; outstanding?: number; elsewhere?: "major" | "semester" }[] = [
+const specs: { status: number; grade?: number; recommended?: number; outstanding?: number; elsewhere?: "major" | "semester"; otherCategory?: boolean }[] = [
   { status: Submitted }, { status: Submitted }, { status: Submitted },
-  { status: Graded, grade: 3 }, { status: Graded, grade: 5 }, { status: Graded, grade: 4 }, { status: Graded, grade: 5 },
+  { status: Graded, grade: 3, otherCategory: true }, { status: Graded, grade: 5 }, { status: Graded, grade: 4, otherCategory: true }, { status: Graded, grade: 5 },
   { status: Reviewed, grade: 5, recommended: 1 }, { status: Reviewed, grade: 4, recommended: 1 },
   { status: Reviewed, grade: 5, recommended: 1 }, { status: Reviewed, grade: 4, recommended: 0 },
   { status: Finalized, grade: 5, recommended: 1, outstanding: 0 },
   { status: Finalized, grade: 5, recommended: 1, outstanding: 1 },
   { status: Finalized, grade: 5, recommended: 1, outstanding: 1 },
   { status: Reviewed, grade: 4, recommended: 1, elsewhere: "major" },
-  { status: Finalized, grade: 5, recommended: 1, outstanding: 0, elsewhere: "major" },
+  { status: Finalized, grade: 5, recommended: 1, outstanding: 0, elsewhere: "major", otherCategory: true },
   { status: Graded, grade: 4, elsewhere: "semester" },
   { status: Reviewed, grade: 4, recommended: 1, elsewhere: "semester" },
   { status: Finalized, grade: 5, recommended: 1, outstanding: 0, elsewhere: "semester" },
@@ -56,6 +56,7 @@ type Role = "Admin" | "Lecturer" | "SCC" | "HoP";
 const tokens = new Map<Role, string>();
 const userIds: number[] = [];
 let categoryId = 0;
+let otherCategoryId = 0;
 let majorId = 0;
 let otherMajorId = 0;
 let technologyId = 0;
@@ -91,6 +92,9 @@ const inMajor = () => ({ semester_id: semesterId, major_id: majorId });
 // Best grade first in every graded list, and among equals the newest first.
 const lists: List[] = [
   { name: "Explore", path: "all", query: () => ({ search: `Lists ${run}` }), expected: [13, 12, 18, 15, 11, 9, 7, 17, 14, 8, 10, 6, 4, 16, 5, 3] },
+  { name: "Explore, one category", path: "all", query: () => ({ categoryFilter: otherCategoryId }), expected: [15, 5, 3] },
+  { name: "Explore, one major", path: "all", query: () => ({ majorFilter: otherMajorId }), expected: [15, 14] },
+  { name: "Explore, one category in one major", path: "all", query: () => ({ categoryFilter: otherCategoryId, majorFilter: majorId }), expected: [5, 3] },
   { name: "admin, submitted", path: "admin/dashboard", role: "Admin", query: () => ({ ...inSemester(), list: "submitted" }), expected: [2, 1, 0] },
   { name: "admin, graded", path: "admin/dashboard", role: "Admin", query: () => ({ ...inSemester(), list: "graded" }), expected: [6, 4, 5, 3] },
   { name: "admin, reviewed", path: "admin/dashboard", role: "Admin", query: () => ({ ...inSemester(), list: "reviewed" }), expected: [9, 7, 14, 10, 8] },
@@ -107,6 +111,7 @@ before(async () => {
   if (!databaseUrl) return;
   await ensureProjectStatuses(prisma);
   categoryId = (await prisma.category.create({ data: { name: `category-${run}` } })).id;
+  otherCategoryId = (await prisma.category.create({ data: { name: `other-category-${run}` } })).id;
   majorId = (await prisma.major.create({ data: { name: `major-${run}` } })).id;
   otherMajorId = (await prisma.major.create({ data: { name: `other-major-${run}` } })).id;
   technologyId = (await prisma.technology.create({ data: { name: `technology-${run}` } })).id;
@@ -119,14 +124,14 @@ before(async () => {
     } });
   }
   // One after the other, so a later project has a higher id.
-  for (const [position, { status, grade, recommended, outstanding, elsewhere }] of specs.entries()) {
+  for (const [position, { status, grade, recommended, outstanding, elsewhere, otherCategory }] of specs.entries()) {
     const nim = `LN-${run}-${position}`;
     await prisma.project.create({ data: {
       lecturer_id: lecturerCode, student_leader_id: nim, is_disable: 0,
       projectDetail: { create: {
         title: titleOf(position), semester_id: elsewhere === "semester" ? otherSemesterId : semesterId,
         course_id: courseId, class: "L01", group: position + 1,
-        status_id: status, category_id: categoryId, major_id: elsewhere === "major" ? otherMajorId : majorId,
+        status_id: status, category_id: otherCategory ? otherCategoryId : categoryId, major_id: elsewhere === "major" ? otherMajorId : majorId,
         github_link: "", project_link: "", documentation: "", description: "", thumbnail: "",
       } },
       projectGroups: { create: { student_id: nim, student_name: nim, student_binusian_id: nim } },
@@ -147,7 +152,7 @@ after(async () => {
     await prisma.hoPMajor.deleteMany({ where: { major_id: majorId } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.major.deleteMany({ where: { id: { in: [majorId, otherMajorId] } } });
-    await prisma.category.deleteMany({ where: { id: categoryId } });
+    await prisma.category.deleteMany({ where: { id: { in: [categoryId, otherCategoryId] } } });
     await prisma.technology.deleteMany({ where: { id: technologyId } });
   }
   await prisma.$disconnect();
@@ -210,7 +215,8 @@ describe("paged project lists against MySQL", {
       for (const { lecturer_name, projectDetail } of (await read(list)).items) {
         const { major_name, category_name, course_name } = projectDetail;
         assert.deepEqual({ lecturer_name, major_name, category_name, course_name }, {
-          lecturer_name: `Lecturer ${run}`, category_name: `category-${run}`,
+          lecturer_name: `Lecturer ${run}`,
+          category_name: projectDetail.category_id === categoryId ? `category-${run}` : `other-category-${run}`,
           major_name: projectDetail.major_id === majorId ? `major-${run}` : `other-major-${run}`,
           course_name: "Computing", // the name of the course's first class
         }, list.name);
