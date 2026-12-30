@@ -127,3 +127,10 @@ jobs:
           docker run --rm -e JWT_SECRET="$strong_jwt" -e DATABASE_URL="$strong_db" \
             gitbee-backend:ci-runner \
             node -e "import('./apps/backend/dist/routes/Routes.js').then(() => console.log('runner imports OK'))"
+          # As PID 1, the server must stop on SIGTERM itself (exit 0), not be killed (137).
+          cid=$(docker run -d --network none -e JWT_SECRET="$strong_jwt" -e DATABASE_URL="$strong_db" gitbee-backend:ci-runner)
+          timeout 60 sh -c "until docker logs $cid 2>&1 | grep -q 'Application is running'; do sleep 1; done"
+          docker stop -t 5 "$cid"
+          code=$(docker inspect -f '{{.State.ExitCode}}' "$cid")
+          docker rm "$cid"
+          test "$code" = 0

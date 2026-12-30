@@ -1,7 +1,8 @@
 // Task 8.2 (GB-07): fail fast when JWT_SECRET or DATABASE_URL uses missing,
 // default, or weak secrets — especially in production.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -128,5 +129,22 @@ describe("server startup", () => {
         const result = start({ JWT_SECRET: strongJwt, DATABASE_URL: "mysql://root:admin@127.0.0.1:3306/gitbee" });
         assert.equal(result.status, 1, result.stdout + result.stderr);
         assert.match(result.stderr, /DATABASE_URL must not use/);
+    });
+
+    it("exits cleanly on SIGTERM", { timeout: 60_000 }, async () => {
+        const child = spawn(process.execPath, ["--import", "tsx", "api/index.ts"], {
+            cwd: path.join(import.meta.dirname, ".."),
+            env: { ...process.env, NODE_ENV: "production", PORT: "0", JWT_SECRET: strongJwt, DATABASE_URL: strongDb },
+        });
+        const exited = once(child, "exit");
+        let output = "";
+        child.stderr.on("data", (chunk) => { output += chunk; });
+        await new Promise<void>((resolve) => child.stdout.on("data", (chunk) => {
+            output += chunk;
+            if (output.includes("Application is running")) resolve();
+        }));
+        child.kill("SIGTERM");
+        // Exit code 0, not death by signal: the handler closed the server itself.
+        assert.deepEqual(await exited, [0, null], output);
     });
 });

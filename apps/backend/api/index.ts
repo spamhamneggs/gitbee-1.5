@@ -44,5 +44,12 @@ app.use(errorHandler);
 const onListening = () => {
   console.log(`Application is running on port ${port}.`);
 };
-if (process.env.HOST) app.listen(Number(port), process.env.HOST, onListening);
-else app.listen(Number(port), onListening);
+const server = process.env.HOST
+  ? app.listen(Number(port), process.env.HOST, onListening)
+  : app.listen(Number(port), onListening);
+
+// As a container's first process, Node gets no default SIGTERM/SIGINT handling,
+// so without this `docker stop` waits 10 seconds and then kills the backend.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => server.close(() => process.exit(0)));
+}
