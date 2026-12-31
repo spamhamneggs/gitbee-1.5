@@ -26,6 +26,9 @@ services:
       # (no target) yields the minimal production runner instead.
       target: build
     container_name: gitbee-backend
+    # `sh -c` below is otherwise the first process, which ignores SIGTERM, so
+    # `docker compose stop` waited and then killed the backend.
+    init: true
     restart: unless-stopped
     ports:
       - "${BACKEND_PORT:-5001}:${BACKEND_CONTAINER_PORT:-5000}"
