@@ -4,11 +4,9 @@ import type { Request, Response } from "express"
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose"
 import { sendErrorResponse } from "../response/response.js"
 import { clearSessionCookie, sessionCookieName } from "./sessionCookie.js"
+import { validateJwtSecret } from "./secretConfig.js"
 dotenv.config()
-const secret = process.env.JWT_SECRET
-if (!secret) {
-    throw new Error("JWT_SECRET is not configured")
-}
+const secret = validateJwtSecret(process.env.JWT_SECRET, process.env.NODE_ENV)
 
 const withoutMicrosoftToken = (payload: jwt.JwtPayload) => {
     const { microsoftToken: _microsoftToken, ...claims } = payload;

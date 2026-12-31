@@ -9,10 +9,12 @@ import { errorHandler, notFoundHandler } from "./middlewares/errorMiddleware.js"
 import { externalApi } from "./utils/http/externalApi.js";
 import { corsOptions } from "./utils/http/corsOptions.js";
 import { checkSessionCookieConfig } from "./utils/auth/sessionCookie.js";
+import { checkSecretConfig } from "./utils/auth/secretConfig.js";
 dotenv.config();
 
-// TLS certificates are always verified (GB-09). Creating the external API
-// client now makes a bad EXTERNAL_API_CA_FILE stop startup with a clear error.
+// Fail fast on missing/default secrets (GB-07), invalid CA files (GB-09), or
+// invalid cookie names before binding the server port.
+checkSecretConfig();
 externalApi();
 checkSessionCookieConfig();
 
@@ -42,5 +44,12 @@ app.use(errorHandler);
 const onListening = () => {
   console.log(`Application is running on port ${port}.`);
 };
-if (process.env.HOST) app.listen(Number(port), process.env.HOST, onListening);
-else app.listen(Number(port), onListening);
+const server = process.env.HOST
+  ? app.listen(Number(port), process.env.HOST, onListening)
+  : app.listen(Number(port), onListening);
+
+// As a container's first process, Node gets no default SIGTERM/SIGINT handling,
+// so without this `docker stop` waits 10 seconds and then kills the backend.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => server.close(() => process.exit(0)));
+}

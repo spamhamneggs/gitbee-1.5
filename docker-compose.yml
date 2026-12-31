@@ -4,14 +4,14 @@ services:
     container_name: gitbee-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-admin}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env (e.g. openssl rand -hex 24)}"
       MYSQL_DATABASE: "${MYSQL_DATABASE:-gitbee}"
     ports:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-padmin"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -38,9 +38,9 @@ services:
       && if [ \"$$SEED_ON_BOOT\" = \"true\" ]; then pnpm exec prisma db seed; fi
       && pnpm --filter gitbee_backend dev"
     environment:
-      DATABASE_URL: "${DATABASE_URL_DOCKER:-mysql://root:admin@mysql:3306/gitbee}"
+      DATABASE_URL: "${DATABASE_URL_DOCKER:-mysql://root:${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env}@mysql:3306/${MYSQL_DATABASE:-gitbee}}"
       WEB_URL: "${WEB_URL:-http://localhost:8000}"
-      JWT_SECRET: "${JWT_SECRET:-change-me}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set in .env (e.g. openssl rand -hex 32)}"
       COOKIE_NAME: "${COOKIE_NAME:-gitbee_token}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       MICROSOFT_TENANT_ID: "${MICROSOFT_TENANT_ID:-}"

@@ -5,7 +5,7 @@
 // privileged user roles (Admin, SCC, HoP) are never bulk-deleted.
 //
 // Skipped unless TEST_DATABASE_URL points at a migrated database, e.g.
-//   TEST_DATABASE_URL=mysql://root:admin@localhost:3306/gitbee_test pnpm --filter gitbee_backend test
+//   TEST_DATABASE_URL=mysql://root:<password>@localhost:3306/gitbee_test pnpm --filter gitbee_backend test
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, describe, it } from "node:test";

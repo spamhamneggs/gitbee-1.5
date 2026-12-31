@@ -2,7 +2,7 @@
 // with the user table's collation, which the in-memory store only approximates.
 //
 // Skipped unless TEST_DATABASE_URL points at a migrated database, e.g.
-//   TEST_DATABASE_URL=mysql://root:admin@localhost:3306/gitbee_test pnpm --filter gitbee_backend test
+//   TEST_DATABASE_URL=mysql://root:<password>@localhost:3306/gitbee_test pnpm --filter gitbee_backend test
 // Every user it creates has an email on a per-run domain and is deleted afterwards.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
