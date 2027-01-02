@@ -103,7 +103,7 @@ const formSubmissions: Record<string, (call: request.Test) => request.Test> = {
 
 describe("same-site form posts", () => {
     it("finds every POST route, nested routers included", () => {
-        assert.ok(postRoutes.includes("/user/admin/insert-user"));
+        assert.ok(postRoutes.includes("/user/admin/set-password"));
         assert.ok(postRoutes.includes("/user/admin/data-tools/imports/save"));
         assert.ok(postRoutes.length >= 20, `only ${postRoutes.length} POST routes found`);
         assert.ok(delegates.includes("user") && delegates.length > 5, `Prisma models not stubbed: ${delegates}`);

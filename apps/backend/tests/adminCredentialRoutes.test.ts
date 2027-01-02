@@ -100,46 +100,6 @@ afterEach(() => {
 after(async () => prisma.$disconnect());
 
 describe("admin local credentials", () => {
-  it("creates a user with a hashed password and returns no credential material", async () => {
-    let createdPassword = "";
-    stub(prisma.user, "create", async (args: unknown) => {
-      const data = (args as { data: { password: string } }).data;
-      createdPassword = data.password;
-      return {
-        id: 12,
-        lecturer_code: "D501",
-        email: "lecturer@example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-      };
-    });
-
-    const rawPassword = "initial-password";
-    const response = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "Lecturer@Example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-        password: rawPassword,
-      });
-
-    assert.equal(response.status, 200);
-    assert.equal(createdPassword.startsWith("scrypt$"), true);
-    assert.equal(await verifyPassword(rawPassword, createdPassword), true);
-    assert.equal(JSON.stringify(response.body).includes(rawPassword), false);
-    assert.equal(JSON.stringify(response.body).includes(createdPassword), false);
-    assert.deepEqual(response.body.data, {
-      id: 12,
-      lecturer_code: "D501",
-      email: "lecturer@example.com",
-      name: "Lecturer",
-      role: "Lecturer",
-    });
-  });
-
   it("lets an administrator set an existing user's password without returning the hash", async () => {
     let updatedPassword = "";
     stub(prisma.user, "update", async (args: unknown) => {
@@ -204,15 +164,9 @@ describe("admin local credentials", () => {
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ id: adminAccount.id, password: "recovery-password" });
     const retry = await request(app)
-      .post("/api/user/admin/insert-user")
+      .post("/api/user/admin/set-password")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "new@example.com",
-        name: "New User",
-        role: "Lecturer",
-        password: "initial-password",
-      });
+      .send({ id: victimAdmin.id, password: "another-password" });
 
     assert.equal(reset.status, 200);
     assert.equal(retry.status, 401);
@@ -608,150 +562,22 @@ describe("admin local credentials", () => {
     assert.equal(updates, 1);
   });
 
-  it("returns 409 without exposing Prisma errors for duplicate user identities", async () => {
-    stub(prisma.user, "create", async () => {
-      throw new Prisma.PrismaClientKnownRequestError(
-        "Duplicate at C:\\server\\secret\\database.ts",
-        { code: "P2002", clientVersion: "test", meta: { target: ["email"] } }
-      );
-    });
-
-    const response = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "existing@example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-        password: "initial-password",
-      });
-
-    assert.equal(response.status, 409);
-    assert.equal(response.body.errors, "A user with this email or lecturer code already exists.");
-    assert.equal(JSON.stringify(response.body).includes("C:\\server"), false);
-  });
-
-  it("creates HoP users and major links in one nested operation", async () => {
-    let createArgs: unknown;
-    stub(prisma.user, "create", async (args: unknown) => {
-      createArgs = args;
-      return {
-        id: 12,
-        lecturer_code: "D501",
-        email: "hop@example.com",
-        name: "Head",
-        role: "HoP",
-      };
-    });
-
-    const response = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "hop@example.com",
-        name: "Head",
-        role: "HoP",
-        password: "initial-password",
-        major_ids: ["3", "7"],
-      });
-
-    assert.equal(response.status, 200);
-    const data = (createArgs as {
-      data: { hopMajors: { create: { major: { connect: { id: number } } }[] } };
-    }).data;
-    assert.deepEqual(
-      data.hopMajors.create.map(({ major }) => major.connect.id),
-      [3, 7]
-    );
-  });
-
-  it("rejects malformed or duplicate HoP major IDs before creating an account", async () => {
-    let creates = 0;
-    stub(prisma.user, "create", async () => {
-      creates += 1;
-      return {};
-    });
-
-    for (const major_ids of [["not-a-number"], ["0"], ["1", "1"]]) {
-      const response = await request(app)
-        .post("/api/user/admin/insert-user")
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({
-          lecturer_code: "D501",
-          email: "hop@example.com",
-          name: "Head",
-          role: "HoP",
-          password: "initial-password",
-          major_ids,
-        });
-      assert.equal(response.status, 400);
-    }
-
-    assert.equal(creates, 0);
-  });
-
-  it("rolls back HoP creation if a connected major does not exist", async () => {
-    let creates = 0;
-    let relationWrites = 0;
-    stub(prisma.user, "create", async () => {
-      creates += 1;
-      throw new Prisma.PrismaClientKnownRequestError(
-        "Missing related record at C:\\server\\secret\\database.ts",
-        { code: "P2025", clientVersion: "test" }
-      );
-    });
-    stub(prisma.hoPMajor, "createMany", async () => {
-      relationWrites += 1;
-      return { count: 1 };
-    });
-
-    const response = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "hop@example.com",
-        name: "Head",
-        role: "HoP",
-        password: "initial-password",
-        major_ids: ["999"],
-      });
-
-    assert.equal(response.status, 400);
-    assert.equal(response.body.errors, "One or more major IDs are invalid.");
-    assert.equal(JSON.stringify(response.body).includes("C:\\server"), false);
-    assert.equal(creates, 1);
-    assert.equal(relationWrites, 0);
-  });
-
-  it("restricts credential creation and resets to administrators", async () => {
+  it("restricts password resets to administrators", async () => {
     let writes = 0;
-    stub(prisma.user, "create", async () => {
-      writes += 1;
-      return {};
-    });
     stub(prisma.user, "update", async () => {
       writes += 1;
       return {};
     });
 
-    const createWithoutSession = await request(app)
-      .post("/api/user/admin/insert-user")
-      .send({
-        lecturer_code: "D501",
-        email: "lecturer@example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-        password: "initial-password",
-      });
+    const resetWithoutSession = await request(app)
+      .post("/api/user/admin/set-password")
+      .send({ id: 12, password: "reset-password" });
     const resetAsLecturer = await request(app)
       .post("/api/user/admin/set-password")
       .set("Authorization", `Bearer ${lecturerToken}`)
       .send({ id: 12, password: "reset-password" });
 
-    assert.equal(createWithoutSession.status, 401);
+    assert.equal(resetWithoutSession.status, 401);
     assert.equal(resetAsLecturer.status, 403);
     assert.equal(writes, 0);
   });
@@ -759,10 +585,6 @@ describe("admin local credentials", () => {
   it("denies credential writes and role changes to a demoted administrator", async () => {
     currentAdmin = { ...adminAccount, role: "Lecturer" };
     let writes = 0;
-    stub(prisma.user, "create", async () => {
-      writes += 1;
-      return {};
-    });
     stub(prisma.user, "update", async () => {
       writes += 1;
       return {};
@@ -776,30 +598,15 @@ describe("admin local credentials", () => {
       .patch("/api/user/admin/update-role")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ id: "12", role: "Admin" });
-    const create = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "lecturer@example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-        password: "initial-password",
-      });
 
     assert.equal(reset.status, 401);
     assert.equal(roleChange.status, 401);
-    assert.equal(create.status, 401);
     assert.equal(writes, 0);
   });
 
   it("denies credential writes and role changes when the administrator was deleted", async () => {
     currentAdmin = null;
     let writes = 0;
-    stub(prisma.user, "create", async () => {
-      writes += 1;
-      return {};
-    });
     stub(prisma.user, "update", async () => {
       writes += 1;
       return {};
@@ -841,31 +648,16 @@ describe("admin local credentials", () => {
 
   it("rejects weak passwords before writing credentials", async () => {
     let writes = 0;
-    stub(prisma.user, "create", async () => {
-      writes += 1;
-      return {};
-    });
     stub(prisma.user, "update", async () => {
       writes += 1;
       return {};
     });
 
-    const createResponse = await request(app)
-      .post("/api/user/admin/insert-user")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        lecturer_code: "D501",
-        email: "lecturer@example.com",
-        name: "Lecturer",
-        role: "Lecturer",
-        password: "short",
-      });
     const resetResponse = await request(app)
       .post("/api/user/admin/set-password")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ id: 12, password: "short" });
 
-    assert.equal(createResponse.status, 400);
     assert.equal(resetResponse.status, 400);
     assert.equal(writes, 0);
   });

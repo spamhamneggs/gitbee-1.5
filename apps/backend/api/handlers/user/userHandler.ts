@@ -7,7 +7,6 @@ import {
     sendErrorResponse,
     sendServiceError,
     sendSuccessResponse,
-    ServiceError,
 } from "../../utils/response/response.js";
 import { parseAndValidateCsvBuffer, staffRoles, type CsvUploadType } from "../../utils/csv/csvParser.js";
 import { importCsvUsers } from "../../utils/csv/csvUserImport.js";
@@ -131,38 +130,6 @@ export default class UserHandler {
             sendSuccessResponse(res, await UserService.listStaffAccounts(validationResult.data));
         } catch {
             sendErrorResponse(res, "Fetch Failed", 500);
-        }
-    }
-
-    static async createUser(req: Request, res: Response) {
-        try {
-            const schema = z.object({
-                lecturer_code: z.string().trim().min(1).max(50),
-                email: z.string().trim().email().max(150),
-                name: z.string().trim().min(1).max(150),
-                role: z.enum(["Lecturer", "Admin", "SCC", "HoP"]),
-                password: z.string().min(8).max(1024),
-                major_ids: z.array(
-                    z.string()
-                        .regex(/^\d+$/)
-                        .transform(Number)
-                        .refine((id) => Number.isSafeInteger(id) && id > 0)
-                ).refine((ids) => new Set(ids).size === ids.length, {
-                    message: "Major IDs must be unique",
-                }).optional(),
-            });
-
-            const validationResult = validateSchema(schema, req.body);
-            if (validationResult.error) {
-                return sendErrorResponse(res, validationResult.details);
-            }
-
-            sendSuccessResponse(res, await UserService.createUser(validationResult.data));
-        } catch (error) {
-            if (error instanceof ServiceError) {
-                return sendErrorResponse(res, error.message, error.status);
-            }
-            sendErrorResponse(res, "Insert Failed", 500);
         }
     }
 

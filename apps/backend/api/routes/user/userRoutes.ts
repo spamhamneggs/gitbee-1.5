@@ -20,7 +20,6 @@ if (process.env.DEMO_TOOLS === "true") {
 
 // Staff accounts
 userRoutes.get("/admin/get-user", ...adminAuth, UserHandler.listUsers);
-userRoutes.post("/admin/insert-user", ...adminAuth, UserHandler.createUser);
 userRoutes.post("/admin/set-password", ...adminAuth, UserHandler.setPassword);
 userRoutes.patch("/admin/update-role", ...adminAuth, UserHandler.updateRole);
 

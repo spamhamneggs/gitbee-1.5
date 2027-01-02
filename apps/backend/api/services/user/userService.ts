@@ -86,15 +86,6 @@ const inPageOrder = <T extends { id: number }>(rows: T[], ids: number[]) => {
     return [...rows].sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
 };
 
-export interface CreateUserInput {
-    lecturer_code: string;
-    email: string;
-    name: string;
-    role: "Lecturer" | "Admin" | "SCC" | "HoP";
-    password: string;
-    major_ids?: number[] | undefined;
-}
-
 export default class UserService {
     /**
      * Staff accounts grouped by role, newest first, with up to a page of each
@@ -190,8 +181,8 @@ export default class UserService {
     }
 
     /**
-     * Staff accounts (what the staff CSV import and insert-user create), newest
-     * first: exactly the accounts login signs in as staff. `roleFilter` narrows
+     * Staff accounts (what the staff CSV import creates), newest first:
+     * exactly the accounts login signs in as staff. `roleFilter` narrows
      * the list to one role.
      */
     static async listStaffAccounts(params: AccountListParams & { roleFilter?: (typeof staffRoles)[number] | undefined }) {
@@ -221,47 +212,6 @@ export default class UserService {
             }));
             return { items, total, page: params.page, pageSize: params.pageSize };
         }, pageSnapshot);
-    }
-
-    /** Creates a staff account with an initial local password (and, for a HoP, their majors). */
-    static async createUser(params: CreateUserInput) {
-        try {
-            return await prisma.user.create({
-                data: {
-                    lecturer_code: params.lecturer_code,
-                    email: params.email.toLowerCase(),
-                    name: params.name,
-                    role: params.role,
-                    password: await hashPassword(params.password),
-                    ...(params.role === "HoP" && params.major_ids
-                        ? {
-                            hopMajors: {
-                                create: params.major_ids.map((major_id) => ({
-                                    major: { connect: { id: major_id } },
-                                })),
-                            },
-                        }
-                        : {}),
-                },
-                select: {
-                    id: true,
-                    lecturer_code: true,
-                    email: true,
-                    name: true,
-                    role: true,
-                },
-            });
-        } catch (error) {
-            if (error instanceof Prisma.PrismaClientKnownRequestError) {
-                if (error.code === "P2002") {
-                    throw new ServiceError("A user with this email or lecturer code already exists.", 409);
-                }
-                if (error.code === "P2025") {
-                    throw new ServiceError("One or more major IDs are invalid.", 400);
-                }
-            }
-            throw error;
-        }
     }
 
     /** Sets a new local password and revokes the account's existing sessions. */
