@@ -18,6 +18,7 @@ describe("env examples", () => {
   it("ship no working defaults for JWT_SECRET or MySQL passwords (GB-07)", () => {
     const rootExample = example(".env.example");
     const backendExample = example("apps/backend/.env.example");
+    const frontendExample = example("apps/frontend/.env.example");
 
     assert.equal(rootExample.JWT_SECRET, "");
     assert.equal(rootExample.MYSQL_ROOT_PASSWORD, "");
@@ -25,6 +26,7 @@ describe("env examples", () => {
     assert.equal(rootExample.DATABASE_URL_DOCKER, "");
     assert.equal(backendExample.JWT_SECRET, "");
     assert.equal(backendExample.DATABASE_URL, "");
+    assert.equal(frontendExample.JWT_SECRET, "");
 
     const compose = readFileSync(new URL("../../docker-compose.yml", import.meta.url), "utf8");
     assert.doesNotMatch(compose, /:-change-me\b/);
@@ -32,7 +34,7 @@ describe("env examples", () => {
     assert.doesNotMatch(compose, /-padmin\b/);
     assert.doesNotMatch(compose, /root:admin@/);
     assert.match(compose, /\$\{MYSQL_ROOT_PASSWORD:\?/);
-    assert.match(compose, /\$\{JWT_SECRET:\?/);
+    assert.equal((compose.match(/\$\{JWT_SECRET:\?/g) ?? []).length, 2);
   });
 });
 

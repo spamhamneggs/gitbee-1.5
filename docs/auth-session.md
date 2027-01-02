@@ -110,10 +110,11 @@ instead of failing every login.
   `GET /api/auth/session` with one, which every page load makes, replaces it
   with a hardened copy: same identity and expiry, no Microsoft-token claim. The
   copy is never replaced again, and a bearer token never gets a cookie.
-- **Proxy:** `src/proxy.tsx` still decodes the cookie server-side to redirect
-  signed-out users and wrong-role pages, but it doesn't verify the signature, so
-  it's convenience only (GB-15, #37). The backend verifies the session and
-  authorizes every API request (task 5.7).
+- **Proxy:** `src/proxy.tsx` verifies the session cookie's `HS256` signature
+  with `jose` against `JWT_SECRET` (failing closed if `JWT_SECRET` is missing
+  or `"change-me"`) before admitting protected pages (GB-15, #37, #102). The
+  backend still verifies the session, `credential_version`, and role on every
+  API request (task 5.7).
 - **Logging:** nothing logs tokens, decoded payloads, roles or access decisions
   (GB-14, #36).
 

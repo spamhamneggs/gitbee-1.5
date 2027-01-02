@@ -73,6 +73,8 @@ services:
         NEXT_PUBLIC_COOKIE_NAME: "${COOKIE_NAME:-gitbee_token}"
     container_name: gitbee-frontend
     restart: unless-stopped
+    environment:
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set in .env (e.g. openssl rand -hex 32)}"
     ports:
       - "${FRONTEND_PORT:-8000}:8000"
     depends_on:

@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import jwt from "jsonwebtoken";
+import { jwtVerify } from "jose";
 import { SESSION_COOKIE_NAME } from "@/lib/auth";
 
-// Convenience routing only (GB-15): it sends people without a session, or
-// without the role a page is for, to sign-in before the page loads. It decodes
-// the cookie without verifying it, so it's no security control; the backend
-// verifies the session and authorizes every API request (task 5.7). The cookie
-// is httpOnly, which hides it from page scripts but not from this server code.
-export function proxy(req: NextRequest) {
+// Verifies the session cookie signature with jose (HS256) against JWT_SECRET
+// before routing to protected pages (GB-15). The backend still verifies the
+// session, credential_version, and role on every API request (task 5.7).
+// The cookie is httpOnly, which hides it from page scripts but not from this server code.
+export async function proxy(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const pathname = req.nextUrl.pathname;
 
@@ -18,24 +17,27 @@ export function proxy(req: NextRequest) {
   }
   if (isDemoLogin) return NextResponse.next();
 
-  if (!token) {
+  const rawSecret = process.env.JWT_SECRET;
+  const trimmedSecret = rawSecret?.trim();
+  if (!token || !trimmedSecret || trimmedSecret.toLowerCase() === "change-me") {
     return NextResponse.redirect(new URL("/login/microsoft", req.url));
   }
 
   try {
-    const decoded = jwt.decode(token);
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(rawSecret), {
+      algorithms: ["HS256"],
+    });
     if (
-      !decoded ||
-      typeof decoded === "string" ||
-      typeof decoded.exp !== "number" ||
-      decoded.exp <= Date.now() / 1000 ||
-      !Array.isArray(decoded.role) ||
-      !decoded.role.every((role): role is string => typeof role === "string")
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp <= Date.now() / 1000 ||
+      !Array.isArray(payload.role) ||
+      !payload.role.every((role): role is string => typeof role === "string")
     ) {
       return NextResponse.redirect(new URL("/login/microsoft", req.url));
     }
 
-    const roles = decoded.role.map((r) => r.toLowerCase());
+    const roles = payload.role.map((r) => r.toLowerCase());
 
     const roleBasedAccess: Record<string, RegExp[]> = {
       student: [/^\/dashboard(?:\/|$)/, /^\/course(?:\/|$)/, /^\/profile(?:\/|$)/],
@@ -65,7 +67,7 @@ export function proxy(req: NextRequest) {
     if (!isAllowed) {
       return NextResponse.redirect(new URL("/login/microsoft", req.url));
     }
-  } catch (error) {
+  } catch {
     return NextResponse.redirect(new URL("/login/microsoft", req.url));
   }
 
