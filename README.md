@@ -85,19 +85,7 @@ against a development database. Commit its SQL and deploy with `prisma migrate d
 
 ## Local account credentials
 
-Administrators can create staff accounts with an initial local password using `POST /api/user/admin/insert-user`:
-
-```json
-{
-  "lecturer_code": "D5001",
-  "email": "lecturer@example.com",
-  "name": "Lecturer Name",
-  "role": "Lecturer",
-  "password": "initial-password"
-}
-```
-
-The same administrator role can set or reset an existing account's password with `POST /api/user/admin/set-password`, using `{ "id": 123, "password": "new-password" }`. Both operations require an admin session and passwords must contain at least eight characters.
+Administrators can import staff or student accounts via CSV (`POST /api/user/admin/upload-staff-csv` and `POST /api/user/admin/upload-student-csv`), and set or reset an existing account's password with `POST /api/user/admin/set-password` using `{ "id": 123, "password": "new-password" }`. These operations require an admin session and passwords must contain at least eight characters.
 
 An authenticated local user can change their own password with `POST /api/auth/change-password`, using `{ "currentPassword": "old-password", "newPassword": "new-password" }`. Passwords are hashed in the backend; credential hashes are never included in API responses.
 
